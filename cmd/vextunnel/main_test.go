@@ -1,0 +1,229 @@
+package main
+
+import (
+	"bytes"
+	"strings"
+	"testing"
+)
+
+func TestRun(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name           string
+		args           []string
+		wantExit       int
+		wantZeroExit   bool
+		wantStdoutSub  []string
+		wantStderrSub  []string
+		wantEmptyOut   bool
+		wantEmptyError bool
+	}{
+		{
+			name:           "version prints version and exits 0",
+			args:           []string{"version"},
+			wantExit:       exitOK,
+			wantZeroExit:   true,
+			wantStdoutSub:  []string{"vextunnel ", version},
+			wantEmptyError: true,
+		},
+		{
+			name:          "version help flag exits 0",
+			args:          []string{"version", "-h"},
+			wantExit:      exitOK,
+			wantZeroExit:  true,
+			wantStderrSub: []string{"Usage: vextunnel version"},
+			wantEmptyOut:  true,
+		},
+		{
+			name:          "version rejects unknown flag",
+			args:          []string{"version", "--unknown"},
+			wantExit:      exitUsage,
+			wantStderrSub: []string{"flag provided but not defined"},
+			wantEmptyOut:  true,
+		},
+		{
+			name:          "version rejects positional arguments",
+			args:          []string{"version", "extra"},
+			wantExit:      exitUsage,
+			wantStderrSub: []string{`unexpected argument "extra"`},
+			wantEmptyOut:  true,
+		},
+		{
+			name:          "serve prints phase notice and exits non-zero",
+			args:          []string{"serve"},
+			wantExit:      exitNotImplemented,
+			wantStderrSub: []string{"vextunnel serve: not implemented in Phase 0", "Phase 1+"},
+			wantEmptyOut:  true,
+		},
+		{
+			name:          "serve accepts config flag and prints phase notice",
+			args:          []string{"serve", "--config", "/etc/vextunnel/config.json"},
+			wantExit:      exitNotImplemented,
+			wantStderrSub: []string{"vextunnel serve: not implemented in Phase 0"},
+			wantEmptyOut:  true,
+		},
+		{
+			name:          "serve rejects empty config flag",
+			args:          []string{"serve", "--config="},
+			wantExit:      exitUsage,
+			wantStderrSub: []string{"--config path must not be empty"},
+			wantEmptyOut:  true,
+		},
+		{
+			name:          "serve help flag exits 0",
+			args:          []string{"serve", "-h"},
+			wantExit:      exitOK,
+			wantZeroExit:  true,
+			wantStderrSub: []string{"Usage: vextunnel serve", "-config"},
+			wantEmptyOut:  true,
+		},
+		{
+			name:          "serve rejects unknown flag",
+			args:          []string{"serve", "--bad-flag"},
+			wantExit:      exitUsage,
+			wantStderrSub: []string{"flag provided but not defined"},
+			wantEmptyOut:  true,
+		},
+		{
+			name:          "serve rejects positional arguments",
+			args:          []string{"serve", "extra"},
+			wantExit:      exitUsage,
+			wantStderrSub: []string{`unexpected argument "extra"`},
+			wantEmptyOut:  true,
+		},
+		{
+			name:          "cli prints phase notice and exits non-zero",
+			args:          []string{"cli"},
+			wantExit:      exitNotImplemented,
+			wantStderrSub: []string{"vextunnel cli: not implemented in Phase 0", "Phase 5"},
+			wantEmptyOut:  true,
+		},
+		{
+			name:          "cli help flag exits 0",
+			args:          []string{"cli", "--help"},
+			wantExit:      exitOK,
+			wantZeroExit:  true,
+			wantStderrSub: []string{"Usage: vextunnel cli"},
+			wantEmptyOut:  true,
+		},
+		{
+			name:          "cli rejects unknown flag",
+			args:          []string{"cli", "--unknown"},
+			wantExit:      exitUsage,
+			wantStderrSub: []string{"flag provided but not defined"},
+			wantEmptyOut:  true,
+		},
+		{
+			name:          "cli rejects positional arguments",
+			args:          []string{"cli", "extra"},
+			wantExit:      exitUsage,
+			wantStderrSub: []string{`unexpected argument "extra"`},
+			wantEmptyOut:  true,
+		},
+		{
+			name:          "doctor prints phase notice and exits non-zero",
+			args:          []string{"doctor"},
+			wantExit:      exitNotImplemented,
+			wantStderrSub: []string{"vextunnel doctor: not implemented in Phase 0", "Phase 5"},
+			wantEmptyOut:  true,
+		},
+		{
+			name:          "doctor help flag exits 0",
+			args:          []string{"doctor", "-h"},
+			wantExit:      exitOK,
+			wantZeroExit:  true,
+			wantStderrSub: []string{"Usage: vextunnel doctor"},
+			wantEmptyOut:  true,
+		},
+		{
+			name:          "doctor rejects unknown flag",
+			args:          []string{"doctor", "--unknown"},
+			wantExit:      exitUsage,
+			wantStderrSub: []string{"flag provided but not defined"},
+			wantEmptyOut:  true,
+		},
+		{
+			name:          "doctor rejects positional arguments",
+			args:          []string{"doctor", "extra"},
+			wantExit:      exitUsage,
+			wantStderrSub: []string{`unexpected argument "extra"`},
+			wantEmptyOut:  true,
+		},
+		{
+			name:           "top-level help subcommand exits 0",
+			args:           []string{"help"},
+			wantExit:       exitOK,
+			wantZeroExit:   true,
+			wantStdoutSub:  []string{"Usage: vextunnel <subcommand>", "serve", "cli", "doctor", "version"},
+			wantEmptyError: true,
+		},
+		{
+			name:           "top-level short help flag exits 0",
+			args:           []string{"-h"},
+			wantExit:       exitOK,
+			wantZeroExit:   true,
+			wantStdoutSub:  []string{"Usage: vextunnel <subcommand>"},
+			wantEmptyError: true,
+		},
+		{
+			name:           "top-level long help flag exits 0",
+			args:           []string{"--help"},
+			wantExit:       exitOK,
+			wantZeroExit:   true,
+			wantStdoutSub:  []string{"Usage: vextunnel <subcommand>"},
+			wantEmptyError: true,
+		},
+		{
+			name:          "missing subcommand prints usage and exits non-zero",
+			args:          nil,
+			wantExit:      exitUsage,
+			wantStderrSub: []string{"Usage: vextunnel <subcommand>", "serve", "cli", "doctor", "version"},
+			wantEmptyOut:  true,
+		},
+		{
+			name:          "unknown subcommand prints error and usage and exits non-zero",
+			args:          []string{"unknown"},
+			wantExit:      exitUsage,
+			wantStderrSub: []string{`unknown subcommand "unknown"`, "Usage: vextunnel <subcommand>"},
+			wantEmptyOut:  true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			var stdout, stderr bytes.Buffer
+			gotExit := run(tt.args, &stdout, &stderr)
+
+			if gotExit != tt.wantExit {
+				t.Errorf("run(%v) exit = %d, want %d (stdout=%q, stderr=%q)",
+					tt.args, gotExit, tt.wantExit, stdout.String(), stderr.String())
+			}
+			if tt.wantZeroExit && gotExit != 0 {
+				t.Errorf("run(%v) expected zero exit code, got %d", tt.args, gotExit)
+			}
+			if !tt.wantZeroExit && gotExit == 0 {
+				t.Errorf("run(%v) expected non-zero exit code, got 0", tt.args)
+			}
+			if tt.wantEmptyOut && stdout.Len() != 0 {
+				t.Errorf("run(%v) stdout = %q, want empty", tt.args, stdout.String())
+			}
+			if tt.wantEmptyError && stderr.Len() != 0 {
+				t.Errorf("run(%v) stderr = %q, want empty", tt.args, stderr.String())
+			}
+
+			for _, sub := range tt.wantStdoutSub {
+				if !strings.Contains(stdout.String(), sub) {
+					t.Errorf("run(%v) stdout = %q, missing substring %q", tt.args, stdout.String(), sub)
+				}
+			}
+			for _, sub := range tt.wantStderrSub {
+				if !strings.Contains(stderr.String(), sub) {
+					t.Errorf("run(%v) stderr = %q, missing substring %q", tt.args, stderr.String(), sub)
+				}
+			}
+		})
+	}
+}
