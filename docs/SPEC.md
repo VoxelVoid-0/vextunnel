@@ -1,9 +1,7 @@
 # VexTunnel v2 — Technical Specification & Engineering Plan
 
 > **Document Purpose:** Single Source of Truth for AI coding agents and human maintainers.
-> **Target System:** Single-binary, non-root, Go-based SSH-over-WebSocket VPN Core (`vextunnel`) with Xray/3x-ui-grade isolation, exact TCP+UDP hard-cap accounting, embedded UDPGW, Zero-Trust subscription portal, and CLI-managed OS tuning (`bbr+fq` / `bbr+cake`, firewall adapter, `fail2ban`).
-
----
+> **Target System:** Single-binary, non-root, Go-based SSH-over-WebSocket VPN Core (`vextunnel`) with Xray/3x-ui-grade isolation, exact TCP+UDP hard-cap accounting, embedded Full-Cone UDPGW, Zero-Trust subscription portal, and CLI-managed OS tuning (`bbr+fq` / `bbr+cake`, firewall adapter, `fail2ban`).
 
 ## 1. Non-Negotiable Architecture Rules
 
@@ -13,34 +11,32 @@ Every implementation MUST strictly obey these invariants:
 2. **Zero `iptables` Accounting:** NEVER use `mangle`/`CONNMARK` or `iptables -nvx` parsing for bandwidth accounting. All accounting MUST happen in-memory via `CountingConn`.
 3. **Zero Shell Execution:** The `vextunnel serve` daemon MUST NOT import or invoke `os/exec` for any client session. Shell, `exec`, SFTP, X11, agent forwarding, and reverse tunneling (`-R`) MUST be impossible.
 4. **Privilege Separation (Install/CLI vs Runtime):**
-   - `vextunnel serve` (24/7 daemon) MUST run as unprivileged user `vextunnel` with ONLY `CAP_NET_BIND_SERVICE` inside a strict systemd sandbox.
-   - OS-level operations (`internal/sysops`: BBR/CAKE, `tc`, `ufw`/`iptables`, `fail2ban`) MUST ONLY run on-demand via `sudo vextunnel cli` (or `install.sh`), NEVER from the 24/7 daemon.
+   * `vextunnel serve` (24/7 daemon) MUST run as unprivileged user `vextunnel` with ONLY `CAP_NET_BIND_SERVICE` inside a strict systemd sandbox.
+   * OS-level operations (`internal/sysops`: BBR/CAKE, `tc`, `ufw`/`iptables`, `fail2ban`) MUST ONLY run on-demand via `sudo vextunnel cli` (or `install.sh`), NEVER from the 24/7 daemon.
 5. **Network Exposure Split:**
-   - VPN Ingress (`:80/tcp`, `:443/tcp`) binds to `0.0.0.0` (public).
-   - Client Subscription Portal (`127.0.0.1:8088`) MUST bind strictly to loopback and be exposed ONLY via Cloudflare Zero Trust Tunnel (`cloudflared`).
-   - Admin API MUST bind strictly to Unix domain socket `/run/vextunnel/admin.sock` (`0660`).
-6. **MPTCP-Off & IPv4-Only:** All public Go listeners MUST call `SetMultipathTCP(false)`. Outbound dialing MUST enforce IPv4-only to eliminate Linux kernel MPTCP attack surface and Oracle VCN IPv6 latency.
-7. **Exact Hard Cap:** Bandwidth quota enforcement MUST count both TCP and UDPGW traffic and terminate active sessions immediately upon reaching `quota_bytes`.
-
----
+   * VPN Ingress uses a configurable `listeners` array (e.g., `:80/tcp`, optional `:443/tcp`, optional `:8880/tcp`, optional raw SSH for 3x-ui/Nginx co-existence).
+   * Client Subscription Portal (`127.0.0.1:8088`) MUST bind strictly to loopback and be exposed ONLY via Cloudflare Zero Trust Tunnel (`cloudflared`).
+   * Admin API MUST bind strictly to Unix domain socket `/run/vextunnel/admin.sock` (`0660`).
+6. **MPTCP-Off & Strict IPv4 (`tcp4`/`udp4`):** All public Go listeners MUST call `SetMultipathTCP(false)`. Because systemd enforces `RestrictAddressFamilies=AF_INET AF_UNIX`, EVERY Go `Listen`, `Dial`, and `ListenUDP` call MUST explicitly use `"tcp4"` or `"udp4"` (never dual-stack `"tcp"`/`"udp"`).
+7. **Exact Hard Cap:** Bandwidth quota enforcement MUST count both TCP and UDPGW traffic and terminate active sessions immediately (via async goroutine) upon reaching `quota_bytes`.
 
 ## 2. Target Architecture
 
 ```mermaid
 flowchart TD
-    CLI_APP["Client Apps (NetMod / HTTP Custom / DarkTunnel / NapsternetV)"] -->|":80 HTTP / :443 TLS (0.0.0.0)"| CORE
+    CLI_APP["Client Apps (NetMod / HTTP Custom / DarkTunnel / NapsternetV)"] -->|":80 / :443 / :8880 (Configurable)"| CORE
     ADMIN_CLI["sudo vextunnel cli (SSH Admin)"] -->|"/run/vextunnel/admin.sock (0660)"| ADM_API
     ADMIN_CLI -->|"On-demand Root"| SYSOPS["internal/sysops (BBR+FQ / BBR+CAKE · Firewall · Fail2ban)"]
     SUB_USER["Client Browser"] -->|"Cloudflare Zero Trust Tunnel"| PORTAL
 
     subgraph CORE ["Single Static Binary: /usr/local/bin/vextunnel (Daemon User: vextunnel)"]
-        ING["1. Ingress Engine<br/>(MPTCP Off · Rate Limit · Payload Parser · Auto-Detect)"]
+        ING["1. Ingress Engine<br/>(MPTCP Off · tcp4 · Payload Parser · Auto-Detect)"]
         SSH["2. Virtual SSH-2 Server<br/>(golang.org/x/crypto/ssh · Zero os/exec)"]
-        SESS["Session & Multi-Login Registry<br/>(Real IP · context.CancelFunc)"]
+        SESS["Session & Multi-Login Registry<br/>(Real IP / CF CIDR · context.CancelFunc)"]
         RTR{"3. In-Memory Router<br/>(direct-tcpip · Channel Cap)"}
-        UDPGW["4. Embedded UDPGW<br/>(Per-session NAT Map · Janitor)"]
-        GUARD["5. Dialer.Control SSRF Shield<br/>(Private/Metadata · Abuse Ports · BT Sniff)"]
-        CNT["6. CountingConn<br/>(atomic.Int64 TCP+UDP · Hard Cap)"]
+        UDPGW["4. Embedded Full-Cone UDPGW<br/>(ListenUDP udp4 · NAT Map · Janitor)"]
+        GUARD["5. SSRF & Anti-Abuse Shield<br/>(Dialer.Control + WriteToUDP Check)"]
+        CNT["6. CountingConn<br/>(atomic.Int64 TCP+UDP · Async Hard Cap)"]
         FLUSH["Batch Flusher (15s + SIGTERM)"]
         PORTAL["Sub Portal (127.0.0.1:8088)<br/>(embed.FS · Live RAM + DB Stats)"]
         ADM_API["Local Admin HTTP API"]
@@ -69,28 +65,25 @@ flowchart TD
     ADM_API <--> DB
 ```
 
----
-
 ## 3. Technology Stack & Minimal Dependencies
 
 Keep dependencies minimal to reduce supply-chain risk and simplify auditing.
 
 | Component | Library / Tech | Requirement / Rationale |
 | :--- | :--- | :--- |
-| **Language** | Go `1.24+` (`CGO_ENABLED=0`) | Static cross-compilation for `linux/amd64` and `linux/arm64` (Oracle ARM64). |
+| **Language** | Go `1.24+` (`CGO_ENABLED=0` for builds) | Static cross-compilation for `linux/amd64` and `linux/arm64` (Oracle ARM64). |
 | **SSH-2 Core** | `golang.org/x/crypto/ssh` | Official battle-tested SSH-2 handshake, KEX, ciphers, and channel mux. |
-| **Database** | `modernc.org/sqlite` | Pure Go SQLite (no CGO / C compiler required). |
-| **Password Hash** | `golang.org/x/crypto/argon2` (+ `pbkdf2`) | Argon2id for new users; optional PBKDF2-SHA256 (200k) dual-verify for v1 migration. |
+| **Database** | `modernc.org/sqlite` + stdlib `database/sql` | Pure Go SQLite (no CGO, no `sqlx`/`pgx`/ORMs). |
+| **Password Hash** | `golang.org/x/crypto/argon2` (+ `pbkdf2`) | Argon2id for new users; PBKDF2-SHA256 (200k) dual-verify for v1 migration. |
 | **WebSocket** | Custom RFC 6455 raw adapter | Required because stdlib `net/http` rejects non-standard `GET-` and split `100-continue` payloads. |
+| **CLI** | Go stdlib `flag` + `os.Args` | Minimal binary size and zero CLI framework bloat (no Cobra/Viper/Bubbletea). |
 | **TLS** | Go stdlib `crypto/tls` | Zero-downtime certificate hot-reload via `GetCertificate`. |
 | **Logging** | Go stdlib `log/slog` | Structured logs directly to `journald` (zero disk log files). |
-| **Sub Portal UI** | Go `embed.FS` | Single-binary embedded dark slate dashboard (`#0b0f19`). |
-
----
+| **Sub Portal UI** | Go `embed.FS` | Single-file embedded dark slate dashboard (`#0b0f19`), zero external CDN/fonts. |
 
 ## 4. Repository & Linux Filesystem Layout
 
-Enforce strict package boundaries. Keep files focused (<350 lines per file where practical).
+Enforce strict package boundaries. Keep files focused (`< 350` lines per file where practical).
 
 ```text
 vextunnel-v2/
@@ -101,40 +94,40 @@ vextunnel-v2/
 │   └── vextunnel/
 │       └── main.go            # Subcommands: serve | cli | doctor | version
 ├── internal/
-│   ├── config/                # JSON config loader, defaults & validation
+│   ├── config/                # JSON config loader (listeners array), defaults & validation
 │   ├── ingress/
-│   │   ├── listener.go        # MPTCP-off TCP & hot-reload TLS listeners
-│   │   ├── payload.go         # Split HTTP / 100-continue / GET- state machine
+│   │   ├── listener.go        # MPTCP-off tcp4 & hot-reload TLS listeners
+│   │   ├── payload.go         # Split HTTP / 100-continue / GET- / Direct SSL-SSH parser
 │   │   ├── wsframe.go         # RFC 6455 binary frame reader/writer
-│   │   ├── autodetect.go      # Deadlock-safe Raw SSH vs WS frame detector
+│   │   ├── autodetect.go      # Deadlock-safe Raw SSH vs WS frame detector (bufio.Reader)
 │   │   └── acme.go            # Safe /.well-known/acme-challenge/ handler
 │   ├── security/
-│   │   ├── ratelimit.go       # Pre-auth per-IP conn cap & token bucket
+│   │   ├── ratelimit.go       # Pre-auth per-IP conn cap & token bucket (CF CIDR aware)
 │   │   ├── bruteforce.go      # In-memory failed SSH auth sliding window ban
-│   │   └── password.go        # Argon2id + legacy PBKDF2 constant-time verify
+│   │   └── password.go        # Argon2id + legacy v1 PBKDF2 constant-time verify
 │   ├── sshserver/
 │   │   ├── server.go          # ssh.ServerConfig, hostkeys, PasswordCallback
 │   │   ├── channels.go        # direct-tcpip + dummy session + reject exec/sftp/-R
 │   │   └── keepalive.go       # Mobile 4G dead-peer detection (30s x 3)
 │   ├── router/
-│   │   ├── dialer.go          # IPv4-only DNS + Dialer.Control SSRF shield
+│   │   ├── dialer.go          # IPv4-only (tcp4/udp4) DNS + Dialer.Control SSRF shield
 │   │   ├── policy.go          # Blocked CIDRs, abuse ports, UDPGW intercept list
 │   │   ├── sniffer.go         # Optional BitTorrent protocol byte peek
 │   │   └── relay.go           # Half-closed TCP copy + sync.Pool 32KB buffers
 │   ├── udpgw/
 │   │   ├── protocol.go        # Binary frame encoder/decoder (fuzz-tested)
-│   │   └── engine.go          # Per-session NAT map + idle timeout janitor
+│   │   └── engine.go          # Full-Cone NAT (ListenUDP udp4) + idle timeout janitor
 │   ├── accounting/
 │   │   ├── counter.go         # CountingConn + atomic.Int64 user quota structs
 │   │   ├── sessions.go        # Active session registry + multi-login policies
 │   │   └── flusher.go         # 15s batch SQLite writer + SIGTERM sync flush
 │   ├── store/
 │   │   ├── sqlite.go          # WAL init, separate read/write pools, VACUUM INTO
-│   │   ├── migrations.go      # Versioned schema upgrades
+│   │   ├── migrations.go      # Versioned embedded SQLite schema upgrades
 │   │   └── users.go           # User & audit CRUD queries
 │   ├── portal/
 │   │   ├── server.go          # 127.0.0.1:8088 HTTP server + rate limit
-│   │   └── static/            # Embedded dark slate dashboard
+│   │   └── static/            # Embedded single-file dark slate dashboard
 │   ├── adminapi/
 │   │   ├── server.go          # HTTP over /run/vextunnel/admin.sock
 │   │   └── client.go          # Client for `vextunnel cli` & `vextunnel doctor`
@@ -152,13 +145,13 @@ vextunnel-v2/
 │   ├── vextunnel.service      # Hardened daemon systemd unit
 │   ├── vextunnel-qdisc.service# Persistent tc CAKE/FQ oneshot systemd unit
 │   ├── fail2ban/              # vextunnel.conf filter & jail templates
-│   ├── install.sh             # Idempotent installer
+│   ├── install.sh             # Idempotent installer (calculates dynamic GOMEMLIMIT)
 │   ├── update.sh              # SHA-256 verified atomic binary updater + rollback
 │   └── uninstall.sh           # Clean removal leaving zero OS trace
 ├── docs/
 │   └── SPEC.md                # This file
 ├── Makefile
-├── .gitignore                 # MUST ignore *.key, *.pem, id_rsa, *.db, .env, scratch/
+├── .gitignore                 # MUST ignore /vextunnel, *.key, *.pem, id_rsa*, *.db, .ai/
 └── LICENSE                    # GPL-3.0
 ```
 
@@ -167,126 +160,136 @@ vextunnel-v2/
 | Path | Owner / Mode | Purpose |
 | :--- | :--- | :--- |
 | `/usr/local/bin/vextunnel` | `root:root` `0755` | Static binary (`serve`, `cli`, `doctor`, `version`) |
-| `/etc/vextunnel/` | `root:vextunnel` `0750` | `config.json`, `hostkeys/` (`0600`), `certs/` (`0640`), `cf_tunnel.env` (`0600`) |
-| `/var/lib/vextunnel/` | `vextunnel:vextunnel` `0700` | SQLite DB (`vextunnel.db`, `-wal`, `-shm`) & `backups/` (ONLY writable data path) |
+| `/etc/vextunnel/` | `root:vextunnel` `0750` | Read-only configs: `config.json`, `certs/` (`0640`), `cf_tunnel.env` (`0600`) |
+| `/var/lib/vextunnel/` | `vextunnel:vextunnel` `0700` | Writable data dir: `vextunnel.db` (`-wal`, `-shm`), **`hostkeys/`** (`0700`), `backups/` |
 | `/run/vextunnel/admin.sock` | `root:vextunnel` `0660` | Daemon ↔ CLI Unix socket (`RuntimeDirectory=vextunnel`) |
 | `/var/www/acme/` | `root:vextunnel` `0750` | Read-only ACME HTTP-01 challenge webroot |
 | `/etc/sysctl.d/99-vextunnel-tuning.conf` | `root:root` `0644` | Managed BBR / MPTCP / TCP tuning drop-in |
-
----
 
 ## 5. Module-by-Module Technical Specification
 
 ### 5.1 Ingress, Payload Parser & Auto-Detect (`internal/ingress`)
 
-- **MPTCP Disable:**
+* **Flexible Listeners (`config.json`):** Configure an array of `listeners` (`addr`, `mode`: `ws`, `wss`, `direct_ssh`, `enabled`) so `:80`, optional `:443`, optional `:8880`, or raw SSH ports can be toggled independently for seamless 3x-ui/Xray/Nginx co-existence.
+* **MPTCP Disable & `tcp4`:**
   ```go
   lc := net.ListenConfig{KeepAlive: 30 * time.Second}
   lc.SetMultipathTCP(false)
+  ln, err := lc.Listen(ctx, "tcp4", addr)
   ```
-- **Pre-Auth Shield:**
-  - Apply `SetReadDeadline(10s)` immediately on `Accept()`.
-  - Cap HTTP header read buffer at **8 KiB**; close immediately if exceeded.
-  - Enforce per-IP concurrent pre-auth limit (default: 20) and token-bucket rate limit before SSH handshake.
-- **Custom Payload State Machine (`payload.go`):**
-  - Read `\r\n\r\n`-delimited HTTP header blocks in a loop to support split payloads (e.g., `GET / HTTP/1.1` + `Host: www.zoom.us` + `Expect: 100-continue` followed by a second TCP segment `GET- / HTTP/1.1` + `Upgrade: Websocket`).
-  - **ACME HTTP-01:** If first block is `GET /.well-known/acme-challenge/<token>`, validate `<token>` strictly against `^[A-Za-z0-9_-]{16,128}$`, serve from `/var/www/acme/.well-known/acme-challenge/<token>`, and close.
-  - **`100-continue`:** If `Expect: 100-continue` is present and `Upgrade:` is not yet seen, optionally write `HTTP/1.1 100 Continue\r\n\r\n` (config toggle, default `true`) and continue reading the next block.
-  - **Upgrade:** On `Upgrade: websocket` (case-insensitive):
-    - If `Sec-WebSocket-Key` is present, compute RFC 6455 `Sec-WebSocket-Accept` (`base64(SHA1(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"))`) and respond `101 Switching Protocols`.
-    - Otherwise, respond `HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n`.
-  - **Non-VPN Probes:** Return a generic `400 Bad Request` or blank `200 OK` and close.
-- **Deadlock-Safe Mode Auto-Detect (`autodetect.go`):**
-  1. After sending `101`, set a `300ms` read deadline and `Peek(2)`.
+* **Pre-Auth Shield & Cloudflare CDN Real IP:**
+  * Apply `SetReadDeadline(10s)` immediately on `Accept()`.
+  * Cap HTTP header read buffer at **8 KiB**; close immediately if exceeded.
+  * **Real IP Resolution:** On public ingress (`:80`/`:443`), trust `CF-Connecting-IP` ONLY if `conn.RemoteAddr()` falls inside the official Cloudflare IPv4 CIDR list; otherwise use `RemoteAddr()` directly. This prevents both IP spoofing and accidental Cloudflare Edge IP bans.
+  * Enforce per-IP concurrent pre-auth limit (default: 20) and token-bucket rate limit before SSH handshake.
+* **Custom Payload State Machine (`payload.go`):**
+  * Wrap the accepted `net.Conn` in a buffered `net.Conn` backed by `*bufio.Reader` so pipelined bytes sent immediately after HTTP headers are NEVER lost.
+  * **Direct SSL→SSH (`:443`):** After TLS handshake, peek initial bytes; if they start with `"SSH-"`, bypass HTTP parsing and hand off directly to `sshserver`.
+  * Read `\r\n\r\n`-delimited HTTP header blocks in a loop to support split payloads (e.g., `GET / HTTP/1.1` + `Host: www.zoom.us` + `Expect: 100-continue` followed by `GET- / HTTP/1.1` + `Upgrade: Websocket`).
+  * **ACME HTTP-01:** If first block is `GET /.well-known/acme-challenge/<token>`, validate `<token>` strictly against `^[A-Za-z0-9_-]{16,128}$`, serve from `/var/www/acme/.well-known/acme-challenge/<token>`, and close.
+  * **`100-continue`:** If `Expect: 100-continue` is present and `Upgrade:` is not yet seen, optionally write `HTTP/1.1 100 Continue\r\n\r\n` (config toggle, default `true`) and continue reading the next block.
+  * **Upgrade:** On `Upgrade: websocket` (case-insensitive):
+    * If `Sec-WebSocket-Key` is present, compute RFC 6455 `Sec-WebSocket-Accept` (`base64(SHA1(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"))`) and respond `101 Switching Protocols`.
+    * Otherwise, respond `HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n`.
+  * **Non-Upgrade Payloads (`allow_non_ws_payloads` toggle, default `true`):** Support legacy mobile VPN payloads that send `GET` or `CONNECT` without `Upgrade: websocket` by responding `101 Switching Protocols` (or `200 Connection Established`) and proceeding to SSH auto-detect while keeping pre-auth timeouts and rate limits active.
+* **Deadlock-Safe Mode Auto-Detect (`autodetect.go`):**
+  1. After sending `101`/`200`, set a `300ms` read deadline and `Peek(2)` via the `bufio.Reader` wrapper.
   2. If bytes arrive:
-     - `"SS"` (verify `Peek(4) == "SSH-"`) → **Raw SSH Mode**.
-     - Masked WS frame (`(b[1] & 0x80) != 0` and opcode in `{0x01, 0x02, 0x08, 0x09}`) → **RFC 6455 Binary Frame Mode**.
+     * `"SS"` (verify `Peek(4) == "SSH-"`) → **Raw SSH Mode**.
+     * Masked WS frame (`(b[1] & 0x80) != 0` and opcode in `{0x01, 0x02, 0x08, 0x09}`) → **RFC 6455 Binary Frame Mode**.
   3. On `300ms` timeout (client waiting for server SSH banner): select **WS Frame Mode** if `Sec-WebSocket-Key` or `CF-Ray` was present, else **Raw SSH Mode**. Clear deadline and hand `net.Conn` to `sshserver`.
-- **TLS Listener (`:443`):** `MinVersion: tls.VersionTLS12`, `SessionTicketsDisabled: true`, atomic hot-reload via `GetCertificate` checking cert file `mtime`.
+* **TLS Listener (`:443`):** `MinVersion: tls.VersionTLS12`, `SessionTicketsDisabled: true`, atomic hot-reload via `GetCertificate` checking cert file `mtime`.
 
 ### 5.2 Virtual SSH-2 Server (`internal/sshserver`)
 
-- **Host Keys:** Auto-generate persistent `ed25519` and `rsa-3072` keys in `/etc/vextunnel/hostkeys/` (`0600`) on first start.
-- **Ciphers & KEX:** Modern defaults (`curve25519-sha256`, `chacha20-poly1305@openssh.com`, `aes128-gcm@openssh.com`, `aes256-gcm@openssh.com`). Provide `legacy_ssh_compat: false` config toggle for older Android clients.
-- **`PasswordCallback` & `fail2ban` Log Contract:**
+* **Host Keys:** Auto-generate persistent `ed25519` and `rsa-3072` keys in **`/var/lib/vextunnel/hostkeys/`** (`0700` dir, `0600` files) on first start (inside the writable `ReadWritePaths` sandbox).
+* **Ciphers & KEX (Android VPN App Compatible):**
+  * Default safe set: `curve25519-sha256`, `ecdh-sha2-nistp256`, `diffie-hellman-group14-sha256`; ciphers `chacha20-poly1305@openssh.com`, `aes128-gcm@openssh.com`, `aes256-gcm@openssh.com`, `aes128-ctr`, `aes256-ctr`; MACs `hmac-sha2-256-etm@openssh.com`, `hmac-sha2-256`.
+  * Keep genuinely weak algorithms (`sha1`, `3des`) behind `legacy_ssh_compat: false`.
+* **v1 Password Migration (`internal/security/password.go`):**
+  * New users use Argon2id (`argon2id$...`).
+  * Legacy v1 `pbkdf2_sha256$<salt>$<digest>` (200,000 iterations) MUST pass the salt as **UTF-8 bytes of the hex string (`[]byte(saltHex)`)**, NOT hex-decoded bytes, to match v1 `user_manager.py`.
+* **`PasswordCallback` & `fail2ban` Log Contract:**
   1. Reject immediately if real client IP is in `bruteforce` ban map.
   2. Lookup user; if missing, run dummy Argon2id verification (timing-attack mitigation).
   3. Verify password in constant time. On failure:
-     - Record in `bruteforce` map.
-     - Emit structured `slog.Warn` to `journald`:
+     * Record in `bruteforce` map.
+     * Emit structured `slog.Warn` to `journald`:
        ```text
        msg="ssh auth failed" event=ssh_auth_failed ip=<real_ip> username=<user>
        ```
-       *(This exact `event=ssh_auth_failed ip=<real_ip>` contract is consumed by `fail2ban`.)*
   4. Verify `status == "active"`, `expires_at > now`, and `(used_bytes + pending_bytes) < quota_bytes`.
   5. Attach `CountingConn` to `UserQuotaState` and register session.
-- **Channel Policy:**
-  - `direct-tcpip`: **Allow** (max `256` concurrent channels per session).
-  - `session` (`shell`, `pty-req`, `env`): **Dummy No-Op** (never spawn OS process; keep channel open for mobile app keepalive).
-  - `exec`, `subsystem` (SFTP), `x11`, `auth-agent`: **Reject (`Prohibited`)**.
-  - Global `tcpip-forward` (`-R`): **Reply `false`**.
-- **Mobile 4G Dead-Peer Detection:** Send `keepalive@vextunnel` every `30s` with `10s` timeout; force-close session after `3` consecutive failures.
+* **Channel Policy:**
+  * `direct-tcpip`: **Allow** (max `256` concurrent channels per session).
+  * `session` (`shell`, `pty-req`, `env`): **Dummy No-Op** (never spawn OS process; keep channel open for mobile app keepalive).
+  * `exec`, `subsystem` (SFTP), `x11`, `auth-agent`: **Reject (`Prohibited`)**.
+  * Global `tcpip-forward` (`-R`): **Reply `false`**.
+* **Mobile 4G Dead-Peer Detection:** Send `keepalive@vextunnel` every `30s` with `10s` timeout; force-close session after `3` consecutive failures.
 
 ### 5.3 Multi-Login & Session Registry (`internal/accounting/sessions.go`)
 
-- Track active sessions with real client IP and `context.CancelFunc`.
-- Configurable policies: `kick_oldest` (default for 4G reconnects), `strict_reject`, `unique_ip`.
-- `KillUser(userID)` MUST copy session pointers, release mutex, then invoke `cancel()` and `rawConn.Close()` to prevent deadlocks.
+* Track active sessions with real client IP and `context.CancelFunc`.
+* Configurable policies: `kick_oldest` (default for 4G reconnects), `strict_reject`, `unique_ip`.
+* `KillUser(userID)` MUST copy session pointers, release mutex, then invoke `cancel()` and `rawConn.Close()` to prevent deadlocks.
 
 ### 5.4 In-Memory Router, SSRF Shield & Anti-Abuse (`internal/router`)
 
-- **Pre-Dial Policy:**
-  - Target `127.0.0.1` on configured UDPGW ports (`7100`, `7200`, `7300`) → dispatch to `internal/udpgw`.
-  - Block outbound TCP ports: SMTP (`25, 465, 587, 2525`), Telnet (`23`), SMB/NetBIOS (`135-139, 445`), plus configurable extra ports.
-- **DNS-Rebinding / TOCTOU Shield (`net.Dialer.Control`):**
-  - Resolve DNS via IPv4-only fast resolvers (`1.1.1.1:53`, `8.8.8.8:53`, `3s` timeout).
-  - Inside `Dialer.Control`, parse `netip.ParseAddrPort(address)`, call `ip := ap.Addr().Unmap()` (blocks `::ffff:127.0.0.1` bypass), reject non-IPv4, and reject all blocked CIDRs:
+* **Pre-Dial Policy:**
+  * Target `127.0.0.1` on configured UDPGW ports (`7100`, `7200`, `7300`) → dispatch to `internal/udpgw`.
+  * Block outbound TCP ports: SMTP (`25, 465, 587, 2525`), Telnet (`23`), SMB/NetBIOS (`135-139, 445`), plus configurable extra ports.
+* **DNS-Rebinding / TOCTOU Shield (`net.Dialer.Control`):**
+  * Resolve DNS via explicit `"udp4"` fast resolvers (`1.1.1.1:53`, `8.8.8.8:53`, `3s` timeout) and dial using `"tcp4"`.
+  * Inside `Dialer.Control`, parse `netip.ParseAddrPort(address)`, call `ip := ap.Addr().Unmap()` (blocks `::ffff:127.0.0.1` bypass), reject non-IPv4, and reject all blocked CIDRs:
     `0.0.0.0/8`, `10.0.0.0/8`, `100.64.0.0/10`, `127.0.0.0/8`, `169.254.0.0/16` (Cloud Metadata), `172.16.0.0/12`, `192.168.0.0/16`, `224.0.0.0/4`, `240.0.0.0/4`, `255.255.255.255/32`.
-- **Optional BitTorrent Sniffer:** Peek first outbound bytes; drop channel if `\x13BitTorrent protocol` or HTTP `/announce?info_hash=` is detected.
-- **Half-Closed TCP Relay (`relay.go`):** Use `sync.Pool` 32 KiB buffers, propagate `CloseWrite()` on `EOF`, enforce `300s` idle deadline.
+* **Optional BitTorrent Sniffer:** Peek first outbound bytes; drop channel if `\x13BitTorrent protocol` or HTTP `/announce?info_hash=` is detected.
+* **Half-Closed TCP Relay (`relay.go`):** Use `sync.Pool` 32 KiB buffers, propagate `CloseWrite()` on `EOF`, enforce `300s` idle deadline.
 
-### 5.5 Embedded UDPGW Engine (`internal/udpgw`)
+### 5.5 Embedded Full-Cone UDPGW Engine (`internal/udpgw`)
 
-- Parse standard `badvpn-udpgw` binary frames (`2B LE length`, `1B flags`, `2B LE conID`, optional `4B/16B addr`, `2B BE port`, `payload`; cap frame length at `4096` bytes).
-- Handle `KEEPALIVE` (`0x01`, 3-byte frame) safely without out-of-bounds panic.
-- Drop `IPV6` (`0x08`) frames silently; enforce `isBlockedCIDR()` and block UDP amplification ports (`19, 161, 1900, 11211`).
-- Cap at `512` concurrent UDP sockets per SSH session (evict oldest idle).
-- Idle timeouts: `15s` for DNS (`0x04` or port `53`), `60s` for gaming/VoIP.
-- Serialize writes back to `ssh.Channel` via a dedicated mutex/write channel to prevent frame corruption.
-- Close all UDP sockets in `defer` on session exit. MUST include `go test -fuzz` coverage for frame decoding.
+* Parse standard `badvpn-udpgw` binary frames (`2B LE length` excluding the 2B length field itself, `1B flags`, `2B LE conID`, optional `4B/16B addr`, `2B BE port`, `payload`; cap frame length at `4096` bytes).
+* Handle `KEEPALIVE` (`0x01`, 3-byte frame) safely without out-of-bounds panic, and handle `REBIND` (`0x02`) by closing the old socket and binding a fresh one.
+* **Full-Cone NAT (Mandatory for WhatsApp Calls / STUN / Gaming):** MUST use unconnected **`net.ListenUDP("udp4", &net.UDPAddr{Port: 0})`** with `WriteToUDP` / `ReadFromUDP` (NEVER `net.DialUDP`).
+* **Explicit Pre-Send SSRF Guard:** Because `Dialer.Control` does not run on unconnected `WriteToUDP`, EVERY outbound datagram MUST be checked against `isBlockedCIDR(dstIP)` and blocked UDP amplification ports (`19, 161, 1900, 11211`) BEFORE calling `WriteToUDP`. Drop `IPV6` (`0x08`) frames silently.
+* Cap at `512` concurrent UDP sockets per SSH session (evict oldest idle).
+* Idle timeouts: `15s` for DNS (`0x04` or port `53`), `60s` for gaming/VoIP.
+* Serialize writes back to `ssh.Channel` via a dedicated mutex/write channel to prevent frame corruption.
+* Close all UDP sockets in `defer` on session exit. MUST include `go test -fuzz` coverage for frame decoding.
 
-### 5.6 Exact Atomic Accounting & Hard Cap (`internal/accounting`)
+### 5.6 Exact Atomic Accounting & Async Hard Cap (`internal/accounting`)
 
-- Wrap the post-`101` outer `net.Conn` with `CountingConn` (counts TCP + UDPGW + SSH overhead together).
-- Maintain `UserQuotaState` with `atomic.Int64` (`QuotaBytes`, `PersistedBytes`, `PendingUp`, `PendingDown`) and `atomic.Bool` (`CutTriggered`).
-- On `Read`/`Write`, atomically increment pending counters; if `Persisted + PendingUp + PendingDown >= QuotaBytes` (when `QuotaBytes > 0`), trigger `HandleQuotaExceeded(userID)` once via `CompareAndSwap` and return `ErrQuotaExceeded`.
-- **Flusher:** Every `15s`, `Swap(0)` pending deltas and batch-commit in a single SQLite transaction (restore deltas on error). On `SIGINT`/`SIGTERM`: close listeners → close sessions → final sync flush → `PRAGMA wal_checkpoint(TRUNCATE)`.
+* Wrap the post-`101` outer `net.Conn` with `CountingConn` (counts TCP + UDPGW + SSH overhead together).
+* Maintain `UserQuotaState` with `atomic.Int64` (`QuotaBytes`, `PersistedBytes`, `PendingUp`, `PendingDown`) and `atomic.Bool` (`CutTriggered`).
+* **Deadlock-Free Hard Cap:** On `Read`/`Write`, atomically increment pending counters; if `Persisted + PendingUp + PendingDown >= QuotaBytes` (when `QuotaBytes > 0`), trigger `HandleQuotaExceeded(userID)` **asynchronously in a new goroutine** (`if u.CutTriggered.CompareAndSwap(false, true) { go manager.HandleQuotaExceeded(u.UserID) }`) and immediately return `n, ErrQuotaExceeded`. NEVER call `KillUser` synchronously inside `Read`/`Write`.
+* **Flusher:** Every `15s`, `Swap(0)` pending deltas and batch-commit in a single SQLite transaction (restore deltas on error). On `SIGINT`/`SIGTERM`: close listeners → close sessions → final sync flush → `PRAGMA wal_checkpoint(TRUNCATE)`.
 
 ### 5.7 SQLite WAL Schema (`internal/store`)
 
-- Pragmas: `journal_mode=WAL`, `synchronous=NORMAL`, `busy_timeout=5000`, `foreign_keys=ON`.
-- Separate pools: Write pool (`SetMaxOpenConns(1)`), Read pool (`SetMaxOpenConns(4)`, `?mode=ro&_query_only=true`).
-- Tables:
-  - `users`: `id`, `username` (UNIQUE), `password_hash`, `sub_token` (32-hex UNIQUE), `status` (`active|locked|expired|exhausted`), `max_logins`, `quota_bytes`, `used_up_bytes`, `used_down_bytes`, `alert_flags` (bitmask `1=80%, 2=90%, 4=100%`), `expires_at`, `created_at`, `updated_at`, `note`.
-  - `daily_usage`: `(user_id, day_utc)` PK, `up_bytes`, `down_bytes`.
-  - `audit_logs`: `id`, `ts`, `event`, `username`, `client_ip`, `detail`.
-- Backups: Use `VACUUM INTO` for online consistent snapshots.
+* **Driver & DSN (`modernc.org/sqlite`):** Use stdlib `database/sql` with `modernc.org/sqlite` pragma DSN syntax:
+  * Write pool (`SetMaxOpenConns(1)`): `file:/var/lib/vextunnel/vextunnel.db?_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)`
+  * Read pool (`SetMaxOpenConns(4)`): `file:/var/lib/vextunnel/vextunnel.db?mode=ro&_pragma=query_only(1)&_pragma=busy_timeout(5000)`
+* Tables (managed via embedded versioned SQL in `internal/store/migrations.go`):
+  * `users`: `id`, `username` (UNIQUE), `password_hash`, `sub_token` (32-hex UNIQUE), `status` (`active|locked|expired|exhausted`), `max_logins`, `quota_bytes`, `used_up_bytes`, `used_down_bytes`, `alert_flags` (bitmask `1=80%, 2=90%, 4=100%`), `expires_at`, `created_at`, `updated_at`, `note`.
+  * `daily_usage`: `(user_id, day_utc)` PK, `up_bytes`, `down_bytes`.
+  * `audit_logs`: `id`, `ts`, `event`, `username`, `client_ip`, `detail`.
+* Backups: Use `VACUUM INTO` for online consistent snapshots.
 
 ### 5.8 Subscription Portal & Admin API (`internal/portal`, `internal/adminapi`)
 
-- **Sub Portal (`127.0.0.1:8088` — Zero Trust Only):**
-  - `GET /sub/<32-hex>` (embedded dark slate UI) and `GET /sub/<32-hex>?format=json`.
-  - Pre-DB regex `^[a-f0-9]{32}$`, rate limit `30 req/min` per `CF-Connecting-IP` (trusted ONLY from `127.0.0.1`), headers: `X-Robots-Tag: noindex, nofollow`, `X-Content-Type-Options: nosniff`, strict `CSP`.
-  - Display live usage = `DB used + RAM PendingUp + RAM PendingDown`.
-- **Admin Unix Socket (`/run/vextunnel/admin.sock`):**
-  - Endpoints: `/v1/users` (CRUD), `/v1/users/{name}/kick`, `/v1/users/{name}/reset-quota`, `/v1/sessions`, `/v1/health`.
-  - Ensures CLI changes immediately sync RAM state and terminate sessions when needed.
+* **Sub Portal (`127.0.0.1:8088` — Zero Trust Only):**
+  * `GET /sub/<32-hex>` (single-file embedded dark slate UI, zero external CDNs/Google Fonts) and `GET /sub/<32-hex>?format=json`.
+  * Pre-DB regex `^[a-f0-9]{32}$`, rate limit `30 req/min` per `CF-Connecting-IP` (trusted ONLY from `127.0.0.1`), headers: `X-Robots-Tag: noindex, nofollow`, `X-Content-Type-Options: nosniff`, strict `CSP`.
+  * Display live usage = `DB used + RAM PendingUp + RAM PendingDown`.
+* **Admin Unix Socket (`/run/vextunnel/admin.sock`):**
+  * Endpoints: `/v1/users` (CRUD), `/v1/users/{name}/kick`, `/v1/users/{name}/reset-quota`, `/v1/sessions`, `/v1/health`.
+  * Ensures CLI changes immediately sync RAM state and terminate sessions when needed.
 
 ### 5.9 OS Tuning, Firewall & Fail2ban (`internal/sysops` — CLI-Only Root)
 
 > **Strict Boundary:** `internal/sysops` MUST ONLY be invoked by `sudo vextunnel cli` or `install.sh`.
 
 #### A. Adaptive Network Tuner (`bbr + fq` vs `bbr + cake`)
+
 Detect host vCPU count, RAM, default egress NIC, kernel version, and `sch_cake` availability (`modprobe -n sch_cake`).
 
 | Measured / Declared Port Speed | vCPU | Recommended Profile | `tc` Bandwidth Ceiling | Fallback (`sch_cake` unavailable) |
@@ -296,34 +299,35 @@ Detect host vCPU count, RAM, default egress NIC, kernel version, and `sch_cake` 
 | **500 Mbps – 1 Gbps** | 1 vCPU | **`bbr` + `fq_codel`** or **`bbr` + `fq`** | Unshaped (save CPU) | `bbr` + `fq` |
 | **1.5 Gbps+** (e.g., Oracle ARM64 2+ OCPU) | 2+ vCPU | **`bbr` + `fq`** | Unshaped | `bbr` + `fq` |
 
-- **Anti-Self-Throttling Rule:** NEVER trust `ethtool` virtual NIC speed, and NEVER auto-apply a CAKE cap from a single blind speedtest. Run multi-stream test as a **recommendation only**, and require admin confirmation or manual port speed input (e.g., `200mbit`).
-- **Single-NIC Proxy CAKE Flags:**
+* **Anti-Self-Throttling Rule:** NEVER trust `ethtool` virtual NIC speed, and NEVER auto-apply a CAKE cap from a single blind speedtest. Run multi-stream test as a **recommendation only**, and require admin confirmation or manual port speed input (e.g., `200mbit`).
+* **Single-NIC Proxy CAKE Flags:**
   ```bash
   tc qdisc replace dev <iface> root cake bandwidth <rate> besteffort triple-isolate rtt <50ms|100ms> memlimit 32Mb
   ```
   *(Persist across reboots via `vextunnel-qdisc.service` oneshot unit; provide 1-click rollback to `fq`.)*
-- **Sysctl Drop-In (`/etc/sysctl.d/99-vextunnel-tuning.conf`):**
-  - Manage `net.ipv4.tcp_congestion_control`, `net.core.default_qdisc`, `net.mptcp.enabled = 0`, `net.ipv4.tcp_slow_start_after_idle = 0`, and safe RAM-scaled buffer caps.
-  - Warn before touching if another custom tuning file (e.g., `99-oracle-gaming.conf`) already exists.
+* **Sysctl Drop-In (`/etc/sysctl.d/99-vextunnel-tuning.conf`):**
+  * Manage `net.ipv4.tcp_congestion_control`, `net.core.default_qdisc`, `net.mptcp.enabled = 0`, `net.ipv4.tcp_slow_start_after_idle = 0`, and safe RAM-scaled buffer caps.
+  * Warn before touching if another custom tuning file (e.g., `99-oracle-gaming.conf`) already exists.
 
 #### B. Firewall Auto-Detect Adapter (`firewall.go`)
-- Detect active firewall before applying rules:
-  - If `ufw` is active → manage ports (`80/tcp`, `443/tcp`) strictly via `ufw`.
-  - Otherwise → manage via dedicated `VEXTUNNEL_IN` / `VEXTUNNEL_OUT` chains (idempotent `-C || -A`).
-- NEVER run `netfilter-persistent save` (prevents freezing ephemeral `fail2ban` chains).
-- Add defense-in-depth metadata drop rule:
+
+* Detect active firewall before applying rules:
+  * If `ufw` is active → manage configured listener ports strictly via `ufw`.
+  * Otherwise → manage via dedicated `VEXTUNNEL_IN` / `VEXTUNNEL_OUT` chains (idempotent `-C || -A`).
+* NEVER run `netfilter-persistent save` (prevents freezing ephemeral `fail2ban` chains).
+* Add defense-in-depth metadata drop rule:
   `iptables -A VEXTUNNEL_OUT -m owner --uid-owner vextunnel -d 169.254.0.0/16 -j DROP`.
 
 #### C. `fail2ban` Integration (`fail2ban.go`)
-- Generate `/etc/fail2ban/filter.d/vextunnel.conf` matching `event=ssh_auth_failed ip=<HOST>`.
-- Generate `/etc/fail2ban/jail.d/vextunnel.conf` using `backend = systemd`, `journalmatch = _SYSTEMD_UNIT=vextunnel.service`, `banaction = nftables-multiport` (fallback `iptables-multiport`), `maxretry = 5`, `findtime = 10m`, `bantime = 6h`.
-- **Cloudflare Proxy Safety:** Automatically ignore Cloudflare IP ranges (or disable kernel ban for proxied ingress) so Cloudflare Edge IPs are NEVER banned.
 
----
+* Generate `/etc/fail2ban/filter.d/vextunnel.conf` matching `event=ssh_auth_failed ip=<HOST>`.
+* Generate `/etc/fail2ban/jail.d/vextunnel.conf` using `backend = systemd`, `journalmatch = _SYSTEMD_UNIT=vextunnel.service`, `banaction = nftables-multiport` (fallback `iptables-multiport`), `maxretry = 5`, `findtime = 10m`, `bantime = 6h`.
+* **Cloudflare Proxy Safety:** Automatically ignore Cloudflare IP ranges (or disable kernel ban for proxied ingress) so Cloudflare Edge IPs are NEVER banned.
 
 ## 6. Hardened Systemd Units
 
 ### `/etc/systemd/system/vextunnel.service`
+
 ```ini
 [Unit]
 Description=VexTunnel v2 SSH-over-WebSocket Core
@@ -360,8 +364,8 @@ RestrictAddressFamilies=AF_INET AF_UNIX
 SystemCallFilter=@system-service
 SystemCallErrorNumber=EPERM
 
-Environment=GOMEMLIMIT=8GiB
-Nice=-5
+# Dynamic GOMEMLIMIT (~70% of host RAM, templated by install.sh; e.g., 512MiB..8GiB)
+Environment=GOMEMLIMIT=__AUTO_GOMEMLIMIT__
 LimitNOFILE=1000000
 LimitNPROC=65535
 Restart=always
@@ -372,24 +376,20 @@ TimeoutStopSec=15s
 WantedBy=multi-user.target
 ```
 
----
-
 ## 7. Phased Implementation Roadmap
 
 Implement strictly one phase per session. Do not advance until Exit Criteria pass.
 
 | Phase | Scope | Modules | Exit Criteria (Done-When) |
 | :--- | :--- | :--- | :--- |
-| **0** | Foundation | Repo layout, `go.mod`, `Makefile`, `docs/SPEC.md`, `.gitignore`, CI workflow | `go build`, `go vet`, `go test -race` pass cleanly |
+| **0** | Foundation | Repo layout, `go.mod`, `Makefile`, `docs/SPEC.md`, `.gitignore`, CI workflow | `go build`, `go vet`, `go test` pass cleanly |
 | **1** | Wire PoC | `ingress/` (`payload.go`, `wsframe.go`, `autodetect.go`) + minimal `sshserver/` (1 static user) + basic `direct-tcpip` | Real phone NetMod/HTTP Custom connects via `www.zoom.us` `100-continue` + `GET-` payload and loads YouTube; raw payload saved as unit test |
-| **2** | Security Core | `router/` (`Dialer.Control` SSRF, abuse ports, IPv4 DNS, `relay.go`) + `security/` (rate limit, bruteforce, `event=ssh_auth_failed` log) + hostkeys + MPTCP off + dummy shell + block `-R` | Unit + SSH `-D` tests confirm `169.254.169.254`, `127.0.0.1`, `10.0.0.1`, `smtp:25`, `-R`, `exec` are all rejected |
-| **3** | DB & Hard Cap | `store/` (SQLite WAL, migrations) + Argon2id/PBKDF2 + `accounting/` (`CountingConn`, `sessions.go`, `flusher.go`) + 4G keepalive | 10 MB quota user cut off instantly during 20 MB download; `SIGTERM` restart preserves exact bytes |
-| **4** | Embedded UDPGW | `udpgw/` (`protocol.go` + fuzz test, `engine.go` NAT map + janitor + amp port block) | WhatsApp call, gaming ping, UDP DNS work; goroutines & FDs return to baseline after abrupt disconnect |
-| **5** | CLI, Portal & SysOps | `adminapi/` (Unix socket) + `cli/` (menu + `vextunnel doctor`) + `portal/` (`127.0.0.1:8088`) + `notify/` (Telegram) + `sysops/` (BBR+FQ / BBR+CAKE, firewall adapter, `fail2ban`) | CLI kick/reset syncs live; Sub Portal shows live RAM+DB stats via `cloudflared`; `sysops` toggles & rolls back cleanly; `doctor` all-green |
-| **6** | TLS & Packaging | `:443` TLS hot-reload + ACME `/.well-known/` + `vextunnel.service` + `vextunnel-qdisc.service` + `install.sh` / `update.sh` (SHA-256 + rollback) / `uninstall.sh` | Clean Debian/Ubuntu ARM64 VM: install → upgrade → rollback → uninstall leaves zero leftovers |
+| **2** | Security Core | `router/` (`Dialer.Control` SSRF, abuse ports, IPv4 DNS, `relay.go`) + `security/` (rate limit, CF CIDR Real IP, bruteforce, `event=ssh_auth_failed` log) + hostkeys in `/var/lib/vextunnel/hostkeys/` + MPTCP off + dummy shell + block `-R` | Unit + SSH `-D` tests confirm `169.254.169.254`, `127.0.0.1`, `10.0.0.1`, `smtp:25`, `-R`, `exec` are all rejected |
+| **3** | DB & Hard Cap | `store/` (SQLite WAL `modernc` DSN, migrations) + Argon2id/v1-PBKDF2 + `accounting/` (`CountingConn` async cut, `sessions.go`, `flusher.go`) + 4G keepalive | 10 MB quota user cut off instantly during 20 MB download; `SIGTERM` restart preserves exact bytes; v1 PBKDF2 hash verifies cleanly |
+| **4** | Embedded UDPGW | `udpgw/` (`protocol.go` + fuzz test, `engine.go` Full-Cone `ListenUDP("udp4")` + `REBIND` + pre-send SSRF/amp port block + janitor) | WhatsApp call, gaming ping, UDP DNS work; goroutines & FDs return to baseline after abrupt disconnect |
+| **5** | CLI, Portal & SysOps | `adminapi/` (Unix socket) + `cli/` (stdlib `flag` menu + `vextunnel doctor`) + `portal/` (`127.0.0.1:8088` single-file UI) + `notify/` (Telegram) + `sysops/` (BBR+FQ / BBR+CAKE, firewall adapter, `fail2ban`) | CLI kick/reset syncs live; Sub Portal shows live RAM+DB stats via `cloudflared`; `sysops` toggles & rolls back cleanly; `doctor` all-green |
+| **6** | TLS & Packaging | `:443` TLS hot-reload + Direct SSL→SSH + ACME `/.well-known/` + `vextunnel.service` (dynamic `GOMEMLIMIT`) + `vextunnel-qdisc.service` + `install.sh` / `update.sh` (SHA-256 + rollback) / `uninstall.sh` | Clean Debian/Ubuntu ARM64 VM: install → upgrade → rollback → uninstall leaves zero leftovers |
 | **7** | Soak & Audit | 72h isolated VPS soak test + `pprof` leak profiling + `govulncheck` + `gosec` + 4-app QA matrix | Zero panics, flat RAM/goroutine graph over 72h, <2% delta vs `vnstat` |
-
----
 
 ## 8. Security Penetration & QA Checklist
 
@@ -404,13 +404,12 @@ Before tagging `v2.0.0`, verify every item:
 7. **MPTCP Check:** `sudo ss -Mlpn | grep vextunnel` → **0 lines**.
 8. **UDPGW Fuzzing:** `go test -fuzz=FuzzDecodeFrame ./internal/udpgw -fuzztime=60s` → **0 panics**.
 9. **Leak Test:** 50x rapid connect + abrupt airplane-mode drop → goroutines and `/proc/<pid>/fd` return to baseline within 2 minutes.
-10. **Client Matrix:** Verify NetMod, HTTP Custom, DarkTunnel, NapsternetV across Port 80 direct, Port 443 TLS, Cloudflare CDN WS, and UDPGW.
-
----
+10. **Client Matrix:** Verify NetMod, HTTP Custom, DarkTunnel, NapsternetV across Port 80 direct, Port 443 TLS / Direct SSL-SSH, Cloudflare CDN WS, and Full-Cone UDPGW.
 
 ## 9. AI Agent Execution Rules
 
-- **Strict Phase Scope:** Implement ONLY the requested phase. Do not refactor unrelated packages.
-- **Mandatory Gate:** Run `go vet ./...` and `go test -race -count=1 ./...` after every change; fix all warnings and race conditions before finishing.
-- **Regression Lock:** Once Phase 1 passes on a real phone, freeze the exact raw payload bytes as a unit test in `internal/ingress/payload_test.go`.
-- **Secret Hygiene:** NEVER commit or embed real VPS IPs, SSH private keys (`id_rsa`), TLS private keys, Telegram tokens, or Cloudflare tokens in the repository.
+* **Strict Phase Scope:** Implement ONLY the requested phase. Do not refactor unrelated packages.
+* **Modular Files:** Keep Go files focused and `< 350` lines where practical.
+* **Mandatory Gate:** Run `go vet ./...`, `CGO_ENABLED=0 go build ./...`, and `go test -race -count=1 ./...` (or `go test -count=1 ./...` on local machines without `gcc`, verifying `-race` in Linux CI).
+* **Regression Lock:** Once Phase 1 passes on a real phone, freeze the exact raw payload bytes as a unit test in `internal/ingress/payload_test.go`.
+* **Secret Hygiene:** NEVER commit or embed real VPS IPs, SSH private keys (`id_rsa`), TLS private keys, Telegram tokens, or Cloudflare tokens in the repository.

@@ -14,8 +14,8 @@ id_ed25519*
 # Build artifacts & binaries
 /bin/
 /dist/
-vextunnel
-vextunnel.exe
+/vextunnel
+/vextunnel.exe
 *.exe
 *.test
 *.out
