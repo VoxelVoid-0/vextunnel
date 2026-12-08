@@ -1,0 +1,6 @@
+* text=auto eol=lf
+*.sh text eol=lf
+*.service text eol=lf
+*.go text eol=lf
+*.md text eol=lf
+Makefile text eol=lf

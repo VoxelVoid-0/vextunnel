@@ -1,0 +1,30 @@
+# Local AI skills & scratch files (do not commit third-party skills)
+.ai/
+scratch/
+
+# Secrets & Certificates (NEVER commit)
+*.key
+*.pem
+*.crt
+*.env
+.env*
+id_rsa*
+id_ed25519*
+
+# Build artifacts & binaries
+/bin/
+/dist/
+vextunnel
+vextunnel.exe
+*.exe
+*.test
+*.out
+
+# Local runtime databases
+*.db
+*.db-wal
+*.db-shm
+
+# OS & IDE clutter
+.DS_Store
+Thumbs.db
