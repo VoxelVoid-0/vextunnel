@@ -2,12 +2,20 @@ package main
 
 import (
 	"bytes"
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 func TestRun(t *testing.T) {
 	t.Parallel()
+
+	missingCfg := filepath.Join(t.TempDir(), "missing-config.json")
 
 	tests := []struct {
 		name           string
@@ -50,17 +58,10 @@ func TestRun(t *testing.T) {
 			wantEmptyOut:  true,
 		},
 		{
-			name:          "serve prints phase notice and exits non-zero",
-			args:          []string{"serve"},
-			wantExit:      exitNotImplemented,
-			wantStderrSub: []string{"vextunnel serve: not implemented in Phase 0", "Phase 1+"},
-			wantEmptyOut:  true,
-		},
-		{
-			name:          "serve accepts config flag and prints phase notice",
-			args:          []string{"serve", "--config", "/etc/vextunnel/config.json"},
-			wantExit:      exitNotImplemented,
-			wantStderrSub: []string{"vextunnel serve: not implemented in Phase 0"},
+			name:          "serve fails cleanly when config file is missing",
+			args:          []string{"serve", "--config", missingCfg},
+			wantExit:      exitFailed,
+			wantStderrSub: []string{"failed to load configuration"},
 			wantEmptyOut:  true,
 		},
 		{
@@ -225,5 +226,69 @@ func TestRun(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+func TestRunServeGracefulShutdown(t *testing.T) {
+	t.Parallel()
+
+	tmp := t.TempDir()
+	hostKeyDir := filepath.ToSlash(filepath.Join(tmp, "hostkeys"))
+	cfgPath := filepath.Join(tmp, "config.json")
+	cfgJSON := fmt.Sprintf(`{
+		"listeners": [{"addr": "127.0.0.1:0", "mode": "ws", "enabled": true}],
+		"hostkey_dir": %q,
+		"users": {"alice": "secret"}
+	}`, hostKeyDir)
+	if err := os.WriteFile(cfgPath, []byte(cfgJSON), 0o600); err != nil {
+		t.Fatalf("write temp config: %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	var stdout, stderr syncBuffer
+	exitCh := make(chan int, 1)
+	go func() {
+		exitCh <- runWithContext(ctx, []string{"serve", "-config", cfgPath}, &stdout, &stderr)
+	}()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if strings.Contains(stderr.String(), "vextunnel ingress listening") {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if !strings.Contains(stderr.String(), "vextunnel ingress listening") {
+		cancel()
+		<-exitCh
+		t.Fatalf("serve did not report listening state: %s", stderr.String())
+	}
+
+	cancel()
+	code := <-exitCh
+	if code != exitOK {
+		t.Fatalf("serve exit code = %d, want %d (stderr=%s)", code, exitOK, stderr.String())
+	}
+	if !strings.Contains(stderr.String(), "vextunnel daemon stopped cleanly") {
+		t.Fatalf("missing clean shutdown log: %s", stderr.String())
 	}
 }

@@ -1,0 +1,159 @@
+package security
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"net/netip"
+	"strconv"
+	"sync/atomic"
+	"syscall"
+	"time"
+)
+
+var (
+	// ErrBlockedAddress indicates the target IP falls into a forbidden or non-IPv4 range.
+	ErrBlockedAddress = errors.New("security: blocked target IP address")
+	// ErrBlockedPort indicates the target TCP port is blocked by anti-abuse policy.
+	ErrBlockedPort = errors.New("security: blocked target port")
+	// ErrInvalidTarget indicates an invalid network, host, or port specification.
+	ErrInvalidTarget = errors.New("security: invalid target address")
+)
+
+var blockedIPv4CIDRs = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),       // Unspecified / "this" network
+	netip.MustParsePrefix("10.0.0.0/8"),      // RFC 1918 private
+	netip.MustParsePrefix("100.64.0.0/10"),   // CGNAT (RFC 6598)
+	netip.MustParsePrefix("127.0.0.0/8"),     // Loopback
+	netip.MustParsePrefix("169.254.0.0/16"),  // Link-local & cloud metadata
+	netip.MustParsePrefix("172.16.0.0/12"),   // RFC 1918 private
+	netip.MustParsePrefix("192.168.0.0/16"),  // RFC 1918 private
+	netip.MustParsePrefix("224.0.0.0/4"),     // Multicast
+	netip.MustParsePrefix("240.0.0.0/4"),     // Reserved / future use
+	netip.MustParsePrefix("255.255.255.255/32"), // Limited broadcast
+}
+
+var blockedAbusePorts = map[uint16]struct{}{
+	23:   {}, // Telnet
+	25:   {}, // SMTP
+	135:  {}, // RPC / NetBIOS
+	136:  {},
+	137:  {},
+	138:  {},
+	139:  {},
+	445:  {}, // SMB
+	465:  {}, // SMTPS
+	587:  {}, // SMTP submission
+	2525: {}, // Alternate SMTP
+}
+
+var fastIPv4DNSServers = []string{"1.1.1.1:53", "8.8.8.8:53"}
+
+// IsBlockedIP reports whether ip (after unmapping IPv4-mapped IPv6) is invalid,
+// non-IPv4, or falls within any blocked private/loopback/metadata/multicast CIDR.
+func IsBlockedIP(ip netip.Addr) bool {
+	ip = ip.Unmap()
+	if !ip.IsValid() || !ip.Is4() {
+		return true
+	}
+	for _, prefix := range blockedIPv4CIDRs {
+		if prefix.Contains(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+// IsBlockedPort reports whether port is zero or in the outbound anti-abuse blocklist.
+func IsBlockedPort(port uint16) bool {
+	if port == 0 {
+		return true
+	}
+	_, blocked := blockedAbusePorts[port]
+	return blocked
+}
+
+// SafeDialControl enforces IPv4-only sockets, SSRF CIDR blocking, and abuse-port
+// blocking at socket connection time to prevent DNS-rebinding/TOCTOU bypasses.
+func SafeDialControl(network, address string, _ syscall.RawConn) error {
+	if network != "tcp4" && network != "udp4" {
+		return fmt.Errorf("%w: unsupported network %q", ErrInvalidTarget, network)
+	}
+	ap, err := netip.ParseAddrPort(address)
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrInvalidTarget, err)
+	}
+	if IsBlockedIP(ap.Addr()) {
+		return fmt.Errorf("%w: %s", ErrBlockedAddress, ap.Addr().Unmap())
+	}
+	if IsBlockedPort(ap.Port()) {
+		return fmt.Errorf("%w: %d", ErrBlockedPort, ap.Port())
+	}
+	return nil
+}
+
+// SafeDialer performs IPv4-only TCP dials with MPTCP disabled and Dialer.Control
+// SSRF/anti-abuse enforcement.
+type SafeDialer struct {
+	dialer *net.Dialer
+}
+
+// NewSafeDialer constructs a SafeDialer using an IPv4-only DNS resolver and
+// SafeDialControl.
+func NewSafeDialer(timeout time.Duration) *SafeDialer {
+	if timeout <= 0 {
+		timeout = 10 * time.Second
+	}
+
+	var dnsIdx atomic.Uint64
+	dnsDialer := &net.Dialer{
+		Timeout: 3 * time.Second,
+	}
+	dnsDialer.SetMultipathTCP(false)
+
+	resolver := &net.Resolver{
+		PreferGo: true,
+		Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			idx := dnsIdx.Add(1) - 1
+			server := fastIPv4DNSServers[idx%uint64(len(fastIPv4DNSServers))]
+			return dnsDialer.DialContext(ctx, "udp4", server)
+		},
+	}
+
+	d := &net.Dialer{
+		Timeout:   timeout,
+		KeepAlive: 30 * time.Second,
+		Control:   SafeDialControl,
+		Resolver:  resolver,
+	}
+	d.SetMultipathTCP(false)
+
+	return &SafeDialer{dialer: d}
+}
+
+// DialContext validates the target address and connects strictly over tcp4.
+func (s *SafeDialer) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
+	if network != "tcp4" && network != "tcp" {
+		return nil, fmt.Errorf("%w: unsupported network %q", ErrInvalidTarget, network)
+	}
+	host, portStr, err := net.SplitHostPort(address)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrInvalidTarget, err)
+	}
+	portNum, err := strconv.ParseUint(portStr, 10, 16)
+	if err != nil || portNum == 0 {
+		return nil, fmt.Errorf("%w: invalid port %q", ErrInvalidTarget, portStr)
+	}
+	if IsBlockedPort(uint16(portNum)) {
+		return nil, fmt.Errorf("%w: %d", ErrBlockedPort, portNum)
+	}
+	if ip, err := netip.ParseAddr(host); err == nil {
+		if IsBlockedIP(ip) {
+			return nil, fmt.Errorf("%w: %s", ErrBlockedAddress, ip.Unmap())
+		}
+		// Normalize IPv4-mapped IPv6 literals to plain IPv4 before dialing tcp4.
+		address = netip.AddrPortFrom(ip.Unmap(), uint16(portNum)).String()
+	}
+	return s.dialer.DialContext(ctx, "tcp4", address)
+}

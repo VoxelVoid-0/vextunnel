@@ -3,15 +3,25 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
+	"net"
 	"os"
+	"os/signal"
+	"syscall"
+
+	"github.com/VoxelVoid-0/vextunnel/internal/config"
+	"github.com/VoxelVoid-0/vextunnel/internal/ingress"
+	"github.com/VoxelVoid-0/vextunnel/internal/sshserver"
 )
 
 const (
 	exitOK             = 0
+	exitFailed         = 1
 	exitNotImplemented = 1
 	exitUsage          = 2
 
@@ -23,10 +33,16 @@ const (
 var version = "v2.0.0-dev"
 
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	os.Exit(runWithContext(ctx, os.Args[1:], os.Stdout, os.Stderr))
 }
 
 func run(args []string, stdout, stderr io.Writer) int {
+	return runWithContext(context.Background(), args, stdout, stderr)
+}
+
+func runWithContext(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		printUsage(stderr)
 		return exitUsage
@@ -39,7 +55,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "version":
 		return runVersion(args[1:], stdout, stderr)
 	case "serve":
-		return runServe(args[1:], stderr)
+		return runServeWithContext(ctx, args[1:], stderr)
 	case "cli":
 		return runUnimplemented("cli", "Launch the interactive administrative CLI.", "Phase 5", args[1:], stderr)
 	case "doctor":
@@ -68,7 +84,7 @@ func runVersion(args []string, stdout, stderr io.Writer) int {
 	return exitOK
 }
 
-func runServe(args []string, stderr io.Writer) int {
+func runServeWithContext(ctx context.Context, args []string, stderr io.Writer) int {
 	fs := newSubcommandFlagSet("serve", "Run the unprivileged VexTunnel VPN daemon.", stderr)
 	configPath := fs.String("config", defaultConfigPath, "path to JSON configuration file")
 
@@ -87,8 +103,52 @@ func runServe(args []string, stderr io.Writer) int {
 		return exitUsage
 	}
 
-	fmt.Fprintln(stderr, "vextunnel serve: not implemented in Phase 0 (scheduled for Phase 1+)")
-	return exitNotImplemented
+	logger := slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	cfg, err := config.Load(*configPath)
+	if err != nil {
+		logger.Error("failed to load configuration", "err", err)
+		return exitFailed
+	}
+
+	sshSrv, err := sshserver.New(sshserver.Options{
+		HostKeyDir:      cfg.HostKeyDir,
+		Authenticator:   sshserver.NewStaticAuthenticator(cfg.Users),
+		LegacySSHCompat: cfg.LegacySSHCompat,
+		Logger:          logger,
+	})
+	if err != nil {
+		logger.Error("failed to initialize ssh server", "err", err)
+		return exitFailed
+	}
+
+	ingSrv, err := ingress.NewServer(ingress.Options{
+		Listeners:          cfg.Listeners,
+		AllowNonWSPayloads: cfg.AllowNonWSPayloads,
+		Send100Continue:    cfg.Send100Continue,
+		Logger:             logger,
+		Handler: func(connCtx context.Context, conn net.Conn, meta ingress.ConnMeta) {
+			sshSrv.HandleConn(connCtx, conn, meta.ClientIP)
+		},
+	})
+	if err != nil {
+		logger.Error("failed to initialize ingress server", "err", err)
+		return exitFailed
+	}
+
+	if err := ingSrv.Listen(ctx); err != nil {
+		logger.Error("failed to bind ingress listeners", "err", err)
+		return exitFailed
+	}
+	for _, addr := range ingSrv.Addrs() {
+		logger.Info("vextunnel ingress listening", "addr", addr.String())
+	}
+
+	if err := ingSrv.Serve(ctx); err != nil {
+		logger.Error("vextunnel serve exited with error", "err", err)
+		return exitFailed
+	}
+	logger.Info("vextunnel daemon stopped cleanly")
+	return exitOK
 }
 
 func runUnimplemented(name, summary, targetPhase string, args []string, stderr io.Writer) int {
