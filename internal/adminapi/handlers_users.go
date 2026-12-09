@@ -35,7 +35,8 @@ type UserResponse struct {
 	UpdatedAt      time.Time  `json:"updated_at"`
 }
 
-type createUserRequest struct {
+// CreateUserRequest defines the payload for creating a VPN user via Admin API.
+type CreateUserRequest struct {
 	Username   string     `json:"username"`
 	Password   string     `json:"password"`
 	MaxDevices int        `json:"max_devices"`
@@ -45,7 +46,8 @@ type createUserRequest struct {
 	Note       string     `json:"note"`
 }
 
-type updateUserRequest struct {
+// UpdateUserRequest defines the partial-update payload for modifying a VPN user.
+type UpdateUserRequest struct {
 	Password    *string    `json:"password"`
 	MaxDevices  *int       `json:"max_devices"`
 	QuotaBytes  *int64     `json:"quota_bytes"`
@@ -115,7 +117,7 @@ func (s *Server) handleGetUser(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
-	var req createUserRequest
+	var req CreateUserRequest
 	if !decodeJSONBody(w, r, &req) {
 		return
 	}
@@ -166,7 +168,7 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var req updateUserRequest
+	var req UpdateUserRequest
 	if !decodeJSONBody(w, r, &req) {
 		return
 	}

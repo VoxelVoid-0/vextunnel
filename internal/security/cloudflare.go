@@ -31,6 +31,13 @@ type CloudflareMatcher struct {
 	prefixes []netip.Prefix
 }
 
+// DefaultCloudflareIPv4CIDRs returns a copy of Cloudflare's built-in IPv4 CIDR list.
+func DefaultCloudflareIPv4CIDRs() []string {
+	out := make([]string, len(defaultCloudflareIPv4CIDRs))
+	copy(out, defaultCloudflareIPv4CIDRs)
+	return out
+}
+
 // DefaultCloudflareMatcher returns a matcher initialized with Cloudflare's
 // official IPv4 CIDR ranges.
 func DefaultCloudflareMatcher() *CloudflareMatcher {

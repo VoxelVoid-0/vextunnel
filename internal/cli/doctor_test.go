@@ -1,0 +1,191 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
+	"fmt"
+	"math/big"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/VoxelVoid-0/vextunnel/internal/adminapi"
+	"github.com/VoxelVoid-0/vextunnel/internal/store"
+	"github.com/VoxelVoid-0/vextunnel/internal/sysops"
+)
+
+type staticRunner struct {
+	fn func(name string, args ...string) ([]byte, error)
+}
+
+func (r staticRunner) Run(_ context.Context, name string, args ...string) ([]byte, error) {
+	return r.fn(name, args...)
+}
+
+func writeTestCertPair(t *testing.T, dir, prefix string, notBefore, notAfter time.Time) (string, string) {
+	t.Helper()
+	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		Subject:      pkix.Name{CommonName: "test.vextunnel.local"},
+		NotBefore:    notBefore,
+		NotAfter:     notAfter,
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &priv.PublicKey, priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	certPath := filepath.Join(dir, prefix+".crt")
+	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+	if err := os.WriteFile(certPath, certPEM, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	keyPath := filepath.Join(dir, prefix+".key")
+	// Placeholder non-secret bytes so PermissionCheck only verifies file existence/mode.
+	if err := os.WriteFile(keyPath, []byte("placeholder-key-file"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return certPath, keyPath
+}
+
+func TestRunDoctorAllGreenAndFailures(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	tmp := t.TempDir()
+
+	hostKeyDir := filepath.Join(tmp, "hostkeys")
+	if err := os.MkdirAll(hostKeyDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	dbPath := filepath.Join(tmp, "vextunnel.db")
+	st, err := store.Open(ctx, dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	adm, err := adminapi.New(adminapi.Options{
+		Version: "v2.0.0-doctor",
+		Store:   st,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	admSrv := httptest.NewServer(adm.Handler())
+	defer admSrv.Close()
+
+	admClient, err := adminapi.NewClient(adminapi.ClientOptions{BaseURL: admSrv.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	validCert, validKey := writeTestCertPair(t, tmp, "valid", now.Add(-24*time.Hour), now.Add(60*24*time.Hour))
+
+	cfgPath := filepath.Join(tmp, "config.json")
+	cfgJSON := fmt.Sprintf(`{
+		"listeners": [
+			{"addr": ":80", "mode": "ws", "enabled": true},
+			{"addr": ":443", "mode": "wss", "enabled": true, "tls_cert_file": %q, "tls_key_file": %q}
+		],
+		"hostkey_dir": %q,
+		"db_path": %q,
+		"admin_api": {"enabled": true, "listen_addr": "127.0.0.1:0"},
+		"portal": {"enabled": true, "listen_addr": "127.0.0.1:8088"}
+	}`, filepath.ToSlash(validCert), filepath.ToSlash(validKey), filepath.ToSlash(hostKeyDir), filepath.ToSlash(dbPath))
+	if err := os.WriteFile(cfgPath, []byte(cfgJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Mocked Linux host with BBR + MPTCP disabled + active systemd unit.
+	proc := filepath.Join(tmp, "proc")
+	for rel, val := range map[string]string{
+		"meminfo":                                    "MemTotal: 2097152 kB\n",
+		"sys/kernel/osrelease":                       "6.8.0\n",
+		"sys/net/ipv4/tcp_congestion_control":        "bbr\n",
+		"sys/net/core/default_qdisc":                 "fq\n",
+		"sys/net/mptcp/enabled":                      "0\n",
+		"sys/net/ipv4/tcp_available_congestion_control": "cubic bbr\n",
+	} {
+		p := filepath.Join(proc, rel)
+		_ = os.MkdirAll(filepath.Dir(p), 0o755)
+		_ = os.WriteFile(p, []byte(val), 0o644)
+	}
+
+	runner := staticRunner{fn: func(name string, args ...string) ([]byte, error) {
+		if name == "systemctl" {
+			return []byte("active\n"), nil
+		}
+		if name == "ip" {
+			return []byte("default via 10.0.0.1 dev eth0\n"), nil
+		}
+		return nil, nil
+	}}
+	det := &sysops.Detector{
+		Runner:   runner,
+		ProcRoot: proc,
+		OS:       "linux",
+		Arch:     "arm64",
+		NumCPU:   2,
+		RLimitFn: func() (uint64, uint64, bool, error) { return 1000000, 1000000, true, nil },
+		IsRootFn: func() bool { return true },
+	}
+
+	report := RunDoctor(ctx, DoctorOptions{
+		ConfigPath:  cfgPath,
+		Runner:      runner,
+		Detector:    det,
+		AdminClient: admClient,
+		Now:         func() time.Time { return now },
+	})
+	if !report.OK() || report.Failed != 0 || report.Warned != 0 {
+		var buf bytes.Buffer
+		WriteDoctorReport(&buf, report)
+		t.Fatalf("expected all-green doctor report, got:\n%s", buf.String())
+	}
+
+	// Failure scenario: expired TLS cert + MPTCP enabled + unreachable Admin API.
+	expCert, expKey := writeTestCertPair(t, tmp, "expired", now.Add(-60*24*time.Hour), now.Add(-24*time.Hour))
+	_ = os.WriteFile(filepath.Join(proc, "sys/net/mptcp/enabled"), []byte("1\n"), 0o644)
+	badCfgPath := filepath.Join(tmp, "bad-config.json")
+	badJSON := fmt.Sprintf(`{
+		"listeners": [{"addr": ":443", "mode": "wss", "enabled": true, "tls_cert_file": %q, "tls_key_file": %q}],
+		"hostkey_dir": %q,
+		"db_path": %q,
+		"admin_api": {"enabled": true, "listen_addr": "127.0.0.1:1"}
+	}`, filepath.ToSlash(expCert), filepath.ToSlash(expKey), filepath.ToSlash(hostKeyDir), filepath.ToSlash(dbPath))
+	if err := os.WriteFile(badCfgPath, []byte(badJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	badReport := RunDoctor(ctx, DoctorOptions{
+		ConfigPath: badCfgPath,
+		Runner:     runner,
+		Detector:   det,
+		Now:        func() time.Time { return now },
+	})
+	if badReport.OK() || badReport.Failed < 3 {
+		var buf bytes.Buffer
+		WriteDoctorReport(&buf, badReport)
+		t.Fatalf("expected at least 3 FAIL checks (expired cert, admin_api, mptcp), got:\n%s", buf.String())
+	}
+
+	var rendered bytes.Buffer
+	WriteDoctorReport(&rendered, badReport)
+	if !strings.Contains(rendered.String(), "[FAIL]") || !strings.Contains(rendered.String(), "Summary:") {
+		t.Fatalf("unexpected rendered report:\n%s", rendered.String())
+	}
+}

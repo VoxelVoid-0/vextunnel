@@ -10,9 +10,33 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
+
+	"github.com/VoxelVoid-0/vextunnel/internal/store"
 )
+
+// HealthResponse represents the typed payload returned by GET /v1/health.
+type HealthResponse struct {
+	Status           string        `json:"status"`
+	Version          string        `json:"version"`
+	UptimeSec        int64         `json:"uptime_sec"`
+	ActiveSessions   int           `json:"active_sessions"`
+	PendingUpBytes   int64         `json:"pending_up_bytes"`
+	PendingDownBytes int64         `json:"pending_down_bytes"`
+	DB               store.DBStats `json:"db"`
+}
+
+// SessionResponse represents an active VPN session returned by GET /v1/sessions.
+type SessionResponse struct {
+	ID          uint64    `json:"id"`
+	Username    string    `json:"username"`
+	ClientIP    string    `json:"client_ip"`
+	ConnectedAt time.Time `json:"connected_at"`
+	UpBytes     int64     `json:"up_bytes"`
+	DownBytes   int64     `json:"down_bytes"`
+}
 
 // Client is a lightweight stdlib HTTP client for communicating with the local
 // Admin API over a Unix domain socket or TCP4 endpoint.
@@ -107,6 +131,116 @@ func (c *Client) KickUser(ctx context.Context, username string) (int, error) {
 		return 0, err
 	}
 	return resp.Kicked, nil
+}
+
+// HealthStatus fetches typed server health and runtime statistics.
+func (c *Client) HealthStatus(ctx context.Context) (*HealthResponse, error) {
+	var out HealthResponse
+	if err := c.doJSON(ctx, http.MethodGet, "/v1/health", nil, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// CreateUser provisions a new VPN user via POST /v1/users.
+func (c *Client) CreateUser(ctx context.Context, req CreateUserRequest) (*UserResponse, error) {
+	var out UserResponse
+	if err := c.doJSON(ctx, http.MethodPost, "/v1/users", req, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// UpdateUser updates an existing VPN user via PATCH /v1/users/{name}.
+func (c *Client) UpdateUser(ctx context.Context, username string, req UpdateUserRequest) (*UserResponse, error) {
+	var out UserResponse
+	if err := c.doJSON(ctx, http.MethodPatch, "/v1/users/"+url.PathEscape(username), req, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// DeleteUser removes a VPN user and kicks active sessions via DELETE /v1/users/{name}.
+func (c *Client) DeleteUser(ctx context.Context, username string) (int, error) {
+	var resp struct {
+		Kicked int `json:"kicked"`
+	}
+	if err := c.doJSON(ctx, http.MethodDelete, "/v1/users/"+url.PathEscape(username), nil, &resp); err != nil {
+		return 0, err
+	}
+	return resp.Kicked, nil
+}
+
+// ListSessions returns active VPN sessions from GET /v1/sessions.
+func (c *Client) ListSessions(ctx context.Context) ([]SessionResponse, error) {
+	var resp struct {
+		Sessions []SessionResponse `json:"sessions"`
+	}
+	if err := c.doJSON(ctx, http.MethodGet, "/v1/sessions", nil, &resp); err != nil {
+		return nil, err
+	}
+	return resp.Sessions, nil
+}
+
+// ListDailyUsage returns per-day traffic totals from GET /v1/usage/daily.
+func (c *Client) ListDailyUsage(ctx context.Context, username string, days int) ([]store.DailyUsage, error) {
+	q := url.Values{}
+	if strings.TrimSpace(username) != "" {
+		q.Set("username", strings.TrimSpace(username))
+	}
+	if days > 0 {
+		q.Set("days", strconv.Itoa(days))
+	}
+	path := "/v1/usage/daily"
+	if enc := q.Encode(); enc != "" {
+		path += "?" + enc
+	}
+	var resp struct {
+		DailyUsage []store.DailyUsage `json:"daily_usage"`
+	}
+	if err := c.doJSON(ctx, http.MethodGet, path, nil, &resp); err != nil {
+		return nil, err
+	}
+	return resp.DailyUsage, nil
+}
+
+// ListAuditLogs returns recent audit log entries from GET /v1/audit.
+func (c *Client) ListAuditLogs(ctx context.Context, username string, limit int) ([]store.AuditLog, error) {
+	q := url.Values{}
+	if strings.TrimSpace(username) != "" {
+		q.Set("username", strings.TrimSpace(username))
+	}
+	if limit > 0 {
+		q.Set("limit", strconv.Itoa(limit))
+	}
+	path := "/v1/audit"
+	if enc := q.Encode(); enc != "" {
+		path += "?" + enc
+	}
+	var resp struct {
+		AuditLogs []store.AuditLog `json:"audit_logs"`
+	}
+	if err := c.doJSON(ctx, http.MethodGet, path, nil, &resp); err != nil {
+		return nil, err
+	}
+	return resp.AuditLogs, nil
+}
+
+// Backup triggers an online SQLite VACUUM INTO snapshot via POST /v1/backup.
+func (c *Client) Backup(ctx context.Context, filename string) (string, error) {
+	var reqBody any
+	if strings.TrimSpace(filename) != "" {
+		reqBody = struct {
+			Filename string `json:"filename"`
+		}{Filename: strings.TrimSpace(filename)}
+	}
+	var resp struct {
+		File string `json:"file"`
+	}
+	if err := c.doJSON(ctx, http.MethodPost, "/v1/backup", reqBody, &resp); err != nil {
+		return "", err
+	}
+	return resp.File, nil
 }
 
 // ResetQuota resets persisted and in-memory byte counters for username.

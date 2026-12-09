@@ -1,0 +1,12 @@
+[Unit]
+Description=VexTunnel v2 Persistent Network Qdisc
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/sbin/tc qdisc replace dev __IFACE__ root __QDISC_ARGS__
+
+[Install]
+WantedBy=multi-user.target
