@@ -250,6 +250,9 @@ func TestFirewallFail2banAndSystemdTemplates(t *testing.T) {
 	if !strings.Contains(unit, "RestrictAddressFamilies=AF_INET AF_UNIX") || !strings.Contains(unit, "Environment=GOMEMLIMIT=2GiB") {
 		t.Fatalf("unexpected vextunnel.service:\n%s", unit)
 	}
+	if strings.Contains(unit, "ExecReload") {
+		t.Fatalf("vextunnel.service must not define ExecReload SIGHUP trap:\n%s", unit)
+	}
 	qdiscUnit, err := RenderQdiscService(QdiscUnitOptions{Interface: "ens3", Qdisc: "cake", Bandwidth: "180mbit", RTT: "50ms"})
 	if err != nil || !strings.Contains(qdiscUnit, "/sbin/tc qdisc replace dev ens3 root cake bandwidth 180mbit") {
 		t.Fatalf("unexpected qdisc unit: err=%v\n%s", err, qdiscUnit)

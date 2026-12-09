@@ -216,24 +216,51 @@ func (s *Store) DeleteUser(ctx context.Context, username string) error {
 	return ensureOneRowAffected(res, username)
 }
 
-// SetLocked locks or unlocks a user account and updates its status.
+// SetLocked locks or unlocks a user account and recomputes its effective status
+// from expiry and quota state when unlocking.
 func (s *Store) SetLocked(ctx context.Context, username string, locked bool) error {
 	if s == nil {
 		return fmt.Errorf("%w: nil store", ErrInvalidInput)
 	}
-	status := StatusActive
-	if locked {
-		status = StatusLocked
-	}
-	res, err := s.writeDB.ExecContext(ctx, `
-		UPDATE users SET locked = ?, status = ?, updated_at = ?
-		WHERE username = ?`,
-		boolToInt(locked), status, time.Now().UTC().Unix(), username,
+	nowUnix := time.Now().UTC().Unix()
+	var (
+		res sql.Result
+		err error
 	)
+	if locked {
+		res, err = s.writeDB.ExecContext(ctx, `
+			UPDATE users SET locked = 1, status = ?, updated_at = ?
+			WHERE username = ?`,
+			StatusLocked, nowUnix, username,
+		)
+	} else {
+		res, err = s.writeDB.ExecContext(ctx, `
+			UPDATE users
+			SET locked = 0,
+			    status = CASE
+			        WHEN expires_at > 0 AND expires_at <= ? THEN ?
+			        WHEN quota_bytes > 0 AND used_bytes >= quota_bytes THEN ?
+			        ELSE ?
+			    END,
+			    updated_at = ?
+			WHERE username = ?`,
+			nowUnix, StatusExpired, StatusExhausted, StatusActive, nowUnix, username,
+		)
+	}
 	if err != nil {
 		return fmt.Errorf("store: set locked for %q: %w", username, err)
 	}
 	return ensureOneRowAffected(res, username)
+}
+
+func computeUnlockedStatus(expiresAt time.Time, quotaBytes, usedBytes int64, now time.Time) string {
+	if !expiresAt.IsZero() && !now.Before(expiresAt) {
+		return StatusExpired
+	}
+	if quotaBytes > 0 && usedBytes >= quotaBytes {
+		return StatusExhausted
+	}
+	return StatusActive
 }
 
 // UpdatePassword updates a user's stored password hash.

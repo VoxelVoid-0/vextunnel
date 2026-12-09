@@ -31,6 +31,8 @@ type ConnHandler func(ctx context.Context, conn net.Conn, meta ConnMeta)
 // Options configures an ingress Server.
 type Options struct {
 	Listeners          []config.ListenerConfig
+	MaxConcurrentConns int
+	MaxConnsPerIP      int
 	AllowNonWSPayloads bool
 	Send100Continue    bool
 	PreAuthTimeout     time.Duration
@@ -49,6 +51,7 @@ type activeListener struct {
 // Server manages MPTCP-off IPv4 ingress listeners and pre-auth payload handling.
 type Server struct {
 	opts      Options
+	limiter   *connLimiter
 	mu        sync.Mutex
 	listeners []activeListener
 }
@@ -70,7 +73,10 @@ func NewServer(opts Options) (*Server, error) {
 	if opts.Logger == nil {
 		opts.Logger = slog.Default()
 	}
-	return &Server{opts: opts}, nil
+	return &Server{
+		opts:    opts,
+		limiter: newConnLimiter(opts.MaxConcurrentConns, opts.MaxConnsPerIP),
+	}, nil
 }
 
 // Listen binds all enabled tcp4 listeners with MPTCP disabled.
@@ -99,13 +105,13 @@ func (s *Server) Listen(ctx context.Context) error {
 
 		var tlsCfg *tls.Config
 		if lnCfg.Mode == config.ModeWSS {
-			cert, err := tls.LoadX509KeyPair(lnCfg.TLSCertFile, lnCfg.TLSKeyFile)
+			reloader, err := newCertReloader(lnCfg.TLSCertFile, lnCfg.TLSKeyFile, s.opts.Logger)
 			if err != nil {
 				closeBound()
 				return fmt.Errorf("ingress: load TLS keypair for %q: %w", lnCfg.Addr, err)
 			}
 			tlsCfg = &tls.Config{
-				Certificates:           []tls.Certificate{cert},
+				GetCertificate:         reloader.getCertificate,
 				MinVersion:             tls.VersionTLS12,
 				SessionTicketsDisabled: true,
 			}
@@ -224,11 +230,25 @@ func (s *Server) acceptLoop(ctx context.Context, al activeListener, connWG *sync
 			return fmt.Errorf("ingress: accept %s: %w", al.cfg.Addr, err)
 		}
 
+		peerIP := security.PeerIP(rawConn.RemoteAddr())
+		if ok, reason, shouldLog, suppressed := s.limiter.acquire(peerIP); !ok {
+			_ = rawConn.Close()
+			if shouldLog {
+				s.opts.Logger.Warn("ingress connection rejected by admission limit",
+					"reason", reason,
+					"remote", rawConn.RemoteAddr().String(),
+					"suppressed", suppressed,
+				)
+			}
+			continue
+		}
+
 		connWG.Add(1)
-		go func(c net.Conn) {
+		go func(c net.Conn, ip netip.Addr) {
 			defer connWG.Done()
+			defer s.limiter.release(ip)
 			s.handleConn(ctx, al, c)
-		}(rawConn)
+		}(rawConn, peerIP)
 	}
 }
 

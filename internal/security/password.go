@@ -16,8 +16,10 @@ import (
 )
 
 const (
+	maxEncodedHashLen = 512
+
 	pbkdf2DefaultIterations = 200000
-	pbkdf2MaxIterations     = 5000000
+	pbkdf2MaxIterations     = 1000000
 	pbkdf2KeyLen            = 32
 	pbkdf2SaltBytes         = 16
 	pbkdf2Prefix            = "pbkdf2_sha256"
@@ -28,8 +30,8 @@ const (
 	argon2Threads     = 2
 	argon2KeyLen      = 32
 	argon2SaltBytes   = 16
-	argon2MaxMemory   = 1024 * 1024
-	argon2MaxTime     = 32
+	argon2MaxMemory   = 128 * 1024
+	argon2MaxTime     = 10
 	argon2MaxThreads  = 16
 	dummySaltHex      = "00000000000000000000000000000000"
 	dummyDigestHexLen = 64
@@ -84,7 +86,7 @@ func HashPasswordArgon2id(password string) (string, error) {
 // VerifyPassword verifies a plaintext password against a stored PBKDF2-SHA256
 // (3-part v1 or 4-part parameterized) or Argon2id encoded hash in constant time.
 func VerifyPassword(encodedHash string, password []byte) bool {
-	if encodedHash == "" || len(password) == 0 {
+	if encodedHash == "" || len(encodedHash) > maxEncodedHashLen || len(password) == 0 {
 		return false
 	}
 	switch {

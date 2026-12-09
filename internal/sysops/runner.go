@@ -19,6 +19,8 @@ const defaultCommandTimeout = 5 * time.Second
 var (
 	// ErrCommandNotAllowed indicates an attempt to run a binary outside the fixed allowlist.
 	ErrCommandNotAllowed = errors.New("sysops: command not allowed")
+	// ErrCommandNotFound indicates an allowlisted binary is missing from $PATH.
+	ErrCommandNotFound = errors.New("sysops: command not found in PATH")
 	// ErrInvalidInput indicates a malformed interface name, bandwidth rate, RTT, or port.
 	ErrInvalidInput = errors.New("sysops: invalid input")
 
@@ -71,6 +73,9 @@ func (r ExecRunner) Run(ctx context.Context, name string, args ...string) ([]byt
 	cmd := exec.CommandContext(runCtx, name, args...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
+		if errors.Is(err, exec.ErrNotFound) {
+			return out, fmt.Errorf("%w: %s: %w", ErrCommandNotFound, name, err)
+		}
 		trimmed := strings.TrimSpace(string(out))
 		if trimmed != "" {
 			return out, fmt.Errorf("sysops: run %s %v: %w (%s)", name, args, err, trimmed)
@@ -78,6 +83,10 @@ func (r ExecRunner) Run(ctx context.Context, name string, args ...string) ([]byt
 		return out, fmt.Errorf("sysops: run %s %v: %w", name, args, err)
 	}
 	return out, nil
+}
+
+func isCommandNotFound(err error) bool {
+	return errors.Is(err, ErrCommandNotFound) || errors.Is(err, exec.ErrNotFound)
 }
 
 // ValidateInterface validates a Linux network interface name before passing it to tc or sysctl.

@@ -399,7 +399,6 @@ Type=simple
 User=${SERVICE_USER}
 Group=${SERVICE_GROUP}
 ExecStart=${INSTALL_BIN} serve --config ${CONFIG_FILE}
-ExecReload=/bin/kill -HUP \$MAINPID
 RuntimeDirectory=vextunnel
 RuntimeDirectoryMode=0750
 

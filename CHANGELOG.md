@@ -4,6 +4,25 @@ All notable changes to VexTunnel are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.3] - 2026-12-10
+
+### Security & Reliability Hardening
+
+- **Ingress Admission Caps (`internal/ingress`, `internal/config`):** Enforced bounded pre-goroutine connection admission (`max_concurrent_conns` default `4096`, `max_conns_per_ip` default `64`) with rate-limited rejection logging and deterministic release on disconnect.
+- **Systemd `ExecReload` Fix (`deploy/vextunnel.service`, `scripts/install.sh`, `internal/sysops`):** Removed `ExecReload=/bin/kill -HUP $MAINPID` so `systemctl reload` cannot terminate the daemon with an unhandled `SIGHUP`.
+- **Atomic User Updates, Safe Quota Reset & Accurate Unlock Status (`internal/store`, `internal/accounting`, `internal/adminapi`):**
+  - Applied multi-field user updates and corresponding `audit_logs` writes inside a single SQLite transaction (`UpdateUserAtomic`).
+  - Coordinated quota resets (`Manager.ResetUserQuota`) against in-flight flushes so SQLite persistence runs first and RAM/session counters zero only after commit succeeds.
+  - Recomputed unlocked user status (`expired` / `exhausted` / `active`) from expiry and quota state instead of unconditionally forcing `active`.
+  - Added concurrent multi-channel quota enforcement stress coverage without adding hot-path locks to `internal/accounting/counter.go`.
+- **Admin API TCP Auth Enforcement (`internal/config`, `internal/adminapi`):** Required a non-empty `auth_token` whenever `admin_api.listen_addr` binds any TCP address (including loopback), while preserving unauthenticated local Unix socket defaults.
+- **Targeted Security & SysOps Fixes:**
+  - `internal/notify/dispatcher.go`: Recorded cooldown timestamps only after successful queue enqueue so dropped events do not suppress subsequent alerts.
+  - `internal/security/password.go`: Enforced a 512-byte max encoded hash length and tighter verification bounds (Argon2id `m <= 128 MiB`, `t <= 10`; PBKDF2 `iterations <= 1,000,000`).
+  - `internal/sysops/net_tuner.go`: Snapshotted any existing sysctl drop-in before writing and rolled back automatically if `sysctl -p` fails.
+  - `internal/sysops/fail2ban.go`: Validated `extraIgnoreIPs` via `netip.ParseAddr`/`netip.ParsePrefix` and returned actionable `apt`/`dnf` install instructions when `fail2ban-client` is missing from `$PATH`.
+- **WSS TLS Certificate Auto-Reload (`internal/ingress`):** Added mtime/size-checked, mutex-cached `GetCertificate` loading on `wss` listeners with fallback to the last valid certificate on transient read errors.
+
 ## [2.0.0] - 2026-12-10
 
 Complete ground-up Go rewrite of VexTunnel as a single static `CGO_ENABLED=0` binary (`vextunnel`).
@@ -12,9 +31,9 @@ Complete ground-up Go rewrite of VexTunnel as a single static `CGO_ENABLED=0` bi
 
 - **Ingress Engine (`internal/ingress`):**
   - Multi-listener TCP4 configuration (`ws`, `wss`, `direct_ssh`) with `SetMultipathTCP(false)`.
-  - Custom payload parser supporting split HTTP headers, `Expect: 100-continue`, `GET-`, non-Upgrade legacy mobile payloads, and ACME HTTP-01 challenge serving.
-  - Deadlock-safe `bufio.Reader` auto-detection between RFC 6455 WebSocket binary frames and raw SSH-2 streams.
-  - TLS listener with zero-downtime certificate hot-reload (`GetCertificate`) and Direct SSL-to-SSH bypass.
+  - Custom payload parser supporting split HTTP headers, `Expect: 100-continue`, `GET-`, and non-Upgrade legacy mobile payloads (relaxed HTTP-101/WebSocket framing is intentional for mobile SSH-WS client compatibility).
+  - Deadlock-safe `bufio.Reader` auto-detection between WebSocket binary frames and raw SSH-2 streams.
+  - TLS termination (`wss`) with Direct SSL-to-SSH bypass (`direct_ssh` bypasses HTTP/WS framing entirely).
 - **Virtual SSH-2 Server (`internal/sshserver`):**
   - Pure-Go `golang.org/x/crypto/ssh` server with zero Linux OS users and zero `os/exec` calls.
   - Persistent `ed25519` and `rsa-3072` hostkeys stored in `/var/lib/vextunnel/hostkeys`.
@@ -23,7 +42,7 @@ Complete ground-up Go rewrite of VexTunnel as a single static `CGO_ENABLED=0` bi
 - **Security & Routing (`internal/security`, `internal/router`):**
   - Argon2id password hashing with constant-time v1 PBKDF2-SHA256 migration compatibility and timing-attack mitigation.
   - Pre-auth rate limiting, Cloudflare IPv4 CIDR-aware real IP resolution, and brute-force banning with `event=ssh_auth_failed` `journald` logging.
-  - IPv4-only DNS + `Dialer.Control` SSRF shield blocking loopback, private, link-local, multicast, and cloud metadata (`169.254.0.0/16`) CIDRs, plus abuse ports and optional BitTorrent protocol sniffing.
+  - IPv4-only DNS + `Dialer.Control` SSRF shield blocking loopback, private, link-local, multicast, and cloud metadata (`169.254.0.0/16`) CIDRs, plus abuse ports and optional BitTorrent peer-wire handshake / best-effort HTTP tracker (`/announce?info_hash=`) sniffing.
 - **Embedded Full-Cone NAT UDPGW (`internal/udpgw`):**
   - Native `badvpn-udpgw` binary protocol parser (fuzz-tested) with `KEEPALIVE` and `REBIND` support.
   - Unconnected `ListenUDP("udp4")` NAT mapping with per-datagram pre-send SSRF and amplification-port validation.

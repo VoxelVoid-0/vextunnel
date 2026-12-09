@@ -178,6 +178,15 @@ func TestDispatcherNonBlockingQueueDropAndCooldown(t *testing.T) {
 			t.Fatal("timed out waiting for queued deliveries")
 		}
 	}
+	// Dropped event must NOT record cooldown: retrying 3.3.3.3 at the same timestamp succeeds.
+	if !d.Notify(Event{Type: EventBruteForceBan, Subject: "ban 3 retry", Key: "3.3.3.3"}) {
+		t.Fatal("expected previously dropped event to enqueue without cooldown suppression")
+	}
+	select {
+	case <-finished:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for retried delivery")
+	}
 	// Advance clock past cooldown and ensure same key is accepted again.
 	mu.Lock()
 	now = now.Add(61 * time.Second)
@@ -193,7 +202,7 @@ func TestDispatcherNonBlockingQueueDropAndCooldown(t *testing.T) {
 	}
 
 	st := d.Stats()
-	if st.Suppressed != 1 || st.Dropped != 1 || st.Enqueued != 3 || st.Delivered != 3 {
+	if st.Suppressed != 1 || st.Dropped != 1 || st.Enqueued != 4 || st.Delivered != 4 {
 		t.Fatalf("unexpected stats: %+v", st)
 	}
 }

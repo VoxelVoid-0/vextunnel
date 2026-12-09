@@ -84,7 +84,10 @@ func New(opts Options) (*Server, error) {
 		startedAt: time.Now().UTC(),
 		logger:    logger,
 	}
-	if opts.AuthToken != "" {
+	if strings.TrimSpace(opts.ListenAddr) != "" && strings.TrimSpace(opts.AuthToken) == "" {
+		return nil, errors.New("adminapi: auth_token is required when listen_addr is set")
+	}
+	if strings.TrimSpace(opts.AuthToken) != "" {
 		s.authHash = sha256.Sum256([]byte(opts.AuthToken))
 		s.hasAuth = true
 	}
@@ -122,6 +125,9 @@ func (s *Server) Listen(ctx context.Context) error {
 
 	listenAddr := strings.TrimSpace(s.opts.ListenAddr)
 	if listenAddr != "" {
+		if !s.hasAuth {
+			return errors.New("adminapi: auth_token is required for TCP listen_addr")
+		}
 		lc := net.ListenConfig{KeepAlive: 30 * time.Second}
 		lc.SetMultipathTCP(false)
 		ln, err := lc.Listen(ctx, "tcp4", listenAddr)

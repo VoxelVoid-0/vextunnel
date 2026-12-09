@@ -92,6 +92,9 @@ func (m *Manager) Flush(ctx context.Context) error {
 		ctx = context.Background()
 	}
 
+	m.flushMu.Lock()
+	defer m.flushMu.Unlock()
+
 	m.mu.Lock()
 	snapshots := make([]pendingSnapshot, 0, len(m.users))
 	deltas := make([]store.UsageDelta, 0, len(m.users))
@@ -156,6 +159,9 @@ func (m *Manager) FlushUser(ctx context.Context, username string) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+
+	m.flushMu.Lock()
+	defer m.flushMu.Unlock()
 
 	m.mu.Lock()
 	uState := m.users[username]

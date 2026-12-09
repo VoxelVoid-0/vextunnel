@@ -2,11 +2,13 @@ package security
 
 import (
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"strings"
 	"testing"
 
+	"golang.org/x/crypto/argon2"
 	"golang.org/x/crypto/pbkdf2"
 )
 
@@ -107,11 +109,26 @@ func TestPasswordEdgeCasesAndEmptyRejections(t *testing.T) {
 		"argon2id$v=99$m=65536,t=3,p=2$aa$bb",
 		"argon2id$v=19$m=0,t=3,p=2$aa$bb",
 		"argon2id$v=19$m=65536,t=3,p=2$!invalid!$bb",
+		"argon2id$v=19$m=131073,t=3,p=2$aa$bb",
+		"argon2id$v=19$m=64,t=11,p=1$aa$bb",
+		"pbkdf2_sha256$1000001$" + strings.Repeat("a", 32) + "$" + strings.Repeat("0", 64),
+		"pbkdf2_sha256$" + strings.Repeat("a", 450) + "$" + strings.Repeat("0", 64),
+		"argon2id$v=19$m=64,t=1,p=1$" + strings.Repeat("A", 500) + "$bb",
 	}
 	for _, h := range malformed {
 		if VerifyPassword(h, []byte("pass")) {
 			t.Fatalf("VerifyPassword(%q) = true, want false", h)
 		}
+	}
+
+	// Verify exact Argon2id upper bound (t=10) still works while t=11 is rejected.
+	salt := []byte("0123456789abcdef")
+	dk := argon2.IDKey([]byte("bound-pass"), salt, 10, 64, 1, 32)
+	okBounded := "argon2id$v=19$m=64,t=10,p=1$" +
+		base64.RawStdEncoding.EncodeToString(salt) + "$" +
+		base64.RawStdEncoding.EncodeToString(dk)
+	if !VerifyPassword(okBounded, []byte("bound-pass")) {
+		t.Fatal("VerifyPassword() rejected valid bounded Argon2id t=10 hash")
 	}
 
 	DummyVerifyPassword([]byte("some-password"))

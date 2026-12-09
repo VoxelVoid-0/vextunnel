@@ -103,7 +103,7 @@ func TestRunDoctorAllGreenAndFailures(t *testing.T) {
 		],
 		"hostkey_dir": %q,
 		"db_path": %q,
-		"admin_api": {"enabled": true, "listen_addr": "127.0.0.1:0"},
+		"admin_api": {"enabled": true, "listen_addr": "127.0.0.1:0", "auth_token": "doctor-test-token"},
 		"portal": {"enabled": true, "listen_addr": "127.0.0.1:8088"}
 	}`, filepath.ToSlash(validCert), filepath.ToSlash(validKey), filepath.ToSlash(hostKeyDir), filepath.ToSlash(dbPath))
 	if err := os.WriteFile(cfgPath, []byte(cfgJSON), 0o600); err != nil {
@@ -165,7 +165,7 @@ func TestRunDoctorAllGreenAndFailures(t *testing.T) {
 		"listeners": [{"addr": ":443", "mode": "wss", "enabled": true, "tls_cert_file": %q, "tls_key_file": %q}],
 		"hostkey_dir": %q,
 		"db_path": %q,
-		"admin_api": {"enabled": true, "listen_addr": "127.0.0.1:1"}
+		"admin_api": {"enabled": true, "listen_addr": "127.0.0.1:1", "auth_token": "doctor-test-token"}
 	}`, filepath.ToSlash(expCert), filepath.ToSlash(expKey), filepath.ToSlash(hostKeyDir), filepath.ToSlash(dbPath))
 	if err := os.WriteFile(badCfgPath, []byte(badJSON), 0o600); err != nil {
 		t.Fatal(err)

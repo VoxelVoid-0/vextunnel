@@ -178,21 +178,24 @@ func (d *Dispatcher) Notify(ev Event) bool {
 		d.mu.Unlock()
 		return false
 	}
+	var key string
 	if d.cooldown > 0 {
-		key := ev.dedupeKey()
+		key = ev.dedupeKey()
 		if prev, ok := d.lastSent[key]; ok && now.Sub(prev) < d.cooldown {
 			d.mu.Unlock()
 			d.suppressed.Add(1)
 			return false
 		}
-		if len(d.lastSent) >= maxCooldownEntries {
-			d.pruneCooldownLocked(now)
-		}
-		d.lastSent[key] = now
 	}
 
 	select {
 	case d.queue <- ev:
+		if d.cooldown > 0 {
+			if len(d.lastSent) >= maxCooldownEntries {
+				d.pruneCooldownLocked(now)
+			}
+			d.lastSent[key] = now
+		}
 		d.mu.Unlock()
 		d.enqueued.Add(1)
 		return true

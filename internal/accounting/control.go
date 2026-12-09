@@ -1,6 +1,8 @@
 package accounting
 
 import (
+	"context"
+
 	"github.com/VoxelVoid-0/vextunnel/internal/store"
 )
 
@@ -126,21 +128,54 @@ func (m *Manager) TotalPendingBytes() (up int64, down int64) {
 	return up, down
 }
 
+// ResetUserQuota coordinates against concurrent flushes, executes persistReset
+// against durable storage FIRST, and zeroes in-memory pending/session counters
+// only after DB persistence succeeds.
+func (m *Manager) ResetUserQuota(ctx context.Context, username string, persistReset func(context.Context) error) error {
+	if m == nil || username == "" {
+		if persistReset != nil {
+			return persistReset(ctx)
+		}
+		return nil
+	}
+	m.flushMu.Lock()
+	defer m.flushMu.Unlock()
+
+	if persistReset != nil {
+		if err := persistReset(ctx); err != nil {
+			return err
+		}
+	}
+	m.resetUserStateLocked(username)
+	return nil
+}
+
 // ResetUserState zeroes in-memory usage counters and clears cut triggers for username.
 func (m *Manager) ResetUserState(username string) {
 	if m == nil || username == "" {
 		return
 	}
+	m.flushMu.Lock()
+	defer m.flushMu.Unlock()
+	m.resetUserStateLocked(username)
+}
+
+func (m *Manager) resetUserStateLocked(username string) {
 	m.mu.Lock()
 	uState := m.users[username]
+	sessions := append([]*Session(nil), m.sessions[username]...)
 	m.mu.Unlock()
-	if uState == nil {
-		return
+
+	if uState != nil {
+		uState.PersistedBytes.Store(0)
+		uState.PendingUp.Store(0)
+		uState.PendingDown.Store(0)
+		uState.CutTriggered.Store(false)
 	}
-	uState.PersistedBytes.Store(0)
-	uState.PendingUp.Store(0)
-	uState.PendingDown.Store(0)
-	uState.CutTriggered.Store(false)
+	for _, sess := range sessions {
+		sess.UpBytes.Store(0)
+		sess.DownBytes.Store(0)
+	}
 }
 
 // DeleteUserState kicks all active sessions for username and removes cached state.

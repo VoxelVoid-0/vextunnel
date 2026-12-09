@@ -57,7 +57,6 @@ Type=simple
 User=vextunnel
 Group=vextunnel
 ExecStart=%s serve --config %s
-ExecReload=/bin/kill -HUP $MAINPID
 RuntimeDirectory=vextunnel
 RuntimeDirectoryMode=0750
 

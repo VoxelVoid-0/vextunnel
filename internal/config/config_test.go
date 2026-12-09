@@ -20,6 +20,9 @@ func TestDefaultValidates(t *testing.T) {
 	if !cfg.AllowNonWSPayloads || !cfg.Send100Continue || cfg.LegacySSHCompat {
 		t.Fatalf("unexpected default toggles: %+v", cfg)
 	}
+	if cfg.MaxConcurrentConns != defaultMaxConcurrentConns || cfg.MaxConnsPerIP != defaultMaxConnsPerIP {
+		t.Fatalf("unexpected default admission limits: max_concurrent=%d max_per_ip=%d", cfg.MaxConcurrentConns, cfg.MaxConnsPerIP)
+	}
 	if cfg.HostKeyDir != defaultHostKeyDir {
 		t.Fatalf("HostKeyDir = %q, want %q", cfg.HostKeyDir, defaultHostKeyDir)
 	}
@@ -74,7 +77,10 @@ func TestLoadOverridesAndBooleans(t *testing.T) {
 	if cfg.Users["alice"] != "secret123" {
 		t.Errorf("Users[alice] = %q, want secret123", cfg.Users["alice"])
 	}
-	// Phase 1 JSON without udpgw_* fields must inherit UDPGW defaults.
+	// Phase 1 JSON without udpgw_* or admission fields must inherit defaults.
+	if cfg.MaxConcurrentConns != defaultMaxConcurrentConns || cfg.MaxConnsPerIP != defaultMaxConnsPerIP {
+		t.Errorf("expected default admission caps on legacy config, got max_concurrent=%d max_per_ip=%d", cfg.MaxConcurrentConns, cfg.MaxConnsPerIP)
+	}
 	if !cfg.UDPGWEnabled || cfg.UDPGWPort != defaultUDPGWPort ||
 		cfg.UDPGWMaxConnsPerClient != defaultUDPGWMaxConnsPerClient ||
 		cfg.UDPGWIdleTimeoutSec != defaultUDPGWIdleTimeoutSec ||
@@ -276,10 +282,48 @@ func TestValidateFailures(t *testing.T) {
 		{
 			name: "udpgw disabled negative port",
 			cfg: Config{
-				Listeners:    []ListenerConfig{{Addr: ":80", Mode: ModeWS, Enabled: true}},
-				HostKeyDir:   "/tmp/hk",
-				UDPGWEnabled: false,
-				UDPGWPort:    -1,
+				Listeners:          []ListenerConfig{{Addr: ":80", Mode: ModeWS, Enabled: true}},
+				HostKeyDir:         "/tmp/hk",
+				MaxConcurrentConns: defaultMaxConcurrentConns,
+				MaxConnsPerIP:      defaultMaxConnsPerIP,
+				UDPGWEnabled:       false,
+				UDPGWPort:          -1,
+			},
+		},
+		{
+			name: "max_concurrent_conns zero",
+			cfg: Config{
+				Listeners:          []ListenerConfig{{Addr: ":80", Mode: ModeWS, Enabled: true}},
+				HostKeyDir:         "/tmp/hk",
+				MaxConcurrentConns: 0,
+				MaxConnsPerIP:      defaultMaxConnsPerIP,
+			},
+		},
+		{
+			name: "max_concurrent_conns exceeds cap",
+			cfg: Config{
+				Listeners:          []ListenerConfig{{Addr: ":80", Mode: ModeWS, Enabled: true}},
+				HostKeyDir:         "/tmp/hk",
+				MaxConcurrentConns: maxConcurrentConnsLimit + 1,
+				MaxConnsPerIP:      defaultMaxConnsPerIP,
+			},
+		},
+		{
+			name: "max_conns_per_ip zero",
+			cfg: Config{
+				Listeners:          []ListenerConfig{{Addr: ":80", Mode: ModeWS, Enabled: true}},
+				HostKeyDir:         "/tmp/hk",
+				MaxConcurrentConns: defaultMaxConcurrentConns,
+				MaxConnsPerIP:      0,
+			},
+		},
+		{
+			name: "max_conns_per_ip exceeds cap",
+			cfg: Config{
+				Listeners:          []ListenerConfig{{Addr: ":80", Mode: ModeWS, Enabled: true}},
+				HostKeyDir:         "/tmp/hk",
+				MaxConcurrentConns: defaultMaxConcurrentConns,
+				MaxConnsPerIP:      maxConnsPerIPLimit + 1,
 			},
 		},
 	}

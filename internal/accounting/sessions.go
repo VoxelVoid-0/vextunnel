@@ -100,6 +100,7 @@ type Manager struct {
 	onUserExpired    func(username string)
 	onQuotaThreshold func(username string, pct int, usedBytes, quotaBytes int64)
 
+	flushMu  sync.Mutex // lock ordering invariant: always acquire flushMu before mu
 	mu       sync.Mutex
 	nextID   atomic.Uint64
 	users    map[string]*UserState

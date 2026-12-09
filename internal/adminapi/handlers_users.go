@@ -1,6 +1,7 @@
 package adminapi
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"regexp"
@@ -191,69 +192,47 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ctx := r.Context()
-	if _, err := s.opts.Store.GetUser(ctx, name); err != nil {
-		s.handleStoreError(w, "lookup user for update", err)
-		return
-	}
-
-	var changed []string
+	var (
+		upd     store.UserUpdate
+		changed []string
+	)
 	if req.Password != nil {
 		hash, err := security.HashPasswordArgon2id(*req.Password)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, "invalid password")
 			return
 		}
-		if err := s.opts.Store.UpdatePassword(ctx, name, hash); err != nil {
-			s.handleStoreError(w, "update password", err)
-			return
-		}
+		upd.PasswordHash = &hash
 		changed = append(changed, "password")
 	}
 	if req.QuotaBytes != nil {
-		if err := s.opts.Store.UpdateQuota(ctx, name, *req.QuotaBytes); err != nil {
-			s.handleStoreError(w, "update quota", err)
-			return
-		}
+		upd.QuotaBytes = req.QuotaBytes
 		changed = append(changed, fmt.Sprintf("quota=%d", *req.QuotaBytes))
 	}
 	if req.MaxDevices != nil {
-		if err := s.opts.Store.UpdateMaxDevices(ctx, name, *req.MaxDevices); err != nil {
-			s.handleStoreError(w, "update max_devices", err)
-			return
-		}
+		upd.MaxDevices = req.MaxDevices
 		changed = append(changed, fmt.Sprintf("max_devices=%d", *req.MaxDevices))
 	}
 	if req.ClearExpiry {
-		if err := s.opts.Store.UpdateExpiry(ctx, name, time.Time{}); err != nil {
-			s.handleStoreError(w, "clear expiry", err)
-			return
-		}
+		upd.ClearExpiry = true
 		changed = append(changed, "expiry=cleared")
 	} else if req.ExpiresAt != nil {
-		if err := s.opts.Store.UpdateExpiry(ctx, name, req.ExpiresAt.UTC()); err != nil {
-			s.handleStoreError(w, "update expiry", err)
-			return
-		}
+		exp := req.ExpiresAt.UTC()
+		upd.ExpiresAt = &exp
 		changed = append(changed, "expiry")
 	}
 	if req.Locked != nil {
-		if err := s.opts.Store.SetLocked(ctx, name, *req.Locked); err != nil {
-			s.handleStoreError(w, "set locked", err)
-			return
-		}
+		upd.Locked = req.Locked
 		changed = append(changed, fmt.Sprintf("locked=%v", *req.Locked))
 	}
 	if req.Note != nil {
-		if err := s.opts.Store.UpdateNote(ctx, name, *req.Note); err != nil {
-			s.handleStoreError(w, "update note", err)
-			return
-		}
+		upd.Note = req.Note
 		changed = append(changed, "note")
 	}
 
-	updated, err := s.opts.Store.GetUser(ctx, name)
+	updated, err := s.opts.Store.UpdateUserAtomic(ctx, name, upd, "admin_user_update", "", strings.Join(changed, ","))
 	if err != nil {
-		s.handleStoreError(w, "reload updated user", err)
+		s.handleStoreError(w, "update user", err)
 		return
 	}
 	if s.opts.Accounting != nil {
@@ -262,7 +241,6 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 			s.opts.Accounting.KickUser(name)
 		}
 	}
-	_ = s.opts.Store.RecordAudit(ctx, "admin_user_update", name, "", strings.Join(changed, ","))
 	writeJSON(w, http.StatusOK, s.toUserResponse(updated))
 }
 
@@ -305,14 +283,21 @@ func (s *Server) handleResetQuota(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if s.opts.Accounting != nil {
-		s.opts.Accounting.ResetUserState(name)
+	ctx := r.Context()
+	persist := func(c context.Context) error {
+		return s.opts.Store.ResetUserQuota(c, name)
 	}
-	if err := s.opts.Store.ResetUserQuota(r.Context(), name); err != nil {
+	var err error
+	if s.opts.Accounting != nil {
+		err = s.opts.Accounting.ResetUserQuota(ctx, name, persist)
+	} else {
+		err = persist(ctx)
+	}
+	if err != nil {
 		s.handleStoreError(w, "reset quota", err)
 		return
 	}
-	updated, err := s.opts.Store.GetUser(r.Context(), name)
+	updated, err := s.opts.Store.GetUser(ctx, name)
 	if err != nil {
 		s.handleStoreError(w, "reload user after quota reset", err)
 		return
@@ -320,7 +305,7 @@ func (s *Server) handleResetQuota(w http.ResponseWriter, r *http.Request) {
 	if s.opts.Accounting != nil {
 		s.opts.Accounting.SyncUser(updated)
 	}
-	_ = s.opts.Store.RecordAudit(r.Context(), "admin_user_reset_quota", name, "", "reset to 0")
+	_ = s.opts.Store.RecordAudit(ctx, "admin_user_reset_quota", name, "", "reset to 0")
 	writeJSON(w, http.StatusOK, s.toUserResponse(updated))
 }
 

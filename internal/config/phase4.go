@@ -151,12 +151,11 @@ func (a AdminAPIConfig) validate() error {
 	listenAddr := strings.TrimSpace(a.ListenAddr)
 	socketPath := strings.TrimSpace(a.SocketPath)
 	if listenAddr != "" {
-		host, err := validateHostPort(listenAddr, "admin_api.listen_addr")
-		if err != nil {
+		if _, err := validateHostPort(listenAddr, "admin_api.listen_addr"); err != nil {
 			return err
 		}
-		if !isIPv4LoopbackHost(host) && strings.TrimSpace(a.AuthToken) == "" {
-			return fmt.Errorf("%w: admin_api.auth_token is required when listen_addr %q is non-loopback", ErrInvalidConfig, a.ListenAddr)
+		if strings.TrimSpace(a.AuthToken) == "" {
+			return fmt.Errorf("%w: admin_api.auth_token is required when listen_addr %q is set", ErrInvalidConfig, a.ListenAddr)
 		}
 		return nil
 	}

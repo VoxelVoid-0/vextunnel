@@ -32,6 +32,11 @@ const (
 	defaultUDPGWDNSTimeoutSec     = 15
 	maxUDPGWConnsPerClient        = 4096
 	maxUDPGWTimeoutSec            = 3600
+
+	defaultMaxConcurrentConns = 4096
+	defaultMaxConnsPerIP      = 64
+	maxConcurrentConnsLimit   = 1000000
+	maxConnsPerIPLimit        = 65535
 )
 
 var (
@@ -51,6 +56,8 @@ type ListenerConfig struct {
 // Config holds the runtime configuration for VexTunnel v2.
 type Config struct {
 	Listeners              []ListenerConfig  `json:"listeners"`
+	MaxConcurrentConns     int               `json:"max_concurrent_conns"`
+	MaxConnsPerIP          int               `json:"max_conns_per_ip"`
 	AllowNonWSPayloads     bool              `json:"allow_non_ws_payloads"`
 	Send100Continue        bool              `json:"send_100_continue"`
 	LegacySSHCompat        bool              `json:"legacy_ssh_compat"`
@@ -82,6 +89,8 @@ func Default() Config {
 			},
 		},
 		AllowNonWSPayloads:     true,
+		MaxConcurrentConns:     defaultMaxConcurrentConns,
+		MaxConnsPerIP:          defaultMaxConnsPerIP,
 		Send100Continue:        true,
 		LegacySSHCompat:        false,
 		HostKeyDir:             defaultHostKeyDir,
@@ -161,11 +170,24 @@ func (c Config) Validate() error {
 	if err := c.validatePhase3(); err != nil {
 		return err
 	}
+	if err := c.validateIngressLimits(); err != nil {
+		return err
+	}
 	if err := c.validateUDPGW(); err != nil {
 		return err
 	}
 	if err := c.validatePhase4(); err != nil {
 		return err
+	}
+	return nil
+}
+
+func (c Config) validateIngressLimits() error {
+	if c.MaxConcurrentConns < 1 || c.MaxConcurrentConns > maxConcurrentConnsLimit {
+		return fmt.Errorf("%w: max_concurrent_conns %d must be between 1 and %d", ErrInvalidConfig, c.MaxConcurrentConns, maxConcurrentConnsLimit)
+	}
+	if c.MaxConnsPerIP < 1 || c.MaxConnsPerIP > maxConnsPerIPLimit {
+		return fmt.Errorf("%w: max_conns_per_ip %d must be between 1 and %d", ErrInvalidConfig, c.MaxConnsPerIP, maxConnsPerIPLimit)
 	}
 	return nil
 }

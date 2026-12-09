@@ -178,6 +178,8 @@ func runServeWithContext(ctx context.Context, args []string, stderr io.Writer) i
 
 	ingSrv, err := ingress.NewServer(ingress.Options{
 		Listeners:          cfg.Listeners,
+		MaxConcurrentConns: cfg.MaxConcurrentConns,
+		MaxConnsPerIP:      cfg.MaxConnsPerIP,
 		AllowNonWSPayloads: cfg.AllowNonWSPayloads,
 		Send100Continue:    cfg.Send100Continue,
 		Logger:             logger,

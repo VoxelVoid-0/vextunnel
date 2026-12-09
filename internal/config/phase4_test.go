@@ -41,6 +41,14 @@ func TestPhase4DefaultsAndBackwardCompatibility(t *testing.T) {
 	if loaded.AdminAPI.SocketPath != defaultAdminSocketPath || loaded.Portal.ListenAddr != defaultPortalListenAddr || loaded.Notify.TimeoutSec != defaultNotifyTimeoutSec {
 		t.Fatalf("legacy config did not inherit Phase 4 defaults: %+v", loaded)
 	}
+
+	// Unix socket mode for AdminAPI must remain valid without auth_token.
+	unixCfg := Default()
+	unixCfg.HostKeyDir = "/tmp/hk"
+	unixCfg.AdminAPI.Enabled = true
+	if err := unixCfg.Validate(); err != nil {
+		t.Fatalf("unix socket AdminAPI without auth_token unexpected error: %v", err)
+	}
 	if !loaded.Notify.Events.DaemonLifecycle || !loaded.Notify.Events.QuotaAlerts {
 		t.Fatalf("legacy config did not inherit notify event defaults: %+v", loaded.Notify.Events)
 	}
@@ -114,6 +122,22 @@ func TestValidatePhase4Failures(t *testing.T) {
 			mutate: func(c *Config) {
 				c.AdminAPI.Enabled = true
 				c.AdminAPI.ListenAddr = "0.0.0.0:9090"
+				c.AdminAPI.AuthToken = ""
+			},
+		},
+		{
+			name: "admin loopback tcp without auth_token",
+			mutate: func(c *Config) {
+				c.AdminAPI.Enabled = true
+				c.AdminAPI.ListenAddr = "127.0.0.1:9090"
+				c.AdminAPI.AuthToken = ""
+			},
+		},
+		{
+			name: "admin localhost tcp without auth_token",
+			mutate: func(c *Config) {
+				c.AdminAPI.Enabled = true
+				c.AdminAPI.ListenAddr = "localhost:9090"
 				c.AdminAPI.AuthToken = ""
 			},
 		},

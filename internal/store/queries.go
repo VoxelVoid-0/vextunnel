@@ -104,11 +104,12 @@ func (s *Store) UpdateNote(ctx context.Context, username, note string) error {
 }
 
 // ResetUserQuota zeroes persisted usage counters and alert flags for username,
-// restoring exhausted unlocked users back to active status.
+// restoring exhausted unlocked users back to active (or expired if past expiry).
 func (s *Store) ResetUserQuota(ctx context.Context, username string) error {
 	if s == nil {
 		return fmt.Errorf("%w: nil store", ErrInvalidInput)
 	}
+	nowUnix := time.Now().UTC().Unix()
 	res, err := s.writeDB.ExecContext(ctx, `
 		UPDATE users
 		SET used_up_bytes   = 0,
@@ -116,12 +117,13 @@ func (s *Store) ResetUserQuota(ctx context.Context, username string) error {
 		    used_bytes      = 0,
 		    alert_flags     = 0,
 		    status = CASE
-		        WHEN locked = 0 AND status = ? THEN ?
+		        WHEN locked = 0 AND status = ? THEN
+		            CASE WHEN expires_at > 0 AND expires_at <= ? THEN ? ELSE ? END
 		        ELSE status
 		    END,
 		    updated_at      = ?
 		WHERE username = ?`,
-		StatusExhausted, StatusActive, time.Now().UTC().Unix(), username,
+		StatusExhausted, nowUnix, StatusExpired, StatusActive, nowUnix, username,
 	)
 	if err != nil {
 		return fmt.Errorf("store: reset quota for %q: %w", username, err)

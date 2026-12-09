@@ -3,6 +3,7 @@ package sysops
 import (
 	"context"
 	"fmt"
+	"net/netip"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -47,12 +48,8 @@ func RenderFail2banJail(ports []int, banAction string, extraIgnoreIPs []string) 
 	ignoreList := make([]string, 0, 1+len(security.DefaultCloudflareIPv4CIDRs())+len(extraIgnoreIPs))
 	ignoreList = append(ignoreList, "127.0.0.1/8")
 	ignoreList = append(ignoreList, security.DefaultCloudflareIPv4CIDRs()...)
-	for _, extra := range extraIgnoreIPs {
-		trimmed := strings.TrimSpace(extra)
-		if trimmed != "" && !strings.ContainsAny(trimmed, "\r\n") {
-			ignoreList = append(ignoreList, trimmed)
-		}
-	}
+	validExtras, _ := validateIgnoreEntries(extraIgnoreIPs)
+	ignoreList = append(ignoreList, validExtras...)
 
 	return fmt.Sprintf(`[vextunnel]
 enabled = true
@@ -80,6 +77,13 @@ func InstallFail2ban(ctx context.Context, runner Runner, etcDir string, ports []
 	if err != nil {
 		return "", "", err
 	}
+	validExtras, err := validateIgnoreEntries(extraIgnoreIPs)
+	if err != nil {
+		return "", "", err
+	}
+	if _, err := runner.Run(ctx, "fail2ban-client", "--version"); err != nil && isCommandNotFound(err) {
+		return "", "", fmt.Errorf("sysops: fail2ban-client not found in $PATH; install fail2ban first (Debian/Ubuntu: apt install fail2ban; RHEL/Fedora: dnf install fail2ban): %w", err)
+	}
 
 	banAction := banActionIPTables
 	if _, nftErr := runner.Run(ctx, "nft", "--version"); nftErr == nil {
@@ -92,11 +96,37 @@ func InstallFail2ban(ctx context.Context, runner Runner, etcDir string, ports []
 	if err := writeFileAtomic(filterPath, []byte(RenderFail2banFilter()), 0o644); err != nil {
 		return "", "", err
 	}
-	if err := writeFileAtomic(jailPath, []byte(RenderFail2banJail(normPorts, banAction, extraIgnoreIPs)), 0o644); err != nil {
+	if err := writeFileAtomic(jailPath, []byte(RenderFail2banJail(normPorts, banAction, validExtras)), 0o644); err != nil {
 		return filterPath, "", err
 	}
 	if _, err := runner.Run(ctx, "fail2ban-client", "reload"); err != nil {
+		if isCommandNotFound(err) {
+			return filterPath, jailPath, fmt.Errorf("sysops: fail2ban-client not found in $PATH; install fail2ban first (Debian/Ubuntu: apt install fail2ban; RHEL/Fedora: dnf install fail2ban): %w", err)
+		}
 		return filterPath, jailPath, err
 	}
 	return filterPath, jailPath, nil
+}
+
+func validateIgnoreEntries(entries []string) ([]string, error) {
+	out := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		trimmed := strings.TrimSpace(entry)
+		if trimmed == "" {
+			continue
+		}
+		if addr, err := netip.ParseAddr(trimmed); err == nil {
+			if addr.Zone() != "" {
+				return nil, fmt.Errorf("%w: invalid fail2ban ignoreip %q (zone IDs not supported)", ErrInvalidInput, entry)
+			}
+			out = append(out, addr.String())
+			continue
+		}
+		if prefix, err := netip.ParsePrefix(trimmed); err == nil {
+			out = append(out, prefix.String())
+			continue
+		}
+		return nil, fmt.Errorf("%w: invalid fail2ban ignoreip %q (must be an IP address or CIDR prefix)", ErrInvalidInput, entry)
+	}
+	return out, nil
 }

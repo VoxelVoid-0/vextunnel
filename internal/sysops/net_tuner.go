@@ -162,6 +162,8 @@ func DetectConflictingSysctlFiles(sysctlDir string) ([]string, error) {
 }
 
 // ApplySysctl writes the sysctl drop-in atomically and reloads it with sysctl -p.
+// If sysctl -p fails, the previous drop-in file is restored (or the newly
+// created drop-in is removed) before returning the error.
 func ApplySysctl(ctx context.Context, runner Runner, sysctlDir, cc, qdisc string, totalRAMBytes uint64) (string, []string, error) {
 	if runner == nil {
 		return "", nil, fmt.Errorf("%w: nil runner", ErrInvalidInput)
@@ -174,11 +176,39 @@ func ApplySysctl(ctx context.Context, runner Runner, sysctlDir, cc, qdisc string
 		return "", nil, err
 	}
 	confPath := filepath.Join(sysctlDir, DefaultSysctlDropInName)
+
+	var (
+		hadPrev  bool
+		prevData []byte
+		prevMode os.FileMode
+	)
+	if info, statErr := os.Stat(confPath); statErr == nil {
+		data, readErr := os.ReadFile(confPath)
+		if readErr != nil {
+			return "", conflicts, fmt.Errorf("sysops: snapshot existing sysctl %q: %w", confPath, readErr)
+		}
+		hadPrev = true
+		prevData = data
+		prevMode = info.Mode().Perm()
+		if prevMode == 0 {
+			prevMode = 0o644
+		}
+	} else if !os.IsNotExist(statErr) {
+		return "", conflicts, fmt.Errorf("sysops: stat existing sysctl %q: %w", confPath, statErr)
+	}
+
 	content := RenderSysctlConf(cc, qdisc, totalRAMBytes)
 	if err := writeFileAtomic(confPath, []byte(content), 0o644); err != nil {
 		return "", conflicts, err
 	}
 	if _, err := runner.Run(ctx, "sysctl", "-p", confPath); err != nil {
+		if hadPrev {
+			if rbErr := writeFileAtomic(confPath, prevData, prevMode); rbErr != nil {
+				return confPath, conflicts, fmt.Errorf("%w (rollback failed: %v)", err, rbErr)
+			}
+		} else if rmErr := os.Remove(confPath); rmErr != nil && !os.IsNotExist(rmErr) {
+			return confPath, conflicts, fmt.Errorf("%w (cleanup failed: %v)", err, rmErr)
+		}
 		return confPath, conflicts, err
 	}
 	return confPath, conflicts, nil
