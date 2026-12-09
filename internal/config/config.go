@@ -17,6 +17,13 @@ const (
 	ModeDirectSSH = "direct_ssh"
 
 	defaultHostKeyDir = "/var/lib/vextunnel/hostkeys"
+
+	defaultUDPGWPort              = 7300
+	defaultUDPGWMaxConnsPerClient = 512
+	defaultUDPGWIdleTimeoutSec    = 90
+	defaultUDPGWDNSTimeoutSec     = 15
+	maxUDPGWConnsPerClient        = 4096
+	maxUDPGWTimeoutSec            = 3600
 )
 
 var (
@@ -33,17 +40,22 @@ type ListenerConfig struct {
 	TLSKeyFile  string `json:"tls_key_file,omitempty"`
 }
 
-// Config holds the Phase 1 PoC runtime configuration for VexTunnel v2.
+// Config holds the runtime configuration for VexTunnel v2.
 type Config struct {
-	Listeners          []ListenerConfig  `json:"listeners"`
-	AllowNonWSPayloads bool              `json:"allow_non_ws_payloads"`
-	Send100Continue    bool              `json:"send_100_continue"`
-	LegacySSHCompat    bool              `json:"legacy_ssh_compat"`
-	HostKeyDir         string            `json:"hostkey_dir"`
-	Users              map[string]string `json:"users"`
+	Listeners              []ListenerConfig  `json:"listeners"`
+	AllowNonWSPayloads     bool              `json:"allow_non_ws_payloads"`
+	Send100Continue        bool              `json:"send_100_continue"`
+	LegacySSHCompat        bool              `json:"legacy_ssh_compat"`
+	HostKeyDir             string            `json:"hostkey_dir"`
+	Users                  map[string]string `json:"users"`
+	UDPGWEnabled           bool              `json:"udpgw_enabled"`
+	UDPGWPort              int               `json:"udpgw_port"`
+	UDPGWMaxConnsPerClient int               `json:"udpgw_max_conns_per_client"`
+	UDPGWIdleTimeoutSec    int               `json:"udpgw_idle_timeout_sec"`
+	UDPGWDNSTimeoutSec     int               `json:"udpgw_dns_timeout_sec"`
 }
 
-// Default returns sane defaults for the Phase 1 wire PoC.
+// Default returns sane defaults for VexTunnel v2.
 func Default() Config {
 	return Config{
 		Listeners: []ListenerConfig{
@@ -53,11 +65,16 @@ func Default() Config {
 				Enabled: true,
 			},
 		},
-		AllowNonWSPayloads: true,
-		Send100Continue:    true,
-		LegacySSHCompat:    false,
-		HostKeyDir:         defaultHostKeyDir,
-		Users:              map[string]string{},
+		AllowNonWSPayloads:     true,
+		Send100Continue:        true,
+		LegacySSHCompat:        false,
+		HostKeyDir:             defaultHostKeyDir,
+		Users:                  map[string]string{},
+		UDPGWEnabled:           true,
+		UDPGWPort:              defaultUDPGWPort,
+		UDPGWMaxConnsPerClient: defaultUDPGWMaxConnsPerClient,
+		UDPGWIdleTimeoutSec:    defaultUDPGWIdleTimeoutSec,
+		UDPGWDNSTimeoutSec:     defaultUDPGWDNSTimeoutSec,
 	}
 }
 
@@ -116,6 +133,40 @@ func (c Config) Validate() error {
 		if pass == "" {
 			return fmt.Errorf("%w: password for user %q must not be empty", ErrInvalidConfig, user)
 		}
+	}
+	if err := c.validateUDPGW(); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (c Config) validateUDPGW() error {
+	if c.UDPGWEnabled {
+		if c.UDPGWPort < 1 || c.UDPGWPort > 65535 {
+			return fmt.Errorf("%w: udpgw_port %d must be between 1 and 65535", ErrInvalidConfig, c.UDPGWPort)
+		}
+		if c.UDPGWMaxConnsPerClient < 1 || c.UDPGWMaxConnsPerClient > maxUDPGWConnsPerClient {
+			return fmt.Errorf("%w: udpgw_max_conns_per_client %d must be between 1 and %d", ErrInvalidConfig, c.UDPGWMaxConnsPerClient, maxUDPGWConnsPerClient)
+		}
+		if c.UDPGWIdleTimeoutSec < 1 || c.UDPGWIdleTimeoutSec > maxUDPGWTimeoutSec {
+			return fmt.Errorf("%w: udpgw_idle_timeout_sec %d must be between 1 and %d", ErrInvalidConfig, c.UDPGWIdleTimeoutSec, maxUDPGWTimeoutSec)
+		}
+		if c.UDPGWDNSTimeoutSec < 1 || c.UDPGWDNSTimeoutSec > maxUDPGWTimeoutSec {
+			return fmt.Errorf("%w: udpgw_dns_timeout_sec %d must be between 1 and %d", ErrInvalidConfig, c.UDPGWDNSTimeoutSec, maxUDPGWTimeoutSec)
+		}
+		return nil
+	}
+	if c.UDPGWPort < 0 || c.UDPGWPort > 65535 {
+		return fmt.Errorf("%w: udpgw_port %d must be between 0 and 65535", ErrInvalidConfig, c.UDPGWPort)
+	}
+	if c.UDPGWMaxConnsPerClient < 0 || c.UDPGWMaxConnsPerClient > maxUDPGWConnsPerClient {
+		return fmt.Errorf("%w: udpgw_max_conns_per_client %d must be between 0 and %d", ErrInvalidConfig, c.UDPGWMaxConnsPerClient, maxUDPGWConnsPerClient)
+	}
+	if c.UDPGWIdleTimeoutSec < 0 || c.UDPGWIdleTimeoutSec > maxUDPGWTimeoutSec {
+		return fmt.Errorf("%w: udpgw_idle_timeout_sec %d must be between 0 and %d", ErrInvalidConfig, c.UDPGWIdleTimeoutSec, maxUDPGWTimeoutSec)
+	}
+	if c.UDPGWDNSTimeoutSec < 0 || c.UDPGWDNSTimeoutSec > maxUDPGWTimeoutSec {
+		return fmt.Errorf("%w: udpgw_dns_timeout_sec %d must be between 0 and %d", ErrInvalidConfig, c.UDPGWDNSTimeoutSec, maxUDPGWTimeoutSec)
 	}
 	return nil
 }

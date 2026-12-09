@@ -23,6 +23,12 @@ func TestDefaultValidates(t *testing.T) {
 	if cfg.HostKeyDir != defaultHostKeyDir {
 		t.Fatalf("HostKeyDir = %q, want %q", cfg.HostKeyDir, defaultHostKeyDir)
 	}
+	if !cfg.UDPGWEnabled || cfg.UDPGWPort != defaultUDPGWPort ||
+		cfg.UDPGWMaxConnsPerClient != defaultUDPGWMaxConnsPerClient ||
+		cfg.UDPGWIdleTimeoutSec != defaultUDPGWIdleTimeoutSec ||
+		cfg.UDPGWDNSTimeoutSec != defaultUDPGWDNSTimeoutSec {
+		t.Fatalf("unexpected UDPGW defaults: %+v", cfg)
+	}
 }
 
 func TestLoadOverridesAndBooleans(t *testing.T) {
@@ -67,6 +73,44 @@ func TestLoadOverridesAndBooleans(t *testing.T) {
 	}
 	if cfg.Users["alice"] != "secret123" {
 		t.Errorf("Users[alice] = %q, want secret123", cfg.Users["alice"])
+	}
+	// Phase 1 JSON without udpgw_* fields must inherit UDPGW defaults.
+	if !cfg.UDPGWEnabled || cfg.UDPGWPort != defaultUDPGWPort ||
+		cfg.UDPGWMaxConnsPerClient != defaultUDPGWMaxConnsPerClient ||
+		cfg.UDPGWIdleTimeoutSec != defaultUDPGWIdleTimeoutSec ||
+		cfg.UDPGWDNSTimeoutSec != defaultUDPGWDNSTimeoutSec {
+		t.Errorf("expected UDPGW defaults on Phase 1 config, got %+v", cfg)
+	}
+}
+
+func TestLoadUDPGWOverrides(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.json")
+	raw := `{
+		"listeners": [{"addr": "127.0.0.1:8080", "mode": "ws", "enabled": true}],
+		"hostkey_dir": "/tmp/hostkeys",
+		"udpgw_enabled": false,
+		"udpgw_port": 7200,
+		"udpgw_max_conns_per_client": 256,
+		"udpgw_idle_timeout_sec": 60,
+		"udpgw_dns_timeout_sec": 10
+	}`
+	if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
+		t.Fatalf("write temp config: %v", err)
+	}
+
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load() unexpected error: %v", err)
+	}
+	if cfg.UDPGWEnabled {
+		t.Error("UDPGWEnabled = true, want false")
+	}
+	if cfg.UDPGWPort != 7200 || cfg.UDPGWMaxConnsPerClient != 256 ||
+		cfg.UDPGWIdleTimeoutSec != 60 || cfg.UDPGWDNSTimeoutSec != 10 {
+		t.Errorf("unexpected UDPGW overrides: %+v", cfg)
 	}
 }
 
@@ -155,6 +199,87 @@ func TestValidateFailures(t *testing.T) {
 				Listeners:  []ListenerConfig{{Addr: ":80", Mode: ModeWS, Enabled: true}},
 				HostKeyDir: "/tmp/hk",
 				Users:      map[string]string{"alice": ""},
+			},
+		},
+		{
+			name: "udpgw enabled port zero",
+			cfg: Config{
+				Listeners:              []ListenerConfig{{Addr: ":80", Mode: ModeWS, Enabled: true}},
+				HostKeyDir:             "/tmp/hk",
+				UDPGWEnabled:           true,
+				UDPGWPort:              0,
+				UDPGWMaxConnsPerClient: 512,
+				UDPGWIdleTimeoutSec:    90,
+				UDPGWDNSTimeoutSec:     15,
+			},
+		},
+		{
+			name: "udpgw enabled port too high",
+			cfg: Config{
+				Listeners:              []ListenerConfig{{Addr: ":80", Mode: ModeWS, Enabled: true}},
+				HostKeyDir:             "/tmp/hk",
+				UDPGWEnabled:           true,
+				UDPGWPort:              65536,
+				UDPGWMaxConnsPerClient: 512,
+				UDPGWIdleTimeoutSec:    90,
+				UDPGWDNSTimeoutSec:     15,
+			},
+		},
+		{
+			name: "udpgw max conns zero",
+			cfg: Config{
+				Listeners:              []ListenerConfig{{Addr: ":80", Mode: ModeWS, Enabled: true}},
+				HostKeyDir:             "/tmp/hk",
+				UDPGWEnabled:           true,
+				UDPGWPort:              7300,
+				UDPGWMaxConnsPerClient: 0,
+				UDPGWIdleTimeoutSec:    90,
+				UDPGWDNSTimeoutSec:     15,
+			},
+		},
+		{
+			name: "udpgw max conns too high",
+			cfg: Config{
+				Listeners:              []ListenerConfig{{Addr: ":80", Mode: ModeWS, Enabled: true}},
+				HostKeyDir:             "/tmp/hk",
+				UDPGWEnabled:           true,
+				UDPGWPort:              7300,
+				UDPGWMaxConnsPerClient: 5000,
+				UDPGWIdleTimeoutSec:    90,
+				UDPGWDNSTimeoutSec:     15,
+			},
+		},
+		{
+			name: "udpgw idle timeout zero",
+			cfg: Config{
+				Listeners:              []ListenerConfig{{Addr: ":80", Mode: ModeWS, Enabled: true}},
+				HostKeyDir:             "/tmp/hk",
+				UDPGWEnabled:           true,
+				UDPGWPort:              7300,
+				UDPGWMaxConnsPerClient: 512,
+				UDPGWIdleTimeoutSec:    0,
+				UDPGWDNSTimeoutSec:     15,
+			},
+		},
+		{
+			name: "udpgw dns timeout zero",
+			cfg: Config{
+				Listeners:              []ListenerConfig{{Addr: ":80", Mode: ModeWS, Enabled: true}},
+				HostKeyDir:             "/tmp/hk",
+				UDPGWEnabled:           true,
+				UDPGWPort:              7300,
+				UDPGWMaxConnsPerClient: 512,
+				UDPGWIdleTimeoutSec:    90,
+				UDPGWDNSTimeoutSec:     0,
+			},
+		},
+		{
+			name: "udpgw disabled negative port",
+			cfg: Config{
+				Listeners:    []ListenerConfig{{Addr: ":80", Mode: ModeWS, Enabled: true}},
+				HostKeyDir:   "/tmp/hk",
+				UDPGWEnabled: false,
+				UDPGWPort:    -1,
 			},
 		},
 	}

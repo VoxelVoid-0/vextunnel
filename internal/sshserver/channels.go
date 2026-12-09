@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -31,6 +32,11 @@ func (s *Server) handleDirectTCPIP(ctx context.Context, newCh ssh.NewChannel) {
 	}
 	if extra.DestAddr == "" || extra.DestPort == 0 || extra.DestPort > 65535 {
 		_ = newCh.Reject(ssh.Prohibited, "invalid direct-tcpip target")
+		return
+	}
+
+	if s.isUDPGWTarget(extra.DestAddr, extra.DestPort) {
+		s.handleUDPGWChannel(ctx, newCh)
 		return
 	}
 
@@ -133,6 +139,35 @@ func rejectAllChannelRequests(reqs <-chan *ssh.Request) {
 			_ = req.Reply(false, nil)
 		}
 	}
+}
+
+func (s *Server) isUDPGWTarget(host string, port uint32) bool {
+	if s.udpgwHandler == nil || s.udpgwPort == 0 || port != uint32(s.udpgwPort) {
+		return false
+	}
+	return host == "127.0.0.1" || strings.EqualFold(host, "localhost")
+}
+
+func (s *Server) handleUDPGWChannel(ctx context.Context, newCh ssh.NewChannel) {
+	ch, chReqs, err := newCh.Accept()
+	if err != nil {
+		return
+	}
+
+	chCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		rejectAllChannelRequests(chReqs)
+	}()
+
+	_ = s.udpgwHandler.ServeChannel(chCtx, ch)
+	cancel()
+	_ = ch.Close()
+	wg.Wait()
 }
 
 func isPolicyError(err error) bool {

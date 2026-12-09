@@ -13,10 +13,12 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/VoxelVoid-0/vextunnel/internal/config"
 	"github.com/VoxelVoid-0/vextunnel/internal/ingress"
 	"github.com/VoxelVoid-0/vextunnel/internal/sshserver"
+	"github.com/VoxelVoid-0/vextunnel/internal/udpgw"
 )
 
 const (
@@ -110,9 +112,26 @@ func runServeWithContext(ctx context.Context, args []string, stderr io.Writer) i
 		return exitFailed
 	}
 
+	var (
+		udpgwPort    uint16
+		udpgwHandler sshserver.UDPGWHandler
+	)
+	if cfg.UDPGWEnabled {
+		udpgwPort = uint16(cfg.UDPGWPort)
+		udpgwHandler = udpgw.New(udpgw.Options{
+			MaxConnsPerClient: cfg.UDPGWMaxConnsPerClient,
+			IdleTimeout:       time.Duration(cfg.UDPGWIdleTimeoutSec) * time.Second,
+			DNSTimeout:        time.Duration(cfg.UDPGWDNSTimeoutSec) * time.Second,
+			Logger:            logger,
+		})
+		logger.Info("embedded udpgw enabled", "port", udpgwPort, "max_conns", cfg.UDPGWMaxConnsPerClient)
+	}
+
 	sshSrv, err := sshserver.New(sshserver.Options{
 		HostKeyDir:      cfg.HostKeyDir,
 		Authenticator:   sshserver.NewStaticAuthenticator(cfg.Users),
+		UDPGWPort:       udpgwPort,
+		UDPGWHandler:    udpgwHandler,
 		LegacySSHCompat: cfg.LegacySSHCompat,
 		Logger:          logger,
 	})

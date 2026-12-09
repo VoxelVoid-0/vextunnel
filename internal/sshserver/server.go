@@ -3,6 +3,7 @@ package sshserver
 import (
 	"context"
 	"errors"
+	"io"
 	"log/slog"
 	"net"
 	"net/netip"
@@ -57,12 +58,19 @@ type Dialer interface {
 	DialContext(ctx context.Context, network, address string) (net.Conn, error)
 }
 
+// UDPGWHandler handles intercepted in-process BadVPN UDPGW SSH channels.
+type UDPGWHandler interface {
+	ServeChannel(ctx context.Context, ch io.ReadWriteCloser) error
+}
+
 // Options configures a virtual SSH-2 Server.
 type Options struct {
 	HostKeyDir         string
 	HostKeys           []ssh.Signer
 	Authenticator      Authenticator
 	Dialer             Dialer
+	UDPGWPort          uint16
+	UDPGWHandler       UDPGWHandler
 	LegacySSHCompat    bool
 	MaxChannelsPerConn int
 	HandshakeTimeout   time.Duration
@@ -77,6 +85,8 @@ type Server struct {
 	hostKeys         []ssh.Signer
 	auth             Authenticator
 	dialer           Dialer
+	udpgwPort        uint16
+	udpgwHandler     UDPGWHandler
 	sshAlgConfig     ssh.Config
 	maxChannels      int
 	handshakeTimeout time.Duration
@@ -133,6 +143,8 @@ func New(opts Options) (*Server, error) {
 		hostKeys:         keys,
 		auth:             opts.Authenticator,
 		dialer:           dialer,
+		udpgwPort:        opts.UDPGWPort,
+		udpgwHandler:     opts.UDPGWHandler,
 		sshAlgConfig:     buildSSHConfig(opts.LegacySSHCompat),
 		maxChannels:      maxChannels,
 		handshakeTimeout: handshakeTimeout,
@@ -188,6 +200,11 @@ func (s *Server) serverConfigFor(clientIP netip.Addr) *ssh.ServerConfig {
 				)
 				return nil, err
 			}
+			s.logger.Info("ssh auth succeeded",
+				"event", "ssh_auth_succeeded",
+				"ip", clientIP.String(),
+				"username", meta.User(),
+			)
 			return &ssh.Permissions{
 				Extensions: map[string]string{
 					"username":  meta.User(),

@@ -68,6 +68,10 @@ func TestSafeDialControl(t *testing.T) {
 		{name: "smtp 587 blocked", network: "tcp4", addr: "1.1.1.1:587", wantErr: ErrBlockedPort},
 		{name: "smb 445 blocked", network: "tcp4", addr: "1.1.1.1:445", wantErr: ErrBlockedPort},
 		{name: "telnet 23 blocked", network: "tcp4", addr: "1.1.1.1:23", wantErr: ErrBlockedPort},
+		{name: "udp amp 19 blocked", network: "udp4", addr: "1.1.1.1:19", wantErr: ErrBlockedPort},
+		{name: "udp amp 161 blocked", network: "udp4", addr: "1.1.1.1:161", wantErr: ErrBlockedPort},
+		{name: "udp amp 1900 blocked", network: "udp4", addr: "1.1.1.1:1900", wantErr: ErrBlockedPort},
+		{name: "udp amp 11211 blocked", network: "udp4", addr: "1.1.1.1:11211", wantErr: ErrBlockedPort},
 	}
 
 	for _, tt := range tests {
@@ -118,5 +122,78 @@ func TestSafeDialerRejectsBlockedTargets(t *testing.T) {
 				t.Fatalf("DialContext(%q, %q) error = %v, want %v", tt.network, tt.addr, err, tt.wantErr)
 			}
 		})
+	}
+}
+
+func TestValidateUDPTarget(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		ip      netip.Addr
+		port    uint16
+		wantErr error
+	}{
+		{name: "public dns allowed", ip: netip.MustParseAddr("1.1.1.1"), port: 53},
+		{name: "public https/quic allowed", ip: netip.MustParseAddr("8.8.8.8"), port: 443},
+		{name: "ipv4-mapped public allowed", ip: netip.MustParseAddr("::ffff:8.8.4.4"), port: 53},
+		{name: "invalid addr", ip: netip.Addr{}, port: 53, wantErr: ErrBlockedAddress},
+		{name: "unspecified", ip: netip.MustParseAddr("0.0.0.0"), port: 53, wantErr: ErrBlockedAddress},
+		{name: "loopback", ip: netip.MustParseAddr("127.0.0.1"), port: 53, wantErr: ErrBlockedAddress},
+		{name: "rfc1918 10", ip: netip.MustParseAddr("10.0.0.1"), port: 53, wantErr: ErrBlockedAddress},
+		{name: "cgnat", ip: netip.MustParseAddr("100.64.0.1"), port: 53, wantErr: ErrBlockedAddress},
+		{name: "metadata", ip: netip.MustParseAddr("169.254.169.254"), port: 80, wantErr: ErrBlockedAddress},
+		{name: "rfc1918 172", ip: netip.MustParseAddr("172.16.0.1"), port: 53, wantErr: ErrBlockedAddress},
+		{name: "rfc1918 192", ip: netip.MustParseAddr("192.168.1.1"), port: 53, wantErr: ErrBlockedAddress},
+		{name: "multicast", ip: netip.MustParseAddr("224.0.0.1"), port: 53, wantErr: ErrBlockedAddress},
+		{name: "reserved", ip: netip.MustParseAddr("240.0.0.1"), port: 53, wantErr: ErrBlockedAddress},
+		{name: "broadcast", ip: netip.MustParseAddr("255.255.255.255"), port: 53, wantErr: ErrBlockedAddress},
+		{name: "ipv4-mapped loopback", ip: netip.MustParseAddr("::ffff:127.0.0.1"), port: 53, wantErr: ErrBlockedAddress},
+		{name: "pure ipv6", ip: netip.MustParseAddr("2001:4860:4860::8888"), port: 53, wantErr: ErrBlockedAddress},
+		{name: "port 0", ip: netip.MustParseAddr("1.1.1.1"), port: 0, wantErr: ErrBlockedPort},
+		{name: "telnet 23", ip: netip.MustParseAddr("1.1.1.1"), port: 23, wantErr: ErrBlockedPort},
+		{name: "smtp 25", ip: netip.MustParseAddr("1.1.1.1"), port: 25, wantErr: ErrBlockedPort},
+		{name: "rpc 135", ip: netip.MustParseAddr("1.1.1.1"), port: 135, wantErr: ErrBlockedPort},
+		{name: "netbios 137", ip: netip.MustParseAddr("1.1.1.1"), port: 137, wantErr: ErrBlockedPort},
+		{name: "netbios 139", ip: netip.MustParseAddr("1.1.1.1"), port: 139, wantErr: ErrBlockedPort},
+		{name: "smb 445", ip: netip.MustParseAddr("1.1.1.1"), port: 445, wantErr: ErrBlockedPort},
+		{name: "smtps 465", ip: netip.MustParseAddr("1.1.1.1"), port: 465, wantErr: ErrBlockedPort},
+		{name: "submission 587", ip: netip.MustParseAddr("1.1.1.1"), port: 587, wantErr: ErrBlockedPort},
+		{name: "alt smtp 2525", ip: netip.MustParseAddr("1.1.1.1"), port: 2525, wantErr: ErrBlockedPort},
+		{name: "chargen 19", ip: netip.MustParseAddr("1.1.1.1"), port: 19, wantErr: ErrBlockedPort},
+		{name: "snmp 161", ip: netip.MustParseAddr("1.1.1.1"), port: 161, wantErr: ErrBlockedPort},
+		{name: "ssdp 1900", ip: netip.MustParseAddr("1.1.1.1"), port: 1900, wantErr: ErrBlockedPort},
+		{name: "memcached 11211", ip: netip.MustParseAddr("1.1.1.1"), port: 11211, wantErr: ErrBlockedPort},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			err := ValidateUDPTarget(tt.ip, tt.port)
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("ValidateUDPTarget(%v, %d) error = %v, want %v", tt.ip, tt.port, err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestValidateUDPTargetZeroAllocs(t *testing.T) {
+	pubIP := netip.MustParseAddr("1.1.1.1")
+	privIP := netip.MustParseAddr("10.0.0.1")
+
+	if allocs := testing.AllocsPerRun(100, func() {
+		_ = ValidateUDPTarget(pubIP, 53)
+	}); allocs != 0 {
+		t.Fatalf("ValidateUDPTarget(allow) allocs = %v, want 0", allocs)
+	}
+	if allocs := testing.AllocsPerRun(100, func() {
+		_ = ValidateUDPTarget(privIP, 53)
+	}); allocs != 0 {
+		t.Fatalf("ValidateUDPTarget(block addr) allocs = %v, want 0", allocs)
+	}
+	if allocs := testing.AllocsPerRun(100, func() {
+		_ = ValidateUDPTarget(pubIP, 1900)
+	}); allocs != 0 {
+		t.Fatalf("ValidateUDPTarget(block port) allocs = %v, want 0", allocs)
 	}
 }

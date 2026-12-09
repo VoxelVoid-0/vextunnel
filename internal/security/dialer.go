@@ -74,6 +74,32 @@ func IsBlockedPort(port uint16) bool {
 	return blocked
 }
 
+// IsBlockedUDPPort reports whether port is zero, in the general abuse blocklist,
+// or a well-known UDP amplification abuse port.
+func IsBlockedUDPPort(port uint16) bool {
+	if IsBlockedPort(port) {
+		return true
+	}
+	switch port {
+	case 19, 161, 1900, 11211:
+		return true
+	default:
+		return false
+	}
+}
+
+// ValidateUDPTarget performs a zero-allocation IPv4 SSRF and anti-abuse port
+// check for an outbound UDPGW datagram destination.
+func ValidateUDPTarget(ip netip.Addr, port uint16) error {
+	if IsBlockedIP(ip) {
+		return ErrBlockedAddress
+	}
+	if IsBlockedUDPPort(port) {
+		return ErrBlockedPort
+	}
+	return nil
+}
+
 // SafeDialControl enforces IPv4-only sockets, SSRF CIDR blocking, and abuse-port
 // blocking at socket connection time to prevent DNS-rebinding/TOCTOU bypasses.
 func SafeDialControl(network, address string, _ syscall.RawConn) error {
@@ -87,7 +113,11 @@ func SafeDialControl(network, address string, _ syscall.RawConn) error {
 	if IsBlockedIP(ap.Addr()) {
 		return fmt.Errorf("%w: %s", ErrBlockedAddress, ap.Addr().Unmap())
 	}
-	if IsBlockedPort(ap.Port()) {
+	portBlocked := IsBlockedPort(ap.Port())
+	if network == "udp4" {
+		portBlocked = IsBlockedUDPPort(ap.Port())
+	}
+	if portBlocked {
 		return fmt.Errorf("%w: %d", ErrBlockedPort, ap.Port())
 	}
 	return nil
