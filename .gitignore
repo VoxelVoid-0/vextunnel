@@ -20,11 +20,25 @@ id_ed25519*
 *.test
 *.out
 
-# Local runtime databases
+# Local runtime databases & sockets
 *.db
 *.db-wal
 *.db-shm
+*.sock
+
+# Release binaries & temporary artifacts
+vextunnel-linux-*
+*.tmp
+*.log
+*.prof
 
 # OS & IDE clutter
 .DS_Store
 Thumbs.db
+
+# Local AI & IDE tooling
+.ai/
+AGENTS.md
+.agent/
+.cursor/
+.vscode/

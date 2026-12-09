@@ -1,0 +1,250 @@
+# VexTunnel v2
+
+**Single-binary, non-root, Go-based SSH-over-WebSocket VPN core with exact TCP+UDP hard-cap accounting, embedded Full-Cone NAT UDPGW, and Zero-Trust subscription portal.**
+
+VexTunnel v2 replaces fragile OS-user + `iptables` scripts with a ~14 MB static `CGO_ENABLED=0` Go binary. VPN clients live strictly in SQLite, all bandwidth accounting runs in-memory with atomic hard caps, and the 24/7 daemon runs unprivileged with zero `os/exec` calls.
+
+---
+
+## Key Highlights
+
+- **Single ~14 MB Static Go Binary:** Built with `CGO_ENABLED=0` (`modernc.org/sqlite`) for `linux/amd64` and `linux/arm64` with zero runtime dependencies.
+- **Virtual SSH-2 Core (`zero os/exec`):** Powered by `golang.org/x/crypto/ssh` with zero Linux OS user creation (`/etc/passwd`), zero PAM, and no shell, SFTP, X11, or reverse-tunnel (`-R`) access.
+- **Multi-Mode TCP4 Ingress (`ws` / `wss` / `direct_ssh`):** MPTCP explicitly disabled (`SetMultipathTCP(false)`), strict IPv4 (`tcp4`/`udp4`), hot-reload TLS, Direct SSL-to-SSH auto-detect, RFC 6455 WebSocket + split `100-continue` / `GET-` payload support, and ACME HTTP-01 challenge handling.
+- **Embedded Full-Cone NAT UDPGW:** Native Go `badvpn-udpgw` frame engine using unconnected `ListenUDP("udp4")` sockets for VoIP, WhatsApp calls, gaming, and DNS with per-datagram SSRF and amplification-port blocking.
+- **Pure-Go SQLite WAL & Exact Hard Cap:** Separate read/write WAL pools (`SetMaxOpenConns(1)` writer), Argon2id + v1 PBKDF2 dual verification, and `CountingConn` atomic byte tracking across TCP + UDP with async instant session cut on quota exhaustion.
+- **Zero-Trust Loopback Web Portal:** Single-file embedded dark-slate dashboard (`127.0.0.1:8088`) returning `404` on `/` and exposing only `/sub/<32-hex>` (plus `?format=json`) with live RAM + DB stats and strict CSP.
+- **SSRF, Abuse & BitTorrent Guard:** IPv4-only DNS + `Dialer.Control` anti-rebinding shield blocking private/loopback/link-local/cloud-metadata CIDRs, abuse ports (`25`, `465`, `587`, `2525`, `23`, `135-139`, `445`), and optional BitTorrent protocol sniffing.
+- **CLI-Only Adaptive SysOps:** Interactive terminal UI and scriptable `vextunnel cli` / `vextunnel doctor` communicating over `/run/vextunnel/admin.sock` (`0660`), plus on-demand root `BBR+FQ` / `BBR+CAKE` tuning, `ufw`/`iptables` management, and Cloudflare-aware `fail2ban` setup.
+
+---
+
+## Installation
+
+### One-Line Install (Latest Release)
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/VoxelVoid-0/vextunnel/main/scripts/install.sh | sudo bash
+```
+
+### Pinned Version or Pre-Release / Local Binary
+
+Install a specific release tag:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/VoxelVoid-0/vextunnel/main/scripts/install.sh | sudo bash -s -- --version v2.0.0
+```
+
+Install from a locally built binary (for offline or pre-release VPS testing):
+
+```bash
+sudo bash scripts/install.sh --local-bin ./vextunnel-linux-amd64
+```
+
+Pass `--no-start` to install the binary, FHS directories, default config, and systemd unit without starting `vextunnel.service` immediately.
+
+### Upgrade
+
+Re-running `install.sh` upgrades `/usr/local/bin/vextunnel` atomically (with SHA-256 verification), updates `/etc/systemd/system/vextunnel.service`, preserves your existing `/etc/vextunnel/config.json` and `/var/lib/vextunnel/vextunnel.db`, and restarts the service.
+
+### Uninstall
+
+Remove the binary and systemd units while keeping `/etc/vextunnel` and `/var/lib/vextunnel`:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/VoxelVoid-0/vextunnel/main/scripts/uninstall.sh | sudo bash
+```
+
+Remove everything including configuration, SQLite database, hostkeys, sysops drop-ins, and the `vextunnel` system user:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/VoxelVoid-0/vextunnel/main/scripts/uninstall.sh | sudo bash -s -- --purge
+```
+
+---
+
+## Quick Start
+
+1. **Run the self-audit (`doctor`):**
+
+   ```bash
+   sudo vextunnel doctor -config /etc/vextunnel/config.json
+   ```
+
+2. **Launch the interactive management CLI:**
+
+   ```bash
+   sudo vextunnel cli -config /etc/vextunnel/config.json
+   ```
+
+3. **Create a VPN user via scriptable CLI:**
+
+   ```bash
+   sudo vextunnel cli -config /etc/vextunnel/config.json users create \
+     -username alice \
+     -quota-gb 50 \
+     -days 30 \
+     -max-devices 2
+   ```
+
+4. **Inspect active sessions, recent daemon logs, and systemd journal:**
+
+   ```bash
+   sudo vextunnel cli -config /etc/vextunnel/config.json sessions
+   sudo vextunnel cli -config /etc/vextunnel/config.json logs -limit 50
+   sudo journalctl -u vextunnel.service -f
+   ```
+
+---
+
+## Exposing the Subscription Portal Safely
+
+The built-in Subscription Portal binds strictly to `127.0.0.1:8088` and serves `404` on `/`. Only valid `/sub/<32-hex>` tokens return a user's dashboard or JSON feed (`?format=json`). Never expose port `8088` directly on `0.0.0.0`.
+
+### Option A: Cloudflare Zero Trust Tunnel (`cloudflared`) — Recommended
+
+Point a Cloudflare Tunnel hostname (e.g., `sub.example.com`) at `http://127.0.0.1:8088` in `/etc/cloudflared/config.yml`:
+
+```yaml
+tunnel: <YOUR_TUNNEL_ID>
+credentials-file: /etc/cloudflared/<YOUR_TUNNEL_ID>.json
+
+ingress:
+  - hostname: sub.example.com
+    service: http://127.0.0.1:8088
+  - service: http_status:404
+```
+
+### Option B: Caddy or Nginx HTTPS Reverse Proxy
+
+**Caddy (`/etc/caddy/Caddyfile`):**
+
+```caddyfile
+sub.example.com {
+    reverse_proxy 127.0.0.1:8088
+}
+```
+
+**Nginx (`/etc/nginx/sites-available/vextunnel-portal.conf`):**
+
+```nginx
+server {
+    listen 443 ssl http2;
+    server_name sub.example.com;
+
+    ssl_certificate     /etc/letsencrypt/live/sub.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/sub.example.com/privkey.pem;
+
+    location / {
+        proxy_pass http://127.0.0.1:8088;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+}
+```
+
+---
+
+## Configuration Reference
+
+`scripts/install.sh` creates `/etc/vextunnel/config.json` on first install (never overwritten on upgrades):
+
+```json
+{
+  "listeners": [
+    {
+      "addr": ":80",
+      "mode": "ws",
+      "enabled": true
+    }
+  ],
+  "allow_non_ws_payloads": true,
+  "send_100_continue": true,
+  "legacy_ssh_compat": false,
+  "hostkey_dir": "/var/lib/vextunnel/hostkeys",
+  "db_path": "/var/lib/vextunnel/vextunnel.db",
+  "accounting_flush_sec": 15,
+  "auth_max_failures": 10,
+  "auth_ban_sec": 300,
+  "block_torrent": true,
+  "udpgw_enabled": true,
+  "udpgw_port": 7300,
+  "udpgw_max_conns_per_client": 512,
+  "udpgw_idle_timeout_sec": 90,
+  "udpgw_dns_timeout_sec": 15,
+  "admin_api": {
+    "enabled": true,
+    "socket_path": "/run/vextunnel/admin.sock",
+    "socket_mode": "0660",
+    "backup_dir": "/var/lib/vextunnel/backups"
+  },
+  "portal": {
+    "enabled": true,
+    "listen_addr": "127.0.0.1:8088",
+    "title": "VexTunnel",
+    "rate_limit_per_min": 30,
+    "public_port": 80
+  },
+  "notify": {
+    "enabled": false,
+    "timeout_sec": 10,
+    "cooldown_sec": 300,
+    "queue_size": 64,
+    "events": {
+      "daemon_lifecycle": true,
+      "brute_force_ban": true,
+      "quota_alerts": true,
+      "user_expired": true
+    }
+  }
+}
+```
+
+To enable TLS (`wss`) on `:443`, add an entry to `listeners` with `"mode": "wss"`, `"tls_cert_file"`, and `"tls_key_file"`. Set `portal.public_host` and `portal.public_port` so the subscription page renders accurate client connection snippets.
+
+### Production Filesystem Layout
+
+| Path | Owner / Mode | Purpose |
+| :--- | :--- | :--- |
+| `/usr/local/bin/vextunnel` | `root:root` `0755` | Static binary (`serve`, `cli`, `doctor`, `version`) |
+| `/etc/vextunnel/` | `root:vextunnel` `0750` | Read-only configuration directory (`config.json` `0640`) |
+| `/var/lib/vextunnel/` | `vextunnel:vextunnel` `0700` | SQLite WAL database, `hostkeys/` (`0700`), and `backups/` |
+| `/run/vextunnel/admin.sock` | `vextunnel:vextunnel` `0660` | Daemon-to-CLI Unix domain socket (`RuntimeDirectory=vextunnel`) |
+| `/etc/systemd/system/vextunnel.service` | `root:root` `0644` | Hardened non-root systemd service with dynamic `GOMEMLIMIT` |
+
+---
+
+## Build from Source
+
+Requires Go `1.27+` (`go.mod`). No C compiler is needed for release builds (`CGO_ENABLED=0`).
+
+```bash
+# Build static Linux amd64 binary
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w -X main.version=v2.0.0" -o bin/vextunnel-linux-amd64 ./cmd/vextunnel
+
+# Build static Linux arm64 binary (Oracle Cloud ARM64 / Raspberry Pi / AWS Graviton)
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w -X main.version=v2.0.0" -o bin/vextunnel-linux-arm64 ./cmd/vextunnel
+```
+
+Or using `Makefile`:
+
+```bash
+make vet
+make test
+make build-linux-amd64
+make build-linux-arm64
+```
+
+---
+
+## Security Architecture
+
+- **Daemon Isolation:** `vextunnel.service` runs as unprivileged `vextunnel:vextunnel` with `ProtectSystem=strict`, `ProtectHome=yes`, `NoNewPrivileges=yes`, `MemoryDenyWriteExecute=yes`, `RestrictAddressFamilies=AF_INET AF_UNIX`, `SystemCallFilter=@system-service`, and only `CAP_NET_BIND_SERVICE`.
+- **Privilege Separation:** `internal/sysops` (BBR/CAKE, `tc`, `ufw`/`iptables`, `fail2ban`) is strictly CLI-only and never imported by daemon packet paths.
+- **Full Threat Model & Hardening Details:** See [SECURITY.md](SECURITY.md) and [docs/SPEC.md](docs/SPEC.md).
+
+---
+
+## License
+
+VexTunnel v2 is licensed under the **GNU General Public License v3.0**. See [LICENSE](LICENSE) for full terms.

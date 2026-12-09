@@ -1,0 +1,109 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Optional release tag (e.g. v2.0.0) to publish a release; leave empty for a dry-run build"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build & Publish Release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Resolve release version
+        id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            VERSION="${GITHUB_REF_NAME}"
+            PUBLISH_RELEASE="true"
+          elif [[ -n "${INPUT_TAG}" ]]; then
+            if [[ ! "${INPUT_TAG}" =~ ^v[0-9A-Za-z._-]+$ ]]; then
+              echo "::error::Invalid tag input '${INPUT_TAG}'. Expected format like v2.0.0."
+              exit 1
+            fi
+            VERSION="${INPUT_TAG}"
+            PUBLISH_RELEASE="true"
+          else
+            SHORT_SHA="${GITHUB_SHA:0:7}"
+            VERSION="v0.0.0-${SHORT_SHA}"
+            PUBLISH_RELEASE="false"
+          fi
+          echo "VERSION=${VERSION}" >> "$GITHUB_ENV"
+          echo "PUBLISH_RELEASE=${PUBLISH_RELEASE}" >> "$GITHUB_ENV"
+          echo "Resolved VERSION=${VERSION}, PUBLISH_RELEASE=${PUBLISH_RELEASE}"
+
+      - name: Run go vet
+        run: go vet ./...
+
+      - name: Run unit tests
+        run: go test -count=1 ./...
+
+      - name: Build static Linux binaries
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          mkdir -p dist
+          GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o dist/vextunnel-linux-amd64 ./cmd/vextunnel
+          GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o dist/vextunnel-linux-arm64 ./cmd/vextunnel
+          ./dist/vextunnel-linux-amd64 version
+
+      - name: Generate SHA-256 checksums
+        run: |
+          cd dist
+          sha256sum vextunnel-linux-amd64 vextunnel-linux-arm64 > checksums.txt
+          cat checksums.txt
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: vextunnel-${{ env.VERSION }}
+          path: |
+            dist/vextunnel-linux-amd64
+            dist/vextunnel-linux-arm64
+            dist/checksums.txt
+          if-no-files-found: error
+
+      - name: Create GitHub Release
+        if: env.PUBLISH_RELEASE == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view "${VERSION}" >/dev/null 2>&1; then
+            gh release upload "${VERSION}" \
+              dist/vextunnel-linux-amd64 \
+              dist/vextunnel-linux-arm64 \
+              dist/checksums.txt \
+              --clobber
+          else
+            gh release create "${VERSION}" \
+              dist/vextunnel-linux-amd64 \
+              dist/vextunnel-linux-arm64 \
+              dist/checksums.txt \
+              --title "VexTunnel ${VERSION}" \
+              --generate-notes \
+              --target "${GITHUB_SHA}"
+          fi
