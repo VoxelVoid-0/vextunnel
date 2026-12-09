@@ -13,8 +13,67 @@ import (
 
 	"github.com/VoxelVoid-0/vextunnel/internal/accounting"
 	"github.com/VoxelVoid-0/vextunnel/internal/adminapi"
+	"github.com/VoxelVoid-0/vextunnel/internal/cli"
 	"github.com/VoxelVoid-0/vextunnel/internal/store"
+	"github.com/VoxelVoid-0/vextunnel/internal/sysops"
 )
+
+type testDoctorRunner struct {
+	fn func(name string, args ...string) ([]byte, error)
+}
+
+func (r testDoctorRunner) Run(_ context.Context, name string, args ...string) ([]byte, error) {
+	return r.fn(name, args...)
+}
+
+func newTestDoctorOptions(t *testing.T, mptcpEnabled string) cli.DoctorOptions {
+	t.Helper()
+	root := t.TempDir()
+	proc := filepath.Join(root, "proc")
+	sysRoot := filepath.Join(root, "sys")
+	files := map[string]string{
+		filepath.Join(proc, "meminfo"):                                         "MemTotal: 2097152 kB\n",
+		filepath.Join(proc, "sys/kernel/osrelease"):                            "6.8.0\n",
+		filepath.Join(proc, "sys/net/ipv4/tcp_congestion_control"):             "bbr\n",
+		filepath.Join(proc, "sys/net/core/default_qdisc"):                      "fq\n",
+		filepath.Join(proc, "sys/net/ipv4/tcp_available_congestion_control"):   "cubic bbr\n",
+		filepath.Join(proc, "sys/net/mptcp/enabled"):                           mptcpEnabled + "\n",
+		filepath.Join(sysRoot, "class/net/eth0/mtu"):                           "1500\n",
+	}
+	for p, val := range files {
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(val), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	runner := testDoctorRunner{fn: func(name string, _ ...string) ([]byte, error) {
+		switch name {
+		case "systemctl":
+			return []byte("active\n"), nil
+		case "ip":
+			return []byte("default via 10.0.0.1 dev eth0\n"), nil
+		default:
+			return nil, nil
+		}
+	}}
+
+	return cli.DoctorOptions{
+		Runner: runner,
+		Detector: &sysops.Detector{
+			Runner:   runner,
+			ProcRoot: proc,
+			SysRoot:  sysRoot,
+			OS:       "linux",
+			Arch:     "amd64",
+			NumCPU:   2,
+			RLimitFn: func() (uint64, uint64, bool, error) { return 1000000, 1000000, true, nil },
+			IsRootFn: func() bool { return true },
+		},
+	}
+}
 
 func TestRunCLIScriptableAndInteractiveWithLiveAdminAPI(t *testing.T) {
 	t.Parallel()
@@ -104,18 +163,28 @@ func TestRunCLIScriptableAndInteractiveWithLiveAdminAPI(t *testing.T) {
 	}
 
 	// 3. Doctor text & JSON output against valid config + live Admin API.
+	doctorCtx := withDoctorOptions(ctx, newTestDoctorOptions(t, "0"))
 	stdout.Reset()
 	stderr.Reset()
-	code = runWithIO(ctx, []string{"doctor", "-config", cfgPath}, nil, &stdout, &stderr)
-	if code != exitOK || !strings.Contains(stdout.String(), "[PASS]") || !strings.Contains(stdout.String(), "admin_api") {
+	code = runWithIO(doctorCtx, []string{"doctor", "-config", cfgPath}, nil, &stdout, &stderr)
+	if code != exitOK || !strings.Contains(stdout.String(), "[PASS]") || !strings.Contains(stdout.String(), "admin_api") || !strings.Contains(stdout.String(), "mptcp") {
 		t.Fatalf("doctor exit=%d stdout=%s stderr=%s", code, stdout.String(), stderr.String())
 	}
 
 	stdout.Reset()
 	stderr.Reset()
-	code = runWithIO(ctx, []string{"doctor", "-config", cfgPath, "-json"}, nil, &stdout, &stderr)
-	if code != exitOK || !strings.Contains(stdout.String(), `"failed": 0`) {
+	code = runWithIO(doctorCtx, []string{"doctor", "-config", cfgPath, "-json"}, nil, &stdout, &stderr)
+	if code != exitOK || !strings.Contains(stdout.String(), `"failed": 0`) || !strings.Contains(stdout.String(), `"warned": 0`) {
 		t.Fatalf("doctor -json exit=%d stdout=%s stderr=%s", code, stdout.String(), stderr.String())
+	}
+
+	// Verify strict MPTCP failure behavior when net.mptcp.enabled != 0.
+	mptcpFailCtx := withDoctorOptions(ctx, newTestDoctorOptions(t, "1"))
+	stdout.Reset()
+	stderr.Reset()
+	code = runWithIO(mptcpFailCtx, []string{"doctor", "-config", cfgPath}, nil, &stdout, &stderr)
+	if code != exitFailed || !strings.Contains(stdout.String(), "[FAIL]") || !strings.Contains(stdout.String(), "mptcp") {
+		t.Fatalf("doctor mptcp fail exit=%d stdout=%s stderr=%s", code, stdout.String(), stderr.String())
 	}
 
 	// 4. Doctor empty config flag rejected with usage error.
@@ -175,9 +244,10 @@ func TestBareCommandAndDefaultConfigEnv(t *testing.T) {
 		t.Fatalf("bare run interactive menu: exit=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
 	}
 
+	doctorCtx := withDoctorOptions(ctx, newTestDoctorOptions(t, "0"))
 	stdout.Reset()
 	stderr.Reset()
-	_ = runWithIO(ctx, []string{"doctor"}, nil, &stdout, &stderr)
+	_ = runWithIO(doctorCtx, []string{"doctor"}, nil, &stdout, &stderr)
 	if !strings.Contains(stdout.String(), cfgPath) {
 		t.Fatalf("doctor without -config did not use VEXTUNNEL_CONFIG (%q):\n%s", cfgPath, stdout.String())
 	}
