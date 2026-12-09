@@ -1,5 +1,13 @@
 # VexTunnel v2
 
+[![VexTunnel CI](https://github.com/VoxelVoid-0/vextunnel/actions/workflows/ci.yml/badge.svg)](https://github.com/VoxelVoid-0/vextunnel/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/VoxelVoid-0/vextunnel?color=06b6d4)](https://github.com/VoxelVoid-0/vextunnel/releases/latest)
+[![Latest Downloads](https://img.shields.io/github/downloads/VoxelVoid-0/vextunnel/latest/total?label=latest%20downloads)](https://github.com/VoxelVoid-0/vextunnel/releases/latest)
+[![Total Downloads](https://img.shields.io/github/downloads/VoxelVoid-0/vextunnel/total?label=total%20downloads)](https://github.com/VoxelVoid-0/vextunnel/releases)
+[![License](https://img.shields.io/github/license/VoxelVoid-0/vextunnel?color=22c55e)](LICENSE)
+![Architecture](https://img.shields.io/badge/Architecture-x86__64%20%7C%20ARM64-64748b)
+[![Go Version](https://img.shields.io/github/go-mod/go-version/VoxelVoid-0/vextunnel?color=00add8)](go.mod)
+
 **Single-binary, non-root, Go-based SSH-over-WebSocket VPN core with exact TCP+UDP hard-cap accounting, embedded Full-Cone NAT UDPGW, and Zero-Trust subscription portal.**
 
 VexTunnel v2 replaces fragile OS-user + `iptables` scripts with a ~14 MB static `CGO_ENABLED=0` Go binary. VPN clients live strictly in SQLite, all bandwidth accounting runs in-memory with atomic hard caps, and the 24/7 daemon runs unprivileged with zero `os/exec` calls.
