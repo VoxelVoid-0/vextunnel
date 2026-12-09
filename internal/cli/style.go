@@ -98,11 +98,11 @@ func (s termStyle) statusBadge(status string) string {
 		return status
 	}
 	switch strings.ToLower(strings.TrimSpace(status)) {
-	case "active", "ok":
+	case "active", "enabled", "ok":
 		return ansiGreen + status + ansiReset
-	case "expired":
+	case "expired", "inactive", "disabled", "activating", "deactivating", "reloading", "unknown":
 		return ansiYellow + status + ansiReset
-	case "locked", "exhausted", "error":
+	case "locked", "exhausted", "error", "failed":
 		return ansiRed + status + ansiReset
 	default:
 		return status

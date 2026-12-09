@@ -3,6 +3,7 @@ set -euo pipefail
 
 readonly REPO="VoxelVoid-0/vextunnel"
 readonly INSTALL_BIN="/usr/local/bin/vextunnel"
+readonly INSTALL_LINK="/usr/local/bin/vex"
 readonly SERVICE_USER="vextunnel"
 readonly SERVICE_GROUP="vextunnel"
 readonly CONFIG_DIR="/etc/vextunnel"
@@ -175,7 +176,9 @@ install_binary() {
     stage_bin="/usr/local/bin/.vextunnel.tmp.$$"
     install -o root -g root -m 0755 "${TMP_DIR}/vextunnel" "${stage_bin}"
     mv -f -- "${stage_bin}" "${INSTALL_BIN}"
+    ln -sfn -- "${INSTALL_BIN}" "${INSTALL_LINK}"
     log_info "Installed: $("${INSTALL_BIN}" version 2>/dev/null || printf '%s' "${INSTALL_BIN}")"
+    log_info "Shortcut ready: ${INSTALL_LINK} -> ${INSTALL_BIN}"
 }
 
 resolve_nologin_shell() {
@@ -215,6 +218,35 @@ ensure_user_and_dirs() {
     install -d -o "${SERVICE_USER}" -g "${SERVICE_GROUP}" -m 0700 "${BACKUP_DIR}"
 }
 
+is_valid_ipv4() {
+    local ip="$1"
+    local octet
+    local -a octets=()
+
+    [[ "${ip}" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || return 1
+    IFS='.' read -r -a octets <<< "${ip}"
+    [[ "${#octets[@]}" -eq 4 ]] || return 1
+    for octet in "${octets[@]}"; do
+        [[ "${octet}" =~ ^(0|[1-9][0-9]{0,2})$ ]] || return 1
+        (( octet >= 0 && octet <= 255 )) || return 1
+    done
+    return 0
+}
+
+detect_public_ipv4() {
+    local candidate=""
+    if command -v curl >/dev/null 2>&1; then
+        for url in "https://api.ipify.org" "https://ifconfig.me/ip"; do
+            candidate="$(curl -4fsS --max-time 3 "${url}" 2>/dev/null | tr -d '[:space:]' || true)"
+            if is_valid_ipv4 "${candidate}"; then
+                printf '%s' "${candidate}"
+                return 0
+            fi
+        done
+    fi
+    return 0
+}
+
 ensure_default_config() {
     if [[ -f "${CONFIG_FILE}" ]]; then
         log_info "Preserving existing ${CONFIG_FILE}"
@@ -222,8 +254,16 @@ ensure_default_config() {
     fi
 
     log_step "Generating default production config at ${CONFIG_FILE}"
-    local tmp_cfg="${TMP_DIR}/config.json"
-    cat > "${tmp_cfg}" <<'EOF'
+    local public_host tmp_cfg
+    public_host="$(detect_public_ipv4)"
+    if [[ -n "${public_host}" ]]; then
+        log_info "Detected public IPv4 for portal.public_host: ${public_host}"
+    else
+        log_warn "Could not auto-detect public IPv4; leaving portal.public_host empty"
+    fi
+
+    tmp_cfg="${TMP_DIR}/config.json"
+    cat > "${tmp_cfg}" <<EOF
 {
   "listeners": [
     {
@@ -257,6 +297,7 @@ ensure_default_config() {
     "listen_addr": "127.0.0.1:8088",
     "title": "VexTunnel",
     "rate_limit_per_min": 30,
+    "public_host": "${public_host}",
     "public_port": 80
   },
   "notify": {
@@ -370,11 +411,11 @@ print_next_steps() {
 VexTunnel v2 installation complete!
 
 Next steps:
-  1. Run the built-in environment & security audit:
-       sudo vextunnel doctor -config /etc/vextunnel/config.json
+  1. Launch the interactive admin CLI (manage users, service control, tuning, firewall, fail2ban):
+       sudo vex
 
-  2. Open the interactive admin CLI (manage users, tuning, firewall, fail2ban):
-       sudo vextunnel cli -config /etc/vextunnel/config.json
+  2. Run the built-in environment & security audit:
+       sudo vextunnel doctor
 
   3. View live daemon logs:
        sudo journalctl -u vextunnel.service -f

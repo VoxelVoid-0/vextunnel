@@ -175,13 +175,6 @@ func TestRun(t *testing.T) {
 			wantEmptyError: true,
 		},
 		{
-			name:          "missing subcommand prints usage and exits non-zero",
-			args:          nil,
-			wantExit:      exitUsage,
-			wantStderrSub: []string{"Usage: vextunnel <subcommand>", "serve", "cli", "doctor", "version"},
-			wantEmptyOut:  true,
-		},
-		{
 			name:          "unknown subcommand prints error and usage and exits non-zero",
 			args:          []string{"unknown"},
 			wantExit:      exitUsage,

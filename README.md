@@ -65,22 +65,24 @@ curl -fsSL https://raw.githubusercontent.com/VoxelVoid-0/vextunnel/main/scripts/
 
 ## Quick Start
 
-1. **Run the self-audit (`doctor`):**
+`/etc/vextunnel/config.json` is used automatically by default (override anytime with `-config` or the `VEXTUNNEL_CONFIG` environment variable).
+
+1. **Launch the interactive management CLI (or run `sudo vextunnel`):**
 
    ```bash
-   sudo vextunnel doctor -config /etc/vextunnel/config.json
+   sudo vex
    ```
 
-2. **Launch the interactive management CLI:**
+2. **Run the self-audit (`doctor`):**
 
    ```bash
-   sudo vextunnel cli -config /etc/vextunnel/config.json
+   sudo vextunnel doctor
    ```
 
 3. **Create a VPN user via scriptable CLI:**
 
    ```bash
-   sudo vextunnel cli -config /etc/vextunnel/config.json users create \
+   sudo vextunnel cli users create \
      -username alice \
      -quota-gb 50 \
      -days 30 \
@@ -90,8 +92,8 @@ curl -fsSL https://raw.githubusercontent.com/VoxelVoid-0/vextunnel/main/scripts/
 4. **Inspect active sessions, recent daemon logs, and systemd journal:**
 
    ```bash
-   sudo vextunnel cli -config /etc/vextunnel/config.json sessions
-   sudo vextunnel cli -config /etc/vextunnel/config.json logs -limit 50
+   sudo vextunnel cli sessions
+   sudo vextunnel cli logs -limit 50
    sudo journalctl -u vextunnel.service -f
    ```
 
@@ -207,6 +209,7 @@ To enable TLS (`wss`) on `:443`, add an entry to `listeners` with `"mode": "wss"
 | Path | Owner / Mode | Purpose |
 | :--- | :--- | :--- |
 | `/usr/local/bin/vextunnel` | `root:root` `0755` | Static binary (`serve`, `cli`, `doctor`, `version`) |
+| `/usr/local/bin/vex` | symlink | Shortcut symlink to `/usr/local/bin/vextunnel` (opens interactive CLI) |
 | `/etc/vextunnel/` | `root:vextunnel` `0750` | Read-only configuration directory (`config.json` `0640`) |
 | `/var/lib/vextunnel/` | `vextunnel:vextunnel` `0700` | SQLite WAL database, `hostkeys/` (`0700`), and `backups/` |
 | `/run/vextunnel/admin.sock` | `vextunnel:vextunnel` `0660` | Daemon-to-CLI Unix domain socket (`RuntimeDirectory=vextunnel`) |

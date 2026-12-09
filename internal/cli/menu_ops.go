@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/VoxelVoid-0/vextunnel/internal/adminapi"
+	"github.com/VoxelVoid-0/vextunnel/internal/sysops"
 )
 
 func (a *App) menuUpdateUser(ctx context.Context, sc *bufio.Scanner) error {
@@ -224,5 +225,70 @@ func (a *App) menuBackup(ctx context.Context, sc *bufio.Scanner) error {
 		return err
 	}
 	fmt.Fprintf(a.out(), "Backup created: %s\n\n", file)
+	return nil
+}
+
+func (a *App) formatServiceStatusLine(ctx context.Context, st termStyle) string {
+	statusCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+
+	_, state, _ := sysops.CheckSystemdService(statusCtx, a.runner(), sysops.DefaultServiceName)
+	autostart := sysops.CheckServiceEnabled(statusCtx, a.runner())
+	return fmt.Sprintf("Service: %s   Autostart: %s", st.statusBadge(state), st.statusBadge(autostart))
+}
+
+func (a *App) menuServiceControl(ctx context.Context, sc *bufio.Scanner) error {
+	writeSectionHeader(a.out(), "Service Control & Diagnostics")
+	st := styleFor(a.out())
+	fmt.Fprintln(a.out(), a.formatServiceStatusLine(ctx, st))
+	fmt.Fprintln(a.out())
+	fmt.Fprintln(a.out(), "   1. Start "+sysops.DefaultServiceName)
+	fmt.Fprintln(a.out(), "   2. Stop "+sysops.DefaultServiceName)
+	fmt.Fprintln(a.out(), "   3. Restart "+sysops.DefaultServiceName)
+	fmt.Fprintln(a.out(), "   4. Enable Autostart")
+	fmt.Fprintln(a.out(), "   5. Disable Autostart")
+	fmt.Fprintln(a.out(), "   6. Run Doctor Audit")
+	fmt.Fprintln(a.out(), "   0. Back")
+
+	choice, ok := a.promptLine(sc, "Select service action [0-6]: ")
+	if !ok || choice == "0" {
+		return nil
+	}
+
+	var action string
+	switch choice {
+	case "1":
+		action = "start"
+	case "2":
+		action = "stop"
+	case "3":
+		action = "restart"
+	case "4":
+		action = "enable"
+	case "5":
+		action = "disable"
+	case "6":
+		det := a.detector()
+		report := RunDoctor(ctx, DoctorOptions{
+			ConfigPath:  a.ConfigPath,
+			Runner:      a.runner(),
+			Detector:    &det,
+			AdminClient: a.Client,
+			Now:         a.Now,
+		})
+		fmt.Fprintln(a.out())
+		WriteDoctorReport(a.out(), report)
+		fmt.Fprintln(a.out())
+		return nil
+	default:
+		return fmt.Errorf("invalid service control choice %q", choice)
+	}
+
+	if err := sysops.ServiceAction(ctx, a.runner(), action); err != nil {
+		return err
+	}
+	fmt.Fprintf(a.out(), "Executed: systemctl %s %s\n", action, sysops.DefaultServiceName)
+	fmt.Fprintln(a.out(), a.formatServiceStatusLine(ctx, st))
+	fmt.Fprintln(a.out())
 	return nil
 }

@@ -14,7 +14,7 @@ import (
 
 func runCLIWithContext(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs := newSubcommandFlagSet("cli", "Launch the interactive administrative CLI or run a scriptable command.", stderr)
-	configPath := fs.String("config", defaultConfigPath, "path to JSON configuration file")
+	configPath := fs.String("config", defaultConfigPath(), "path to JSON configuration file")
 	socketOverride := fs.String("socket", "", "override Admin API Unix socket path")
 	addrOverride := fs.String("addr", "", "override Admin API TCP4 host:port")
 	tokenOverride := fs.String("token", "", "override Admin API bearer token")

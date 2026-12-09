@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"fmt"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -15,12 +16,13 @@ import (
 func (a *App) RunMenu(ctx context.Context) error {
 	scanner := bufio.NewScanner(a.in())
 	interactive := isInteractiveIO(a.in(), a.out())
+	showStatus := interactive && runtime.GOOS == "linux"
 	for {
 		if ctx.Err() != nil {
 			return nil
 		}
-		a.printMenuHeader()
-		choice, ok := a.promptLine(scanner, "Select option [0-13]: ")
+		a.printMenuHeader(ctx, showStatus)
+		choice, ok := a.promptLine(scanner, "Select option [0-14]: ")
 		if !ok {
 			fmt.Fprintln(a.out())
 			return nil
@@ -56,9 +58,11 @@ func (a *App) RunMenu(ctx context.Context) error {
 		case "12":
 			err = a.menuBackup(ctx, scanner)
 		case "13":
+			err = a.menuServiceControl(ctx, scanner)
+		case "14":
 			err = a.menuSysops(ctx, scanner)
 		default:
-			fmt.Fprintf(a.out(), "Invalid choice %q. Please choose 0-13.\n", choice)
+			fmt.Fprintf(a.out(), "Invalid choice %q. Please choose 0-14.\n", choice)
 			continue
 		}
 		if err != nil {
@@ -75,7 +79,7 @@ func (a *App) RunMenu(ctx context.Context) error {
 	}
 }
 
-func (a *App) printMenuHeader() {
+func (a *App) printMenuHeader(ctx context.Context, showStatus bool) {
 	out := a.out()
 	st := styleFor(out)
 	fmt.Fprintln(out)
@@ -96,8 +100,12 @@ func (a *App) printMenuHeader() {
 	fmt.Fprintln(out, st.section("Operations:"))
 	fmt.Fprintln(out, "  11. Daily Usage & Audit Logs")
 	fmt.Fprintln(out, "  12. SQLite Hot Backup")
-	fmt.Fprintln(out, "  13. System Operations (Tuning / Firewall / Fail2ban)")
+	fmt.Fprintln(out, "  13. Service Control (Start / Stop / Restart / Autostart / Doctor)")
+	fmt.Fprintln(out, "  14. System Operations (Tuning / Firewall / Fail2ban)")
 	fmt.Fprintln(out, st.divider())
+	if showStatus {
+		fmt.Fprintln(out, a.formatServiceStatusLine(ctx, st))
+	}
 	fmt.Fprintln(out, "   0. Exit")
 }
 

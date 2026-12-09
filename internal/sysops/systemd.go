@@ -154,3 +154,33 @@ func CheckSystemdService(ctx context.Context, runner Runner, unit string) (activ
 	}
 	return state == "active", state, nil
 }
+
+// ServiceAction executes an allowlisted systemctl lifecycle action against vextunnel.service.
+func ServiceAction(ctx context.Context, r Runner, action string) error {
+	if r == nil {
+		return fmt.Errorf("%w: nil runner", ErrInvalidInput)
+	}
+	switch action {
+	case "start", "stop", "restart", "enable", "disable":
+	default:
+		return fmt.Errorf("%w: unsupported service action %q", ErrInvalidInput, action)
+	}
+	_, err := r.Run(ctx, "systemctl", action, DefaultServiceName)
+	return err
+}
+
+// CheckServiceEnabled queries systemctl is-enabled for vextunnel.service.
+func CheckServiceEnabled(ctx context.Context, r Runner) string {
+	if r == nil {
+		return "unknown"
+	}
+	out, _ := r.Run(ctx, "systemctl", "is-enabled", DefaultServiceName)
+	switch strings.ToLower(strings.TrimSpace(string(out))) {
+	case "enabled", "enabled-runtime":
+		return "enabled"
+	case "disabled":
+		return "disabled"
+	default:
+		return "unknown"
+	}
+}

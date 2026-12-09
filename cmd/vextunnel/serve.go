@@ -28,7 +28,7 @@ const daemonShutdownTimeout = 5 * time.Second
 
 func runServeWithContext(ctx context.Context, args []string, stderr io.Writer) int {
 	fs := newSubcommandFlagSet("serve", "Run the unprivileged VexTunnel VPN daemon.", stderr)
-	configPath := fs.String("config", defaultConfigPath, "path to JSON configuration file")
+	configPath := fs.String("config", defaultConfigPath(), "path to JSON configuration file")
 
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {

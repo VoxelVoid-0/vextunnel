@@ -263,3 +263,58 @@ func TestFirewallFail2banAndSystemdTemplates(t *testing.T) {
 		t.Fatalf("PermissionCheck failed: ok=%v err=%v", ok, err)
 	}
 }
+
+func TestServiceActionAndCheckServiceEnabled(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	runner := &mockRunner{}
+	for _, action := range []string{"start", "stop", "restart", "enable", "disable"} {
+		if err := ServiceAction(ctx, runner, action); err != nil {
+			t.Fatalf("ServiceAction(%q) unexpected error: %v", action, err)
+		}
+	}
+	if len(runner.calls) != 5 {
+		t.Fatalf("expected 5 systemctl calls, got %d", len(runner.calls))
+	}
+	for i, action := range []string{"start", "stop", "restart", "enable", "disable"} {
+		c := runner.calls[i]
+		if c.name != "systemctl" || len(c.args) != 2 || c.args[0] != action || c.args[1] != DefaultServiceName {
+			t.Fatalf("call[%d] = %+v, want systemctl %s %s", i, c, action, DefaultServiceName)
+		}
+	}
+
+	if err := ServiceAction(ctx, nil, "start"); !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("ServiceAction(nil) err = %v, want ErrInvalidInput", err)
+	}
+	badRunner := &mockRunner{}
+	for _, bad := range []string{"", "reload", "mask", "status", "start;id", "START"} {
+		if err := ServiceAction(ctx, badRunner, bad); !errors.Is(err, ErrInvalidInput) {
+			t.Errorf("ServiceAction(%q) err = %v, want ErrInvalidInput", bad, err)
+		}
+	}
+	if len(badRunner.calls) != 0 {
+		t.Fatalf("invalid actions should not invoke runner, got %d calls", len(badRunner.calls))
+	}
+
+	if got := CheckServiceEnabled(ctx, nil); got != "unknown" {
+		t.Errorf("CheckServiceEnabled(nil) = %q, want unknown", got)
+	}
+	enabledCases := []struct {
+		out  string
+		err  error
+		want string
+	}{
+		{"enabled\n", nil, "enabled"},
+		{"enabled-runtime\n", nil, "enabled"},
+		{"disabled\n", errors.New("exit status 1"), "disabled"},
+		{"static\n", nil, "unknown"},
+		{"", errors.New("not found"), "unknown"},
+	}
+	for _, tc := range enabledCases {
+		r := &mockRunner{fn: func(string, ...string) ([]byte, error) { return []byte(tc.out), tc.err }}
+		if got := CheckServiceEnabled(ctx, r); got != tc.want {
+			t.Errorf("CheckServiceEnabled(%q) = %q, want %q", tc.out, got, tc.want)
+		}
+	}
+}

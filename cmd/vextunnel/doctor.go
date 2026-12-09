@@ -14,7 +14,7 @@ import (
 
 func runDoctorWithContext(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	fs := newSubcommandFlagSet("doctor", "Run security, socket, and environment self-audit checks.", stderr)
-	configPath := fs.String("config", defaultConfigPath, "path to JSON configuration file")
+	configPath := fs.String("config", defaultConfigPath(), "path to JSON configuration file")
 	asJSON := fs.Bool("json", false, "output JSON diagnostic report")
 
 	if err := fs.Parse(args); err != nil {

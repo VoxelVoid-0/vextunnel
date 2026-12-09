@@ -126,3 +126,59 @@ func TestRunCLIScriptableAndInteractiveWithLiveAdminAPI(t *testing.T) {
 		t.Fatalf("doctor -config= exit=%d, want %d", code, exitUsage)
 	}
 }
+
+func TestBareCommandAndDefaultConfigEnv(t *testing.T) {
+	ctx := context.Background()
+
+	t.Setenv("VEXTUNNEL_CONFIG", "")
+	if got := defaultConfigPath(); got != "/etc/vextunnel/config.json" {
+		t.Fatalf("defaultConfigPath() = %q, want /etc/vextunnel/config.json", got)
+	}
+
+	missingCfg := filepath.Join(t.TempDir(), "missing.json")
+	t.Setenv("VEXTUNNEL_CONFIG", missingCfg)
+	var stdout, stderr bytes.Buffer
+	code := runWithIO(ctx, nil, strings.NewReader(""), &stdout, &stderr)
+	if code != exitFailed || !strings.Contains(stderr.String(), "failed to load configuration") {
+		t.Fatalf("bare run with missing config: exit=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+	}
+
+	tmp := t.TempDir()
+	hostKeyDir := filepath.Join(tmp, "hostkeys")
+	if err := os.MkdirAll(hostKeyDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	dbPath := filepath.Join(tmp, "vextunnel.db")
+	st, err := store.Open(ctx, dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = st.Close()
+
+	cfgPath := filepath.Join(tmp, "config.json")
+	stoppedSock := filepath.ToSlash(filepath.Join(tmp, "stopped.sock"))
+	cfgJSON := fmt.Sprintf(`{
+		"listeners": [{"addr": ":80", "mode": "ws", "enabled": true}],
+		"hostkey_dir": %q,
+		"db_path": %q,
+		"admin_api": {"enabled": true, "socket_path": %q}
+	}`, filepath.ToSlash(hostKeyDir), filepath.ToSlash(dbPath), stoppedSock)
+	if err := os.WriteFile(cfgPath, []byte(cfgJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("VEXTUNNEL_CONFIG", cfgPath)
+	stdout.Reset()
+	stderr.Reset()
+	code = runWithIO(ctx, nil, strings.NewReader("0\n"), &stdout, &stderr)
+	if code != exitOK || !strings.Contains(stdout.String(), "=== VexTunnel v2 Admin CLI ===") || !strings.Contains(stdout.String(), "Goodbye.") {
+		t.Fatalf("bare run interactive menu: exit=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	_ = runWithIO(ctx, []string{"doctor"}, nil, &stdout, &stderr)
+	if !strings.Contains(stdout.String(), cfgPath) {
+		t.Fatalf("doctor without -config did not use VEXTUNNEL_CONFIG (%q):\n%s", cfgPath, stdout.String())
+	}
+}

@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 )
 
@@ -18,8 +19,16 @@ const (
 	exitFailed = 1
 	exitUsage  = 2
 
-	defaultConfigPath = "/etc/vextunnel/config.json"
+	fallbackConfigPath = "/etc/vextunnel/config.json"
 )
+
+// defaultConfigPath returns VEXTUNNEL_CONFIG when set, otherwise /etc/vextunnel/config.json.
+func defaultConfigPath() string {
+	if v := strings.TrimSpace(os.Getenv("VEXTUNNEL_CONFIG")); v != "" {
+		return v
+	}
+	return fallbackConfigPath
+}
 
 // version is the build version string, overridable at link time via
 // -ldflags="-X main.version=<semver>".
@@ -41,8 +50,7 @@ func runWithContext(ctx context.Context, args []string, stdout, stderr io.Writer
 
 func runWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		printUsage(stderr)
-		return exitUsage
+		return runCLIWithContext(ctx, nil, stdin, stdout, stderr)
 	}
 
 	switch args[0] {
@@ -106,4 +114,7 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "  cli       Launch the administrative management CLI")
 	fmt.Fprintln(w, "  doctor    Run security, socket, and environment self-audit checks")
 	fmt.Fprintln(w, "  version   Print the VexTunnel version and exit")
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "Run with no subcommand (or via \"vex\") to open the interactive Admin CLI.")
+	fmt.Fprintln(w, "Default config path: /etc/vextunnel/config.json (override with -config or VEXTUNNEL_CONFIG).")
 }

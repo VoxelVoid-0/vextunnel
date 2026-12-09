@@ -2,6 +2,7 @@
 set -euo pipefail
 
 readonly INSTALL_BIN="/usr/local/bin/vextunnel"
+readonly INSTALL_LINK="/usr/local/bin/vex"
 readonly SERVICE_USER="vextunnel"
 readonly SERVICE_GROUP="vextunnel"
 readonly CONFIG_DIR="/etc/vextunnel"
@@ -86,8 +87,8 @@ stop_and_disable_units() {
 }
 
 remove_binary_and_runtime() {
-    log_step "Removing ${INSTALL_BIN} and ${RUN_DIR}"
-    rm -f -- "${INSTALL_BIN}"
+    log_step "Removing ${INSTALL_BIN}, ${INSTALL_LINK}, and ${RUN_DIR}"
+    rm -f -- "${INSTALL_BIN}" "${INSTALL_LINK}"
     rm -rf -- "${RUN_DIR}"
 }
 
