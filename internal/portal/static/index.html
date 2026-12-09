@@ -147,13 +147,11 @@ pre {
   gap: 8px;
   margin-top: 12px;
 }
-button, input[type="text"] {
+button {
   font-family: inherit;
   font-size: 0.9rem;
   border-radius: 8px;
   border: 1px solid var(--border);
-}
-button {
   background: var(--surface-alt);
   color: var(--ink);
   padding: 8px 14px;
@@ -162,18 +160,8 @@ button {
 }
 button.primary { background: var(--accent); color: #082f49; border-color: transparent; }
 button:hover { opacity: 0.92; }
-input[type="text"] {
-  width: 100%;
-  background: var(--bg);
-  color: var(--ink);
-  padding: 10px 12px;
-  font-family: var(--mono);
-}
-.lookup-form { display: flex; gap: 8px; }
-.err-text { color: var(--danger); font-size: 0.85rem; margin-top: 8px; min-height: 1.2em; }
 @media (max-width: 520px) {
   .daily-row { grid-template-columns: 82px 1fr 84px; font-size: 0.78rem; }
-  .lookup-form { flex-direction: column; }
 }
 </style>
 </head>
@@ -181,24 +169,11 @@ input[type="text"] {
 <div class="wrap">
   <header>
     <div class="brand">{{.Title}}</div>
-    {{if .IsSubPage}}
     <div>
       <span id="status-pill" class="pill {{.Status}}">{{.Status}}</span>
     </div>
-    {{end}}
   </header>
 
-  {{if not .IsSubPage}}
-  <div class="card">
-    <h2>Subscription lookup</h2>
-    <p class="muted">Enter your 32-character subscription token to view live bandwidth usage and connection settings.</p>
-    <form id="lookup-form" class="lookup-form">
-      <input id="token-input" type="text" maxlength="32" autocomplete="off" placeholder="e.g. a1b2c3d4e5f60718293a4b5c6d7e8f90" required>
-      <button type="submit" class="primary">View usage</button>
-    </form>
-    <div id="lookup-err" class="err-text"></div>
-  </div>
-  {{else}}
   <div class="card">
     <h2>Account: <span id="acct-name">{{.Username}}</span></h2>
     <div class="meter-head">
@@ -267,27 +242,10 @@ input[type="text"] {
     </div>
   </div>
   {{end}}
-  {{end}}
 </div>
 
 <script nonce="{{.CSPNonce}}">
 (function() {
-  var lookupForm = document.getElementById('lookup-form');
-  if (lookupForm) {
-    lookupForm.addEventListener('submit', function(e) {
-      e.preventDefault();
-      var raw = (document.getElementById('token-input').value || '').trim().toLowerCase();
-      var errEl = document.getElementById('lookup-err');
-      if (!/^[a-f0-9]{32}$/.test(raw)) {
-        errEl.textContent = 'Token must be exactly 32 lowercase hex characters.';
-        return;
-      }
-      errEl.textContent = '';
-      window.location.assign('/sub/' + raw);
-    });
-    return;
-  }
-
   var usageBar = document.getElementById('usage-bar');
   if (usageBar) {
     usageBar.style.width = '{{.UsagePercent}}%';

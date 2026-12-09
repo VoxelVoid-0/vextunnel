@@ -45,7 +45,9 @@ func runServeWithContext(ctx context.Context, args []string, stderr io.Writer) i
 		return exitUsage
 	}
 
-	logger := slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	logBuf := adminapi.NewLogBuffer(adminapi.DefaultLogBufferCapacity)
+	textHandler := slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: slog.LevelInfo})
+	logger := slog.New(logBuf.Handler(textHandler))
 	cfg, err := config.Load(*configPath)
 	if err != nil {
 		logger.Error("failed to load configuration", "err", err)
@@ -212,6 +214,7 @@ func runServeWithContext(ctx context.Context, args []string, stderr io.Writer) i
 			Store:      st,
 			Accounting: acctMgr,
 			Notifier:   notifier,
+			LogBuffer:  logBuf,
 			Logger:     logger,
 		})
 		if err != nil {

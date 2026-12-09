@@ -14,12 +14,13 @@ import (
 // RunMenu runs the interactive terminal management menu using App.In and App.Out.
 func (a *App) RunMenu(ctx context.Context) error {
 	scanner := bufio.NewScanner(a.in())
+	interactive := isInteractiveIO(a.in(), a.out())
 	for {
 		if ctx.Err() != nil {
 			return nil
 		}
 		a.printMenuHeader()
-		choice, ok := a.promptLine(scanner, "Select option [0-12]: ")
+		choice, ok := a.promptLine(scanner, "Select option [0-13]: ")
 		if !ok {
 			fmt.Fprintln(a.out())
 			return nil
@@ -33,54 +34,71 @@ func (a *App) RunMenu(ctx context.Context) error {
 		case "1":
 			err = a.menuHealthAndSessions(ctx)
 		case "2":
-			err = a.menuListUsers(ctx)
+			err = a.menuRecentLogs(ctx)
 		case "3":
-			err = a.menuCreateUser(ctx, scanner)
+			err = a.menuListUsers(ctx)
 		case "4":
-			err = a.menuUserDetail(ctx, scanner)
+			err = a.menuCreateUser(ctx, scanner)
 		case "5":
-			err = a.menuUpdateUser(ctx, scanner)
+			err = a.menuUserDetail(ctx, scanner)
 		case "6":
-			err = a.menuLockUnlock(ctx, scanner)
+			err = a.menuUpdateUser(ctx, scanner)
 		case "7":
-			err = a.menuResetQuota(ctx, scanner)
+			err = a.menuLockUnlock(ctx, scanner)
 		case "8":
-			err = a.menuKickUser(ctx, scanner)
+			err = a.menuResetQuota(ctx, scanner)
 		case "9":
-			err = a.menuDeleteUser(ctx, scanner)
+			err = a.menuKickUser(ctx, scanner)
 		case "10":
-			err = a.menuUsageAndAudit(ctx, scanner)
+			err = a.menuDeleteUser(ctx, scanner)
 		case "11":
-			err = a.menuBackup(ctx, scanner)
+			err = a.menuUsageAndAudit(ctx, scanner)
 		case "12":
+			err = a.menuBackup(ctx, scanner)
+		case "13":
 			err = a.menuSysops(ctx, scanner)
 		default:
-			fmt.Fprintf(a.out(), "Invalid choice %q. Please choose 0-12.\n", choice)
+			fmt.Fprintf(a.out(), "Invalid choice %q. Please choose 0-13.\n", choice)
 			continue
 		}
 		if err != nil {
 			fmt.Fprintf(a.out(), "Error: %v\n", err)
+		}
+		if interactive {
+			st := styleFor(a.out())
+			fmt.Fprintf(a.out(), "\n%s", st.dim("Press Enter to return to menu..."))
+			if !scanner.Scan() {
+				fmt.Fprintln(a.out())
+				return nil
+			}
 		}
 	}
 }
 
 func (a *App) printMenuHeader() {
 	out := a.out()
+	st := styleFor(out)
 	fmt.Fprintln(out)
-	fmt.Fprintln(out, "=== VexTunnel v2 Admin CLI ===")
-	fmt.Fprintln(out, "  1. Server Health & Active Sessions")
-	fmt.Fprintln(out, "  2. List Users")
-	fmt.Fprintln(out, "  3. Create User")
-	fmt.Fprintln(out, "  4. View User Details & Connection Info")
-	fmt.Fprintln(out, "  5. Update User (Quota / Expiry / Devices / Password / Note)")
-	fmt.Fprintln(out, "  6. Lock / Unlock User")
-	fmt.Fprintln(out, "  7. Reset User Quota")
-	fmt.Fprintln(out, "  8. Kick Active Sessions")
-	fmt.Fprintln(out, "  9. Delete User")
-	fmt.Fprintln(out, " 10. Daily Usage & Audit Logs")
-	fmt.Fprintln(out, " 11. Trigger SQLite Hot Backup")
-	fmt.Fprintln(out, " 12. System Operations (Tuning / Firewall / Fail2ban)")
-	fmt.Fprintln(out, "  0. Exit")
+	fmt.Fprintln(out, st.title("=== VexTunnel v2 Admin CLI ==="))
+	fmt.Fprintln(out, st.divider())
+	fmt.Fprintln(out, st.section("Monitor:"))
+	fmt.Fprintln(out, "   1. Server Health & Active Sessions")
+	fmt.Fprintln(out, "   2. Recent Daemon Logs")
+	fmt.Fprintln(out, st.section("Users:"))
+	fmt.Fprintln(out, "   3. List Users")
+	fmt.Fprintln(out, "   4. Create User")
+	fmt.Fprintln(out, "   5. View User Details")
+	fmt.Fprintln(out, "   6. Update User")
+	fmt.Fprintln(out, "   7. Lock / Unlock User")
+	fmt.Fprintln(out, "   8. Reset Quota")
+	fmt.Fprintln(out, "   9. Kick Sessions")
+	fmt.Fprintln(out, "  10. Delete User")
+	fmt.Fprintln(out, st.section("Operations:"))
+	fmt.Fprintln(out, "  11. Daily Usage & Audit Logs")
+	fmt.Fprintln(out, "  12. SQLite Hot Backup")
+	fmt.Fprintln(out, "  13. System Operations (Tuning / Firewall / Fail2ban)")
+	fmt.Fprintln(out, st.divider())
+	fmt.Fprintln(out, "   0. Exit")
 }
 
 func (a *App) promptLine(sc *bufio.Scanner, prompt string) (string, bool) {
@@ -92,6 +110,7 @@ func (a *App) promptLine(sc *bufio.Scanner, prompt string) (string, bool) {
 }
 
 func (a *App) menuHealthAndSessions(ctx context.Context) error {
+	writeSectionHeader(a.out(), "Server Health & Active Sessions")
 	client, err := a.requireClient()
 	if err != nil {
 		return err
@@ -107,10 +126,27 @@ func (a *App) menuHealthAndSessions(ctx context.Context) error {
 	}
 	fmt.Fprintln(a.out())
 	WriteSessionsTable(a.out(), sessions, a.now())
+	fmt.Fprintln(a.out())
+	return nil
+}
+
+func (a *App) menuRecentLogs(ctx context.Context) error {
+	writeSectionHeader(a.out(), "Recent Daemon Logs")
+	client, err := a.requireClient()
+	if err != nil {
+		return err
+	}
+	logs, err := client.ListLogs(ctx, adminapi.DefaultLogListLimit)
+	if err != nil {
+		return err
+	}
+	WriteLogsTable(a.out(), logs)
+	fmt.Fprintln(a.out())
 	return nil
 }
 
 func (a *App) menuListUsers(ctx context.Context) error {
+	writeSectionHeader(a.out(), "Users")
 	client, err := a.requireClient()
 	if err != nil {
 		return err
@@ -120,10 +156,12 @@ func (a *App) menuListUsers(ctx context.Context) error {
 		return err
 	}
 	WriteUsersTable(a.out(), a.Config, users, a.now())
+	fmt.Fprintln(a.out())
 	return nil
 }
 
 func (a *App) menuCreateUser(ctx context.Context, sc *bufio.Scanner) error {
+	writeSectionHeader(a.out(), "Create User")
 	username, ok := a.promptLine(sc, "Username: ")
 	if !ok || username == "" {
 		return fmt.Errorf("username is required")
@@ -196,14 +234,17 @@ func (a *App) menuCreateUser(ctx context.Context, sc *bufio.Scanner) error {
 	if err != nil {
 		return err
 	}
+	fmt.Fprintln(a.out())
 	WriteUserDetail(a.out(), a.Config, created, a.now())
 	if generated {
 		fmt.Fprintf(a.out(), "Generated Password (save now, not stored in plaintext): %s\n", pass)
 	}
+	fmt.Fprintln(a.out())
 	return nil
 }
 
 func (a *App) menuUserDetail(ctx context.Context, sc *bufio.Scanner) error {
+	writeSectionHeader(a.out(), "User Details")
 	username, ok := a.promptLine(sc, "Username: ")
 	if !ok || username == "" {
 		return fmt.Errorf("username is required")
@@ -216,6 +257,8 @@ func (a *App) menuUserDetail(ctx context.Context, sc *bufio.Scanner) error {
 	if err != nil {
 		return err
 	}
+	fmt.Fprintln(a.out())
 	WriteUserDetail(a.out(), a.Config, u, a.now())
+	fmt.Fprintln(a.out())
 	return nil
 }

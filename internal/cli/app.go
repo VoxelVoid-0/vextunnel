@@ -60,6 +60,8 @@ func (a *App) RunCommand(ctx context.Context, args []string) error {
 		return nil
 	case "health":
 		return a.cmdHealth(ctx, args[1:])
+	case "logs":
+		return a.cmdLogs(ctx, args[1:])
 	case "sessions":
 		return a.cmdSessions(ctx, args[1:])
 	case "users":
@@ -94,7 +96,36 @@ func (a *App) cmdHealth(ctx context.Context, args []string) error {
 	if *asJSON {
 		return writeJSONIndented(a.out(), h)
 	}
+	writeSectionHeader(a.out(), "Server Health")
 	WriteHealth(a.out(), h)
+	fmt.Fprintln(a.out())
+	return nil
+}
+
+func (a *App) cmdLogs(ctx context.Context, args []string) error {
+	fs := a.newFlagSet("logs")
+	limit := fs.Int("limit", adminapi.DefaultLogListLimit, "max entries (1-200)")
+	asJSON := fs.Bool("json", false, "output JSON")
+	if err := parseFlagsNoArgs(fs, args); err != nil {
+		return err
+	}
+	if *limit < 1 || *limit > adminapi.MaxLogListLimit {
+		return fmt.Errorf("%w: limit must be between 1 and %d", ErrUsage, adminapi.MaxLogListLimit)
+	}
+	client, err := a.requireClient()
+	if err != nil {
+		return err
+	}
+	logs, err := client.ListLogs(ctx, *limit)
+	if err != nil {
+		return err
+	}
+	if *asJSON {
+		return writeJSONIndented(a.out(), logs)
+	}
+	writeSectionHeader(a.out(), "Recent Daemon Logs")
+	WriteLogsTable(a.out(), logs)
+	fmt.Fprintln(a.out())
 	return nil
 }
 
@@ -115,7 +146,9 @@ func (a *App) cmdSessions(ctx context.Context, args []string) error {
 	if *asJSON {
 		return writeJSONIndented(a.out(), sessions)
 	}
+	writeSectionHeader(a.out(), "Active Sessions")
 	WriteSessionsTable(a.out(), sessions, a.now())
+	fmt.Fprintln(a.out())
 	return nil
 }
 
@@ -138,7 +171,9 @@ func (a *App) cmdUsage(ctx context.Context, args []string) error {
 	if *asJSON {
 		return writeJSONIndented(a.out(), items)
 	}
+	writeSectionHeader(a.out(), "Daily Usage")
 	WriteDailyUsageTable(a.out(), items)
+	fmt.Fprintln(a.out())
 	return nil
 }
 
@@ -161,7 +196,9 @@ func (a *App) cmdAudit(ctx context.Context, args []string) error {
 	if *asJSON {
 		return writeJSONIndented(a.out(), logs)
 	}
+	writeSectionHeader(a.out(), "Audit Logs")
 	WriteAuditTable(a.out(), logs)
+	fmt.Fprintln(a.out())
 	return nil
 }
 
@@ -183,7 +220,8 @@ func (a *App) cmdBackup(ctx context.Context, args []string) error {
 	if *asJSON {
 		return writeJSONIndented(a.out(), map[string]string{"status": "ok", "file": file})
 	}
-	fmt.Fprintf(a.out(), "Backup created: %s\n", file)
+	writeSectionHeader(a.out(), "SQLite Hot Backup")
+	fmt.Fprintf(a.out(), "Backup created: %s\n\n", file)
 	return nil
 }
 
@@ -265,6 +303,7 @@ func (a *App) printCLIUsage(w io.Writer) {
 	fmt.Fprintln(w, "VexTunnel Admin CLI Commands:")
 	fmt.Fprintln(w, "  (no args)                 Launch interactive management menu")
 	fmt.Fprintln(w, "  health [-json]            Show server health and DB totals")
+	fmt.Fprintln(w, "  logs [-limit 50] [-json]  Show recent daemon logs")
 	fmt.Fprintln(w, "  sessions [-json]          List active VPN sessions")
 	fmt.Fprintln(w, "  users <action>            Manage users (list|create|get|update|lock|unlock|reset-quota|kick|delete)")
 	fmt.Fprintln(w, "  usage [-username u]       Show daily traffic usage")

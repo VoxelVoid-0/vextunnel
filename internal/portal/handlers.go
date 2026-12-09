@@ -43,7 +43,6 @@ type subJSONResponse struct {
 type pageView struct {
 	CSPNonce       string
 	Title          string
-	IsSubPage      bool
 	Username       string
 	Status         string
 	BarClass       string
@@ -67,20 +66,6 @@ func (s *Server) handleHealthz(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write([]byte(`{"status":"ok"}`))
-}
-
-func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path != "/" {
-		http.NotFound(w, r)
-		return
-	}
-	if !s.enforceRateLimit(w, r) {
-		return
-	}
-	s.renderHTML(w, r, pageView{
-		CSPNonce: nonceFromContext(r.Context()),
-		Title:    s.opts.Title,
-	})
 }
 
 func (s *Server) handleSub(w http.ResponseWriter, r *http.Request) {
@@ -182,7 +167,6 @@ func (s *Server) handleSub(w http.ResponseWriter, r *http.Request) {
 	s.renderHTML(w, r, pageView{
 		CSPNonce:       nonceFromContext(r.Context()),
 		Title:          s.opts.Title,
-		IsSubPage:      true,
 		Username:       u.Username,
 		Status:         u.Status,
 		BarClass:       barClass,

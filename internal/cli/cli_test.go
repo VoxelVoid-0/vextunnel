@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"net/http/httptest"
 	"net/netip"
 	"os"
@@ -22,6 +23,7 @@ import (
 type cliTestEnv struct {
 	st      *store.Store
 	acct    *accounting.Manager
+	logBuf  *adminapi.LogBuffer
 	srv     *httptest.Server
 	client  *adminapi.Client
 	cfg     config.Config
@@ -39,6 +41,11 @@ func newCLITestEnv(t *testing.T) *cliTestEnv {
 	t.Cleanup(func() { _ = st.Close() })
 
 	acct := accounting.NewManager(accounting.Options{Store: st})
+	logBuf := adminapi.NewLogBuffer(50)
+	logger := slog.New(logBuf.Handler(nil))
+	logger.Info("daemon started", "port", 80, "mode", "ws")
+	logger.Warn("ssh auth failed", "username", "eve", "password", "raw-pw-leak")
+
 	backups := filepath.Join(tmp, "backups")
 	token := "secret-cli-bearer-token"
 
@@ -48,6 +55,7 @@ func newCLITestEnv(t *testing.T) *cliTestEnv {
 		Version:    "v2.0.0-test",
 		Store:      st,
 		Accounting: acct,
+		LogBuffer:  logBuf,
 	})
 	if err != nil {
 		t.Fatalf("adminapi.New: %v", err)
@@ -71,6 +79,7 @@ func newCLITestEnv(t *testing.T) *cliTestEnv {
 	return &cliTestEnv{
 		st:      st,
 		acct:    acct,
+		logBuf:  logBuf,
 		srv:     srv,
 		client:  cli,
 		cfg:     cfg,
@@ -191,6 +200,31 @@ func TestCLIScriptableCommandsEndToEnd(t *testing.T) {
 		t.Fatalf("users delete: %v", err)
 	}
 
+	out.Reset()
+	if err := app.RunCommand(ctx, []string{"logs", "-limit", "10"}); err != nil {
+		t.Fatalf("logs: %v", err)
+	}
+	logsOut := out.String()
+	for _, want := range []string{"TIME (UTC)", "LEVEL", "MESSAGE", "DETAILS", "daemon started", "mode=ws port=80", "[REDACTED]"} {
+		if !strings.Contains(logsOut, want) {
+			t.Fatalf("logs output missing %q:\n%s", want, logsOut)
+		}
+	}
+	if strings.Contains(logsOut, "raw-pw-leak") || strings.Contains(logsOut, "\x1b[") {
+		t.Fatalf("logs output leaked secret or ANSI codes:\n%s", logsOut)
+	}
+
+	out.Reset()
+	if err := app.RunCommand(ctx, []string{"logs", "-limit", "5", "-json"}); err != nil {
+		t.Fatalf("logs -json: %v", err)
+	}
+	if !strings.Contains(out.String(), `"daemon started"`) || strings.Contains(out.String(), "raw-pw-leak") {
+		t.Fatalf("unexpected logs -json output:\n%s", out.String())
+	}
+	if err := app.RunCommand(ctx, []string{"logs", "-limit", "0"}); !errors.Is(err, ErrUsage) {
+		t.Fatalf("logs -limit 0 expected ErrUsage, got %v", err)
+	}
+
 	// Invalid usage returns ErrUsage.
 	if err := app.RunCommand(ctx, []string{"unknown-cmd"}); !errors.Is(err, ErrUsage) {
 		t.Fatalf("expected ErrUsage, got %v", err)
@@ -203,35 +237,45 @@ func TestCLIInteractiveMenuFlows(t *testing.T) {
 	ctx := context.Background()
 
 	// Piped menu sequence:
-	// 3 -> create bob (auto password, 5 GB, 15 days, 2 devices, note)
-	// 2 -> list users
-	// 4 -> view bob details
-	// 6 -> lock bob
-	// 7 -> reset quota bob
-	// 11 -> auto backup
+	// 4 -> create bob (auto password, 5 GB, 15 days, 2 devices, note)
+	// 3 -> list users
+	// 5 -> view bob details
+	// 6 -> update bob with all blank fields (No changes made.)
+	// 7 -> lock bob
+	// 8 -> reset quota bob
+	// 2 -> recent daemon logs
+	// 12 -> auto backup
 	// 99 -> invalid choice
-	// 9 -> delete bob (confirm y)
+	// 10 -> delete bob (confirm y)
 	// 0 -> exit
 	script := strings.Join([]string{
-		"3",
+		"4",
 		"bob",
 		"",
 		"5",
 		"15",
 		"2",
 		"phone",
-		"2",
-		"4",
+		"3",
+		"5",
 		"bob",
 		"6",
 		"bob",
-		"lock",
+		"",
+		"",
+		"",
+		"",
+		"",
 		"7",
 		"bob",
-		"11",
+		"lock",
+		"8",
+		"bob",
+		"2",
+		"12",
 		"",
 		"99",
-		"9",
+		"10",
 		"bob",
 		"y",
 		"0",
@@ -254,12 +298,18 @@ func TestCLIInteractiveMenuFlows(t *testing.T) {
 	got := out.String()
 	for _, want := range []string{
 		"=== VexTunnel v2 Admin CLI ===",
+		"Monitor:",
+		"Users:",
+		"Operations:",
+		"------------------------",
 		"Generated Password",
 		"bob",
+		"No changes made.",
 		"locked=true",
 		"Quota reset for bob",
+		"daemon started",
 		"Backup created:",
-		`Invalid choice "99"`,
+		`Invalid choice "99". Please choose 0-13.`,
 		"Deleted user bob",
 		"Goodbye.",
 	} {
@@ -267,7 +317,16 @@ func TestCLIInteractiveMenuFlows(t *testing.T) {
 			t.Errorf("menu output missing %q\nOutput:\n%s", want, got)
 		}
 	}
-	if strings.Contains(got, "argon2id") || strings.Contains(got, "secret-cli-bearer-token") {
+	if strings.Contains(got, "adminapi http 400") {
+		t.Fatalf("blank update should not trigger HTTP 400 error:\n%s", got)
+	}
+	if strings.Contains(got, "Press Enter to return to menu...") {
+		t.Fatalf("piped non-TTY menu should not pause for Enter:\n%s", got)
+	}
+	if strings.Contains(got, "\x1b[") {
+		t.Fatalf("piped non-TTY output must not contain ANSI escapes:\n%s", got)
+	}
+	if strings.Contains(got, "argon2id") || strings.Contains(got, "secret-cli-bearer-token") || strings.Contains(got, "raw-pw-leak") {
 		t.Fatalf("sensitive credential leaked in menu output")
 	}
 }

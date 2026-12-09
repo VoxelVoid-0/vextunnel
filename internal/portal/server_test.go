@@ -70,13 +70,13 @@ func TestPortalSecurityHeadersAssetsAndXSSEscaping(t *testing.T) {
 	}
 	_ = sess.AddBytes(100, 400) // +500 pending RAM bytes
 
-	// 1. Lookup index page + headers.
+	// 1. Root path returns minimal 404 Not Found with strict security headers and zero form/branding.
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	req.RemoteAddr = "127.0.0.1:50001"
 	rec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("GET / status = %d", rec.Code)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("GET / status = %d, want 404", rec.Code)
 	}
 	for _, hdr := range []struct{ k, sub string }{
 		{"Content-Security-Policy", "default-src 'none'"},
@@ -84,17 +84,31 @@ func TestPortalSecurityHeadersAssetsAndXSSEscaping(t *testing.T) {
 		{"X-Frame-Options", "DENY"},
 		{"Referrer-Policy", "no-referrer"},
 		{"X-Robots-Tag", "noindex, nofollow"},
+		{"Cache-Control", "no-store"},
 	} {
 		if got := rec.Header().Get(hdr.k); !strings.Contains(got, hdr.sub) {
 			t.Fatalf("header %s = %q, missing %q", hdr.k, got, hdr.sub)
 		}
 	}
-	body := rec.Body.String()
-	if strings.Contains(body, "fonts.googleapis.com") || strings.Contains(body, "cdn.") {
-		t.Fatal("portal HTML must not reference external CDNs or fonts")
+	rootBody := rec.Body.String()
+	if strings.TrimSpace(rootBody) != "404 page not found" {
+		t.Fatalf("GET / body = %q, want minimal 404 page not found", rootBody)
+	}
+	lowerRoot := strings.ToLower(rootBody)
+	if strings.Contains(lowerRoot, "<input") || strings.Contains(lowerRoot, "<form") || strings.Contains(lowerRoot, "vextunnel") {
+		t.Fatalf("GET / leaked form or branding: %q", rootBody)
 	}
 
-	// 2. Subscription HTML page escapes untrusted strings.
+	// 2. /healthz remains available.
+	req = httptest.NewRequest(http.MethodGet, "/healthz", nil)
+	req.RemoteAddr = "127.0.0.1:50001"
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != `{"status":"ok"}` {
+		t.Fatalf("GET /healthz = %d %q", rec.Code, rec.Body.String())
+	}
+
+	// 3. Subscription HTML page renders cleanly, has no lookup form, and escapes untrusted strings.
 	req = httptest.NewRequest(http.MethodGet, "/sub/"+u.SubToken, nil)
 	req.RemoteAddr = "127.0.0.1:50002"
 	rec = httptest.NewRecorder()
@@ -103,6 +117,13 @@ func TestPortalSecurityHeadersAssetsAndXSSEscaping(t *testing.T) {
 		t.Fatalf("GET /sub/{token} status = %d", rec.Code)
 	}
 	subHTML := rec.Body.String()
+	if strings.Contains(subHTML, "fonts.googleapis.com") || strings.Contains(subHTML, "cdn.") {
+		t.Fatal("portal HTML must not reference external CDNs or fonts")
+	}
+	lowerSub := strings.ToLower(subHTML)
+	if strings.Contains(lowerSub, "<input") || strings.Contains(lowerSub, "<form") {
+		t.Fatal("portal /sub HTML must not contain lookup form or input markup")
+	}
 	if strings.Contains(subHTML, `<script>alert("xss")</script>`) || strings.Contains(subHTML, `<script>alert("note")</script>`) {
 		t.Fatalf("XSS payload was not HTML-escaped: %s", subHTML)
 	}
@@ -110,7 +131,7 @@ func TestPortalSecurityHeadersAssetsAndXSSEscaping(t *testing.T) {
 		t.Fatal("expected escaped script tags in rendered HTML")
 	}
 
-	// 3. JSON endpoint combines DB (500) + RAM pending (500) = 1000 bytes, zero password_hash.
+	// 4. JSON endpoint combines DB (500) + RAM pending (500) = 1000 bytes, zero password_hash.
 	req = httptest.NewRequest(http.MethodGet, "/sub/"+u.SubToken+"?format=json", nil)
 	req.RemoteAddr = "127.0.0.1:50003"
 	rec = httptest.NewRecorder()

@@ -117,6 +117,28 @@ func (s *Server) handleListAudit(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"audit_logs": logs})
 }
 
+// handleListLogs returns recent in-memory daemon logs in chronological order
+// (oldest to newest of the most recent limit entries, default 50, max 200).
+func (s *Server) handleListLogs(w http.ResponseWriter, r *http.Request) {
+	limit := DefaultLogListLimit
+	if rawLimit := strings.TrimSpace(r.URL.Query().Get("limit")); rawLimit != "" {
+		v, err := strconv.Atoi(rawLimit)
+		if err != nil || v < 1 || v > MaxLogListLimit {
+			writeError(w, http.StatusBadRequest, "limit must be between 1 and 200")
+			return
+		}
+		limit = v
+	}
+	entries := []LogEntry{}
+	if s.opts.LogBuffer != nil {
+		entries = s.opts.LogBuffer.Recent(limit)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"logs":  entries,
+		"order": "chronological",
+	})
+}
+
 func (s *Server) handleBackup(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Filename string `json:"filename"`

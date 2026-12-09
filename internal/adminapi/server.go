@@ -41,6 +41,7 @@ type Options struct {
 	Store      *store.Store
 	Accounting *accounting.Manager
 	Notifier   *notify.Dispatcher
+	LogBuffer  *LogBuffer
 	Logger     *slog.Logger
 }
 
@@ -228,6 +229,7 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/sessions", s.handleListSessions)
 	mux.HandleFunc("GET /v1/usage/daily", s.handleDailyUsage)
 	mux.HandleFunc("GET /v1/audit", s.handleListAudit)
+	mux.HandleFunc("GET /v1/logs", s.handleListLogs)
 	mux.HandleFunc("POST /v1/backup", s.handleBackup)
 }
 

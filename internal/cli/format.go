@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"math/big"
+	"sort"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -141,8 +142,9 @@ func BuildPortalURL(cfg config.Config, subToken string) string {
 
 // WriteHealth renders server health and DB summary cleanly.
 func WriteHealth(w io.Writer, h *adminapi.HealthResponse) {
+	st := styleFor(w)
 	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
-	fmt.Fprintf(tw, "Status:\t%s\n", h.Status)
+	fmt.Fprintf(tw, "Status:\t%s\n", st.statusBadge(h.Status))
 	fmt.Fprintf(tw, "Version:\t%s\n", h.Version)
 	fmt.Fprintf(tw, "Uptime:\t%s\n", FormatDuration(h.UptimeSec))
 	fmt.Fprintf(tw, "Active Sessions:\t%d\n", h.ActiveSessions)
@@ -160,8 +162,9 @@ func WriteUsersTable(w io.Writer, cfg config.Config, users []adminapi.UserRespon
 		fmt.Fprintln(w, "No users found.")
 		return
 	}
+	st := styleFor(w)
 	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(tw, "USERNAME\tSTATUS\tUSED / QUOTA\tSESSIONS\tEXPIRY\tPORTAL")
+	fmt.Fprintf(tw, "USERNAME\t%s\tUSED / QUOTA\tSESSIONS\tEXPIRY\tPORTAL\n", st.tableHeaderCell("STATUS"))
 	for _, u := range users {
 		quota := "unlimited"
 		if u.QuotaBytes > 0 {
@@ -173,7 +176,7 @@ func WriteUsersTable(w io.Writer, cfg config.Config, users []adminapi.UserRespon
 		}
 		fmt.Fprintf(tw, "%s\t%s\t%s / %s\t%d/%d\t%s\t%s\n",
 			u.Username,
-			status,
+			st.statusCell(status),
 			FormatBytes(u.LiveUsedBytes),
 			quota,
 			u.ActiveSessions,
@@ -187,6 +190,7 @@ func WriteUsersTable(w io.Writer, cfg config.Config, users []adminapi.UserRespon
 
 // WriteUserDetail renders a single user's details and client connection info.
 func WriteUserDetail(w io.Writer, cfg config.Config, u *adminapi.UserResponse, now time.Time) {
+	st := styleFor(w)
 	quota := "unlimited"
 	if u.QuotaBytes > 0 {
 		quota = FormatBytes(u.QuotaBytes)
@@ -208,7 +212,7 @@ func WriteUserDetail(w io.Writer, cfg config.Config, u *adminapi.UserResponse, n
 
 	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
 	fmt.Fprintf(tw, "Username:\t%s\n", u.Username)
-	fmt.Fprintf(tw, "Status:\t%s (locked=%v)\n", u.Status, u.Locked)
+	fmt.Fprintf(tw, "Status:\t%s (locked=%v)\n", st.statusBadge(u.Status), u.Locked)
 	fmt.Fprintf(tw, "Live Usage:\t%s / %s (DB: %s, Pending: +%s)\n",
 		FormatBytes(u.LiveUsedBytes), quota, FormatBytes(u.UsedBytes),
 		FormatBytes(u.PendingUpBytes+u.PendingDnBytes))
@@ -271,6 +275,42 @@ func WriteAuditTable(w io.Writer, logs []store.AuditLog) {
 		)
 	}
 	_ = tw.Flush()
+}
+
+// WriteLogsTable renders recent structured daemon log entries.
+func WriteLogsTable(w io.Writer, logs []adminapi.LogEntry) {
+	if len(logs) == 0 {
+		fmt.Fprintln(w, "No daemon logs recorded yet.")
+		return
+	}
+	st := styleFor(w)
+	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
+	fmt.Fprintf(tw, "TIME (UTC)\t%s\tMESSAGE\tDETAILS\n", st.tableHeaderCell("LEVEL"))
+	for _, entry := range logs {
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n",
+			entry.Time.UTC().Format("2006-01-02 15:04:05"),
+			st.levelCell(entry.Level),
+			entry.Msg,
+			formatLogAttrs(entry.Attrs),
+		)
+	}
+	_ = tw.Flush()
+}
+
+func formatLogAttrs(attrs map[string]any) string {
+	if len(attrs) == 0 {
+		return "-"
+	}
+	keys := make([]string, 0, len(attrs))
+	for k := range attrs {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	parts := make([]string, 0, len(keys))
+	for _, k := range keys {
+		parts = append(parts, fmt.Sprintf("%s=%v", k, attrs[k]))
+	}
+	return strings.Join(parts, " ")
 }
 
 func writeJSONIndented(w io.Writer, v any) error {

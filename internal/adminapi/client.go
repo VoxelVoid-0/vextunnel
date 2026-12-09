@@ -226,6 +226,21 @@ func (c *Client) ListAuditLogs(ctx context.Context, username string, limit int) 
 	return resp.AuditLogs, nil
 }
 
+// ListLogs returns recent structured daemon logs in chronological order via GET /v1/logs.
+func (c *Client) ListLogs(ctx context.Context, limit int) ([]LogEntry, error) {
+	path := "/v1/logs"
+	if limit > 0 {
+		path += "?limit=" + strconv.Itoa(limit)
+	}
+	var resp struct {
+		Logs []LogEntry `json:"logs"`
+	}
+	if err := c.doJSON(ctx, http.MethodGet, path, nil, &resp); err != nil {
+		return nil, err
+	}
+	return resp.Logs, nil
+}
+
 // Backup triggers an online SQLite VACUUM INTO snapshot via POST /v1/backup.
 func (c *Client) Backup(ctx context.Context, filename string) (string, error) {
 	var reqBody any

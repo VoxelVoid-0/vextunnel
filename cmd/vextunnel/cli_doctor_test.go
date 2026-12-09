@@ -82,15 +82,22 @@ func TestRunCLIScriptableAndInteractiveWithLiveAdminAPI(t *testing.T) {
 
 	stdout.Reset()
 	stderr.Reset()
+	code = runWithIO(ctx, []string{"cli", "-config", cfgPath, "logs", "-limit", "10"}, nil, &stdout, &stderr)
+	if code != exitOK || !strings.Contains(stdout.String(), "No daemon logs recorded yet.") {
+		t.Fatalf("cli logs exit=%d stdout=%s stderr=%s", code, stdout.String(), stderr.String())
+	}
+
+	stdout.Reset()
+	stderr.Reset()
 	code = runWithIO(ctx, []string{"cli", "-config", cfgPath, "bad-cmd"}, nil, &stdout, &stderr)
 	if code != exitUsage {
 		t.Fatalf("cli bad-cmd exit=%d, want %d", code, exitUsage)
 	}
 
-	// 2. Interactive CLI menu via piped stdin.
+	// 2. Interactive CLI menu via piped stdin (3 = List Users, 0 = Exit).
 	stdout.Reset()
 	stderr.Reset()
-	menuInput := strings.NewReader("2\n0\n")
+	menuInput := strings.NewReader("3\n0\n")
 	code = runWithIO(ctx, []string{"cli", "-config", cfgPath}, menuInput, &stdout, &stderr)
 	if code != exitOK || !strings.Contains(stdout.String(), "charlie") || !strings.Contains(stdout.String(), "Goodbye.") {
 		t.Fatalf("cli menu exit=%d stdout=%s stderr=%s", code, stdout.String(), stderr.String())
