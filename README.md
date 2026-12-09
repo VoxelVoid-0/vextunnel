@@ -43,9 +43,21 @@ sudo bash scripts/install.sh --local-bin ./vextunnel-linux-amd64
 
 Pass `--no-start` to install the binary, FHS directories, default config, and systemd unit without starting `vextunnel.service` immediately.
 
-### Upgrade
+### Upgrade & Rollback
 
-Re-running `install.sh` upgrades `/usr/local/bin/vextunnel` atomically (with SHA-256 verification), updates `/etc/systemd/system/vextunnel.service`, preserves your existing `/etc/vextunnel/config.json` and `/var/lib/vextunnel/vextunnel.db`, and restarts the service.
+- **Built-in Crash-Safe Self-Update & Rollback (`sudo vex`):**
+  - Open `sudo vex` → Option **13 (`Service Control & Updates`)** → **7 (`Update VexTunnel`)** or **8 (`Rollback to Previous Version`)**, or run scriptably:
+    ```bash
+    sudo vextunnel cli sysops update -version latest
+    sudo vextunnel cli sysops rollback
+    ```
+  - Downloads `vextunnel-linux-<arch>` and `checksums.txt`, verifies SHA-256 before modifying `/usr/local/bin/vextunnel`, takes a best-effort SQLite hot backup, backs up the existing binary to `/var/lib/vextunnel/backups/vextunnel.prev`, atomically swaps the binary, restarts `vextunnel.service`, and **automatically rolls back** if the service fails to stay active.
+- **Installer Upgrade & `--rollback`:**
+  - Re-running `install.sh` performs the same atomic backup to `/var/lib/vextunnel/backups/vextunnel.prev`, SHA-256 verification, config/DB preservation, and automatic rollback if `vextunnel.service` fails after restart.
+  - To manually roll back via the installer script:
+    ```bash
+    curl -fsSL https://raw.githubusercontent.com/VoxelVoid-0/vextunnel/main/scripts/install.sh | sudo bash -s -- --rollback
+    ```
 
 ### Uninstall
 

@@ -11,11 +11,14 @@ readonly CONFIG_FILE="/etc/vextunnel/config.json"
 readonly DATA_DIR="/var/lib/vextunnel"
 readonly HOSTKEY_DIR="/var/lib/vextunnel/hostkeys"
 readonly BACKUP_DIR="/var/lib/vextunnel/backups"
+readonly BACKUP_BIN="/var/lib/vextunnel/backups/vextunnel.prev"
 readonly UNIT_FILE="/etc/systemd/system/vextunnel.service"
 
 VERSION="latest"
 LOCAL_BIN=""
 NO_START="false"
+ROLLBACK="false"
+BACKUP_CREATED="false"
 TMP_DIR=""
 
 log_step() {
@@ -45,6 +48,7 @@ Options:
   --version <tag|latest>   Release tag to install (default: latest)
   --local-bin <path>       Install from a local vextunnel binary instead of GitHub
   --no-start               Install unit without enabling or starting systemd service
+  --rollback               Restore previous binary from backups/vextunnel.prev and restart
   -h, --help               Show this help message and exit
 EOF
 }
@@ -78,6 +82,10 @@ parse_args() {
                 NO_START="true"
                 shift
                 ;;
+            --rollback)
+                ROLLBACK="true"
+                shift
+                ;;
             -h|--help)
                 usage
                 exit 0
@@ -90,7 +98,7 @@ parse_args() {
         esac
     done
 
-    if [[ -z "${VERSION}" ]] || [[ ! "${VERSION}" =~ ^(latest|v?[0-9A-Za-z._-]+)$ ]]; then
+    if [[ -z "${VERSION}" ]] || [[ "${VERSION}" == *".."* ]] || [[ ! "${VERSION}" =~ ^(latest|v?[0-9A-Za-z._-]+)$ ]]; then
         die "Invalid --version value: '${VERSION}'"
     fi
 }
@@ -169,16 +177,57 @@ acquire_binary() {
     mv -f -- "${TMP_DIR}/${asset_name}" "${TMP_DIR}/vextunnel"
 }
 
+atomic_install_file() {
+    local src="$1" dst="$2" mode="$3" owner="$4" group="$5"
+    local dst_dir stage_file
+    dst_dir="$(dirname "${dst}")"
+    install -d -m 0755 "${dst_dir}"
+    stage_file="${dst_dir}/.$(basename "${dst}").tmp.$$"
+    install -o "${owner}" -g "${group}" -m "${mode}" "${src}" "${stage_file}"
+    mv -f -- "${stage_file}" "${dst}"
+}
+
+backup_existing_binary() {
+    if [[ -f "${INSTALL_BIN}" ]] && [[ -s "${INSTALL_BIN}" ]]; then
+        log_step "Backing up existing binary to ${BACKUP_BIN}"
+        if [[ ! -d "${BACKUP_DIR}" ]]; then
+            install -d -m 0700 "${BACKUP_DIR}"
+        fi
+        local stage_bak
+        stage_bak="${BACKUP_DIR}/.vextunnel.prev.tmp.$$"
+        install -o root -g root -m 0755 "${INSTALL_BIN}" "${stage_bak}"
+        mv -f -- "${stage_bak}" "${BACKUP_BIN}"
+        BACKUP_CREATED="true"
+    fi
+}
+
 install_binary() {
-    local stage_bin
+    backup_existing_binary
     log_step "Installing binary atomically to ${INSTALL_BIN}"
-    install -d -m 0755 /usr/local/bin
-    stage_bin="/usr/local/bin/.vextunnel.tmp.$$"
-    install -o root -g root -m 0755 "${TMP_DIR}/vextunnel" "${stage_bin}"
-    mv -f -- "${stage_bin}" "${INSTALL_BIN}"
+    atomic_install_file "${TMP_DIR}/vextunnel" "${INSTALL_BIN}" 0755 root root
     ln -sfn -- "${INSTALL_BIN}" "${INSTALL_LINK}"
     log_info "Installed: $("${INSTALL_BIN}" version 2>/dev/null || printf '%s' "${INSTALL_BIN}")"
     log_info "Shortcut ready: ${INSTALL_LINK} -> ${INSTALL_BIN}"
+}
+
+rollback_binary() {
+    [[ -f "${BACKUP_BIN}" ]] || die "Previous binary backup not found: ${BACKUP_BIN}"
+    [[ -s "${BACKUP_BIN}" ]] || die "Previous binary backup is empty: ${BACKUP_BIN}"
+
+    log_step "Restoring ${BACKUP_BIN} atomically to ${INSTALL_BIN}"
+    atomic_install_file "${BACKUP_BIN}" "${INSTALL_BIN}" 0755 root root
+    ln -sfn -- "${INSTALL_BIN}" "${INSTALL_LINK}"
+
+    if command -v systemctl >/dev/null 2>&1 && [[ -d /run/systemd/system ]]; then
+        systemctl restart vextunnel.service \
+            || die "Failed to restart vextunnel.service after rollback."
+        sleep 2
+        systemctl is-active --quiet vextunnel.service \
+            || die "vextunnel.service is not active after rollback. Check: journalctl -u vextunnel.service -n 50 --no-pager"
+        log_info "Rollback complete; vextunnel.service is active and running."
+    else
+        log_info "Rollback complete (systemd not running; binary restored to ${INSTALL_BIN})."
+    fi
 }
 
 resolve_nologin_shell() {
@@ -396,9 +445,26 @@ EOF
         fi
         log_step "Enabling and starting vextunnel.service"
         systemctl enable vextunnel.service
-        systemctl restart vextunnel.service
-        systemctl is-active --quiet vextunnel.service \
-            || die "vextunnel.service failed to start. Check: journalctl -u vextunnel.service -n 50 --no-pager"
+        local start_ok="true"
+        if ! systemctl restart vextunnel.service; then
+            start_ok="false"
+        else
+            sleep 2
+            if ! systemctl is-active --quiet vextunnel.service; then
+                start_ok="false"
+            fi
+        fi
+
+        if [[ "${start_ok}" != "true" ]]; then
+            if [[ "${BACKUP_CREATED}" == "true" ]] && [[ -s "${BACKUP_BIN}" ]]; then
+                log_warn "vextunnel.service failed to stay active after upgrade; rolling back to ${BACKUP_BIN}"
+                atomic_install_file "${BACKUP_BIN}" "${INSTALL_BIN}" 0755 root root
+                ln -sfn -- "${INSTALL_BIN}" "${INSTALL_LINK}"
+                systemctl restart vextunnel.service || true
+                die "Upgrade failed to start vextunnel.service; automatic rollback restored ${BACKUP_BIN}. Check: journalctl -u vextunnel.service -n 50 --no-pager"
+            fi
+            die "vextunnel.service failed to start. Check: journalctl -u vextunnel.service -n 50 --no-pager"
+        fi
         log_info "vextunnel.service is active and running."
     else
         log_warn "systemd does not appear to be running; installed ${UNIT_FILE} without starting."
@@ -427,12 +493,17 @@ main() {
     require_root
     detect_platform
 
+    if [[ "${ROLLBACK}" == "true" ]]; then
+        rollback_binary
+        return 0
+    fi
+
     TMP_DIR="$(mktemp -d)"
     trap cleanup EXIT
 
     acquire_binary
-    install_binary
     ensure_user_and_dirs
+    install_binary
     ensure_default_config
     install_systemd_unit
     print_next_steps

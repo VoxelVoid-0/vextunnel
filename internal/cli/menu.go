@@ -100,7 +100,7 @@ func (a *App) printMenuHeader(ctx context.Context, showStatus bool) {
 	fmt.Fprintln(out, st.section("Operations:"))
 	fmt.Fprintln(out, "  11. Daily Usage & Audit Logs")
 	fmt.Fprintln(out, "  12. SQLite Hot Backup")
-	fmt.Fprintln(out, "  13. Service Control (Start / Stop / Restart / Autostart / Doctor)")
+	fmt.Fprintln(out, "  13. Service Control & Updates (Start / Stop / Restart / Doctor / Update)")
 	fmt.Fprintln(out, "  14. System Operations (Tuning / Firewall / Fail2ban)")
 	fmt.Fprintln(out, st.divider())
 	if showStatus {

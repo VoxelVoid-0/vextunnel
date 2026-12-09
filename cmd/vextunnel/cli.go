@@ -49,6 +49,7 @@ func runCLIWithContext(ctx context.Context, args []string, stdin io.Reader, stdo
 	app := &cli.App{
 		Config:     cfg,
 		ConfigPath: *configPath,
+		Version:    version,
 		In:         stdin,
 		Out:        stdout,
 		Err:        stderr,

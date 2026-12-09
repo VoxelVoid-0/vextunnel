@@ -238,7 +238,7 @@ func (a *App) formatServiceStatusLine(ctx context.Context, st termStyle) string 
 }
 
 func (a *App) menuServiceControl(ctx context.Context, sc *bufio.Scanner) error {
-	writeSectionHeader(a.out(), "Service Control & Diagnostics")
+	writeSectionHeader(a.out(), "Service Control & Updates")
 	st := styleFor(a.out())
 	fmt.Fprintln(a.out(), a.formatServiceStatusLine(ctx, st))
 	fmt.Fprintln(a.out())
@@ -248,9 +248,11 @@ func (a *App) menuServiceControl(ctx context.Context, sc *bufio.Scanner) error {
 	fmt.Fprintln(a.out(), "   4. Enable Autostart")
 	fmt.Fprintln(a.out(), "   5. Disable Autostart")
 	fmt.Fprintln(a.out(), "   6. Run Doctor Audit")
+	fmt.Fprintln(a.out(), "   7. Update VexTunnel (latest or specific version)")
+	fmt.Fprintln(a.out(), "   8. Rollback to Previous Version")
 	fmt.Fprintln(a.out(), "   0. Back")
 
-	choice, ok := a.promptLine(sc, "Select service action [0-6]: ")
+	choice, ok := a.promptLine(sc, "Select service action [0-8]: ")
 	if !ok || choice == "0" {
 		return nil
 	}
@@ -280,6 +282,10 @@ func (a *App) menuServiceControl(ctx context.Context, sc *bufio.Scanner) error {
 		WriteDoctorReport(a.out(), report)
 		fmt.Fprintln(a.out())
 		return nil
+	case "7":
+		return a.menuSelfUpdate(ctx, sc)
+	case "8":
+		return a.menuRollback(ctx, sc)
 	default:
 		return fmt.Errorf("invalid service control choice %q", choice)
 	}

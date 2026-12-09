@@ -13,7 +13,7 @@ import (
 
 func (a *App) runSysopsCommand(ctx context.Context, args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("%w: sysops requires an action (status|tune|rollback-fq|firewall-apply|fail2ban-install|render-service)", ErrUsage)
+		return fmt.Errorf("%w: sysops requires an action (status|tune|rollback-fq|firewall-apply|fail2ban-install|render-service|update|rollback)", ErrUsage)
 	}
 	switch args[0] {
 	case "status":
@@ -28,6 +28,10 @@ func (a *App) runSysopsCommand(ctx context.Context, args []string) error {
 		return a.cmdSysopsFail2banInstall(ctx, args[1:])
 	case "render-service":
 		return a.cmdSysopsRenderService(ctx, args[1:])
+	case "update":
+		return a.cmdSysopsUpdate(ctx, args[1:])
+	case "rollback":
+		return a.cmdSysopsRollback(ctx, args[1:])
 	default:
 		return fmt.Errorf("%w: unknown sysops action %q", ErrUsage, args[0])
 	}

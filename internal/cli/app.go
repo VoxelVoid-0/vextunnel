@@ -22,9 +22,11 @@ var ErrUsage = errors.New("cli: invalid usage")
 type App struct {
 	Config     config.Config
 	ConfigPath string
+	Version    string
 	Client     *adminapi.Client
 	Runner     sysops.Runner
 	Detector   sysops.Detector
+	UpdateOpts *sysops.UpdateOptions
 	In         io.Reader
 	Out        io.Writer
 	Err        io.Writer
