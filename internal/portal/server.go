@@ -33,6 +33,8 @@ type Options struct {
 	Title           string
 	PublicHost      string
 	PublicPort      int
+	UDPGWDisabled   bool
+	UDPGWPort       int
 	RateLimitPerMin int
 	Store           *store.Store
 	Accounting      *accounting.Manager
@@ -206,7 +208,7 @@ func (s *Server) enforceRateLimit(w http.ResponseWriter, r *http.Request) bool {
 func newCSPNonce() string {
 	b := make([]byte, 16)
 	_, _ = rand.Read(b)
-	return base64.RawStdEncoding.EncodeToString(b)
+	return base64.RawURLEncoding.EncodeToString(b)
 }
 
 func nonceFromContext(ctx context.Context) string {

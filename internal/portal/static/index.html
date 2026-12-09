@@ -4,305 +4,1391 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{.Title}} — Subscription</title>
-<style nonce="{{.CSPNonce}}">
+<script nonce="{{.Nonce}}">
+(function () {
+  try {
+    if (localStorage.getItem('vextunnel-theme') === 'light') {
+      document.documentElement.setAttribute('data-theme', 'light');
+    }
+  } catch (e) {}
+})();
+</script>
+<style nonce="{{.Nonce}}">
 :root {
-  --bg: #0b0f19;
-  --surface: #121826;
-  --surface-alt: #182032;
-  --border: #232d42;
-  --ink: #e2e8f0;
-  --muted: #94a3b8;
-  --accent: #38bdf8;
+  --bg: #0b0e14;
+  --surface: #131722;
+  --surface-well: #0d111a;
+  --surface-hover: #1a2030;
+  --border: #1f2636;
+  --border-strong: #2c364d;
+  --ink: #eef2f7;
+  --ink-secondary: #cbd5e1;
+  --muted: #8b98ad;
+  --accent: #06b6d4;
+  --accent-bright: #22d3ee;
+  --accent-soft: rgba(6, 182, 212, 0.14);
   --ok: #10b981;
+  --ok-soft: rgba(16, 185, 129, 0.14);
+  --ok-border: rgba(16, 185, 129, 0.35);
   --warn: #f59e0b;
-  --danger: #ef4444;
-  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --warn-soft: rgba(245, 158, 11, 0.14);
+  --warn-border: rgba(245, 158, 11, 0.35);
+  --danger: #f43f5e;
+  --danger-soft: rgba(244, 63, 94, 0.14);
+  --danger-border: rgba(244, 63, 94, 0.35);
+  --ring-track: #1b2232;
+  --shadow-card: 0 12px 32px rgba(0, 0, 0, 0.28);
+  --shadow-toast: 0 10px 28px rgba(0, 0, 0, 0.45);
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
 }
-* { box-sizing: border-box; }
+
+[data-theme="light"] {
+  --bg: #f3f6fb;
+  --surface: #ffffff;
+  --surface-well: #f8fafc;
+  --surface-hover: #eef2f7;
+  --border: #dfe6f0;
+  --border-strong: #cbd5e1;
+  --ink: #0f172a;
+  --ink-secondary: #334155;
+  --muted: #64748b;
+  --accent: #0891b2;
+  --accent-bright: #06b6d4;
+  --accent-soft: rgba(8, 145, 178, 0.11);
+  --ok: #059669;
+  --ok-soft: rgba(5, 150, 105, 0.11);
+  --ok-border: rgba(5, 150, 105, 0.32);
+  --warn: #d97706;
+  --warn-soft: rgba(217, 119, 6, 0.11);
+  --warn-border: rgba(217, 119, 6, 0.32);
+  --danger: #e11d48;
+  --danger-soft: rgba(225, 29, 72, 0.11);
+  --danger-border: rgba(225, 29, 72, 0.32);
+  --ring-track: #e2e8f0;
+  --shadow-card: 0 8px 24px rgba(15, 23, 42, 0.06);
+  --shadow-toast: 0 10px 26px rgba(15, 23, 42, 0.14);
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+}
+
 body {
   margin: 0;
   min-height: 100vh;
-  background: var(--bg);
+  background-color: var(--bg);
   color: var(--ink);
   font-family: var(--sans);
+  font-size: 15px;
   line-height: 1.5;
-  padding: 24px 16px 48px;
+  padding: 28px 16px 56px;
+  transition: background-color 0.2s ease, color 0.2s ease;
 }
-.wrap {
+
+.shell {
   max-width: 780px;
   margin: 0 auto;
-}
-header {
   display: flex;
-  justify-content: space-between;
+  flex-direction: column;
+  gap: 18px;
+}
+
+/* Header */
+.topbar {
+  display: flex;
   align-items: center;
-  gap: 12px;
-  margin-bottom: 24px;
-  padding-bottom: 16px;
-  border-bottom: 1px solid var(--border);
+  justify-content: space-between;
+  gap: 16px;
+  padding: 4px 2px 6px;
 }
-.brand {
-  font-size: 1.25rem;
-  font-weight: 700;
-  letter-spacing: -0.01em;
+
+.brand-group {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  min-width: 0;
 }
-.pill {
+
+.brand-mark {
+  width: 40px;
+  height: 40px;
+  border-radius: 11px;
+  background: var(--surface);
+  border: 1px solid var(--border);
   display: inline-flex;
   align-items: center;
-  padding: 3px 10px;
-  border-radius: 999px;
-  font-size: 0.78rem;
-  font-weight: 600;
-  text-transform: capitalize;
-  background: var(--surface-alt);
-  border: 1px solid var(--border);
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--accent-bright);
+  box-shadow: var(--shadow-card);
 }
-.pill.active { color: var(--ok); border-color: rgba(16, 185, 129, 0.4); }
-.pill.locked, .pill.expired, .pill.exhausted { color: var(--danger); border-color: rgba(239, 68, 68, 0.4); }
+
+.brand-meta {
+  min-width: 0;
+}
+
+.brand-title {
+  margin: 0;
+  font-size: 1.125rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.acct-sub {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 3px;
+  font-size: 0.8125rem;
+  color: var(--muted);
+}
+
+.acct-handle {
+  font-family: var(--mono);
+  color: var(--ink-secondary);
+  font-weight: 500;
+}
+
+.note-pill {
+  display: inline-flex;
+  align-items: center;
+  max-width: 280px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-bright);
+  border: 1px solid rgba(34, 211, 238, 0.24);
+  font-size: 0.75rem;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 38px;
+  min-width: 38px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--ink-secondary);
+  font-family: inherit;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+}
+
+.icon-btn:hover {
+  background: var(--surface-hover);
+  border-color: var(--border-strong);
+  color: var(--ink);
+}
+
+.icon-btn:focus-visible,
+.tab-btn:focus-visible,
+.copy-btn:focus-visible {
+  outline: 2px solid var(--accent-bright);
+  outline-offset: 2px;
+}
+
+.icon-btn.is-icon-only {
+  padding: 0;
+  width: 38px;
+}
+
+.icon-sun {
+  display: none;
+}
+
+[data-theme="light"] .icon-sun {
+  display: block;
+}
+
+[data-theme="light"] .icon-moon {
+  display: none;
+}
+
+@keyframes spin-slow {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+.icon-btn.is-loading .refresh-svg {
+  animation: spin-slow 0.8s linear infinite;
+}
+
+/* Cards */
 .card {
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 20px;
-  margin-bottom: 16px;
+  border-radius: 16px;
+  padding: 24px;
+  box-shadow: var(--shadow-card);
 }
-.card h2 {
-  margin: 0 0 14px;
-  font-size: 0.95rem;
-  color: var(--muted);
-  font-weight: 600;
+
+/* Hero Usage Card */
+.hero-grid {
+  display: grid;
+  grid-template-columns: 164px 1fr;
+  gap: 26px;
+  align-items: center;
 }
-.meter-head {
+
+.ring-wrap {
+  position: relative;
+  width: 152px;
+  height: 152px;
+  margin: 0 auto;
   display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  margin-bottom: 8px;
+  align-items: center;
+  justify-content: center;
 }
-.big-num {
-  font-size: 1.6rem;
+
+.ring-svg {
+  width: 152px;
+  height: 152px;
+  display: block;
+}
+
+.ring-track {
+  fill: none;
+  stroke: var(--ring-track);
+  stroke-width: 11;
+}
+
+.ring-progress {
+  fill: none;
+  stroke: var(--accent-bright);
+  stroke-width: 11;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 0.7s cubic-bezier(0.22, 1, 0.36, 1), stroke 0.25s ease;
+}
+
+.ring-progress.ring-ok {
+  stroke: var(--accent-bright);
+}
+
+.ring-progress.ring-warn {
+  stroke: var(--warn);
+}
+
+.ring-progress.ring-danger {
+  stroke: var(--danger);
+}
+
+.ring-progress.ring-unlimited {
+  stroke: var(--ok);
+}
+
+.ring-center {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  pointer-events: none;
+}
+
+.ring-pct {
+  font-size: 1.45rem;
   font-weight: 700;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.15;
+  color: var(--ink);
+}
+
+.ring-label {
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--muted);
+  margin-top: 2px;
+}
+
+.hero-right {
+  min-width: 0;
+}
+
+.hero-kicker {
+  font-size: 0.8125rem;
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.hero-metric-row {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  margin-top: 2px;
+  margin-bottom: 18px;
+}
+
+.hero-value {
+  font-size: 2rem;
+  font-weight: 750;
+  letter-spacing: -0.03em;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+
+.hero-sub {
+  font-size: 0.9375rem;
+  color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
-.muted { color: var(--muted); font-size: 0.9rem; }
-.bar-track {
-  height: 10px;
-  background: var(--surface-alt);
-  border-radius: 999px;
-  overflow: hidden;
-  border: 1px solid var(--border);
-}
-.bar-fill {
-  height: 100%;
-  background: var(--accent);
-  width: 0%;
-  transition: width 0.25s ease;
-}
-.bar-fill.warn { background: var(--warn); }
-.bar-fill.danger { background: var(--danger); }
-.grid {
+
+.stats-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-  gap: 12px;
-  margin-top: 16px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
 }
-.stat {
-  background: var(--surface-alt);
+
+.stat-tile {
+  background: var(--surface-well);
   border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 12px;
+  border-radius: 11px;
+  padding: 10px 12px;
+  min-width: 0;
 }
-.stat-label { font-size: 0.78rem; color: var(--muted); }
-.stat-val { font-size: 1.05rem; font-weight: 600; font-variant-numeric: tabular-nums; margin-top: 2px; }
-.daily-list { display: flex; flex-direction: column; gap: 8px; }
+
+.stat-label {
+  font-size: 0.75rem;
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+
+.stat-value {
+  font-size: 0.9375rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Status Pill */
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--ink-secondary);
+}
+
+.status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: currentColor;
+  flex-shrink: 0;
+}
+
+.status-pill.active {
+  color: var(--ok);
+  background: var(--ok-soft);
+  border-color: var(--ok-border);
+}
+
+.status-pill.locked,
+.status-pill.expired,
+.status-pill.exhausted {
+  color: var(--danger);
+  background: var(--danger-soft);
+  border-color: var(--danger-border);
+}
+
+/* Tabbed Card */
+.tabs-card {
+  padding: 0;
+  overflow: hidden;
+}
+
+.tablist {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 12px 16px 0;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-well);
+}
+
+.tab-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 10px 16px 12px;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 0.875rem;
+  font-weight: 600;
+  cursor: pointer;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  transition: color 0.15s ease, border-color 0.15s ease;
+}
+
+.tab-btn:hover {
+  color: var(--ink);
+}
+
+.tab-btn.is-active {
+  color: var(--accent-bright);
+  border-bottom-color: var(--accent-bright);
+}
+
+.tab-panel {
+  padding: 22px 24px 24px;
+}
+
+.tab-panel.is-hidden {
+  display: none;
+}
+
+.section-block + .section-block {
+  margin-top: 22px;
+  padding-top: 20px;
+  border-top: 1px solid var(--border);
+}
+
+.section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.section-title {
+  margin: 0;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.section-desc {
+  font-size: 0.8125rem;
+  color: var(--muted);
+}
+
+/* Config Rows */
+.details-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.detail-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 11px 13px;
+  border-radius: 11px;
+  background: var(--surface-well);
+  border: 1px solid var(--border);
+  min-width: 0;
+}
+
+.detail-info {
+  min-width: 0;
+}
+
+.detail-label {
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+.detail-val {
+  font-family: var(--mono);
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-top: 1px;
+}
+
+.copy-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--ink-secondary);
+  font-family: inherit;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+}
+
+.copy-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent-bright);
+  background: var(--accent-soft);
+}
+
+.copy-btn.is-primary {
+  background: var(--accent-soft);
+  border-color: rgba(34, 211, 238, 0.3);
+  color: var(--accent-bright);
+}
+
+.payload-box {
+  margin: 0;
+  padding: 14px;
+  border-radius: 11px;
+  background: var(--surface-well);
+  border: 1px solid var(--border);
+  font-family: var(--mono);
+  font-size: 0.8125rem;
+  line-height: 1.55;
+  color: var(--ink-secondary);
+  overflow-x: auto;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.sublink-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 13px;
+  border-radius: 11px;
+  background: var(--surface-well);
+  border: 1px solid var(--border);
+}
+
+.sublink-text {
+  font-family: var(--mono);
+  font-size: 0.8125rem;
+  color: var(--ink-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+/* Apps Tab */
+.apps-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.app-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  border-radius: 12px;
+  background: var(--surface-well);
+  border: 1px solid var(--border);
+}
+
+.app-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.app-os {
+  font-size: 0.875rem;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.app-clients {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--accent-bright);
+  background: var(--accent-soft);
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+
+.app-steps {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  font-size: 0.8125rem;
+  color: var(--ink-secondary);
+}
+
+.app-steps code {
+  font-family: var(--mono);
+  font-size: 0.78rem;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  padding: 1px 5px;
+  border-radius: 5px;
+}
+
+/* Daily Tab */
+.daily-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
 .daily-row {
   display: grid;
-  grid-template-columns: 96px 1fr 110px;
-  gap: 10px;
+  grid-template-columns: 98px 1fr 94px;
   align-items: center;
-  font-size: 0.85rem;
+  gap: 12px;
+  font-size: 0.8125rem;
   font-variant-numeric: tabular-nums;
 }
-.daily-track {
-  height: 8px;
-  background: var(--surface-alt);
-  border-radius: 4px;
-  overflow: hidden;
-}
-.daily-fill { height: 100%; background: var(--accent); }
-pre {
-  margin: 0;
-  padding: 12px;
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: 8px;
+
+.daily-date {
   font-family: var(--mono);
-  font-size: 0.82rem;
-  overflow-x: auto;
+  color: var(--ink-secondary);
+}
+
+.daily-bar-svg {
+  width: 100%;
+  height: 8px;
+  display: block;
+  background: var(--surface-well);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+}
+
+.daily-bar-fill {
+  fill: var(--accent);
+}
+
+.daily-total {
+  text-align: right;
+  font-weight: 600;
   color: var(--ink);
 }
-.row-actions {
+
+.empty-state {
+  padding: 18px;
+  border-radius: 11px;
+  background: var(--surface-well);
+  border: 1px dashed var(--border-strong);
+  text-align: center;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+/* Footer */
+.footbar {
   display: flex;
+  align-items: center;
+  justify-content: space-between;
   flex-wrap: wrap;
   gap: 8px;
-  margin-top: 12px;
+  padding: 2px 4px;
+  font-size: 0.78rem;
+  color: var(--muted);
 }
-button {
-  font-family: inherit;
-  font-size: 0.9rem;
-  border-radius: 8px;
-  border: 1px solid var(--border);
-  background: var(--surface-alt);
+
+.sync-err {
+  color: var(--danger);
+}
+
+/* Offscreen copy fallback + Toast */
+.copy-helper {
+  position: fixed;
+  top: -9999px;
+  left: -9999px;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.toast {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 50;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 15px;
+  border-radius: 11px;
+  background: var(--surface);
+  border: 1px solid var(--ok-border);
   color: var(--ink);
-  padding: 8px 14px;
-  cursor: pointer;
+  font-size: 0.84rem;
   font-weight: 600;
+  box-shadow: var(--shadow-toast);
+  opacity: 0;
+  transform: translateY(10px);
+  pointer-events: none;
+  transition: opacity 0.18s ease, transform 0.18s ease;
 }
-button.primary { background: var(--accent); color: #082f49; border-color: transparent; }
-button:hover { opacity: 0.92; }
-@media (max-width: 520px) {
-  .daily-row { grid-template-columns: 82px 1fr 84px; font-size: 0.78rem; }
+
+.toast.is-visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.toast-icon {
+  color: var(--ok);
+  flex-shrink: 0;
+}
+
+@media (max-width: 680px) {
+  .hero-grid {
+    grid-template-columns: 1fr;
+    gap: 20px;
+    text-align: center;
+  }
+
+  .hero-metric-row {
+    justify-content: center;
+  }
+
+  .stats-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    text-align: left;
+  }
+
+  .details-grid,
+  .apps-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 480px) {
+  body {
+    padding: 18px 12px 44px;
+  }
+
+  .card {
+    padding: 18px;
+  }
+
+  .tab-panel {
+    padding: 18px;
+  }
+
+  .refresh-label {
+    display: none;
+  }
+
+  .icon-btn.is-refresh {
+    width: 38px;
+    padding: 0;
+  }
+
+  .daily-row {
+    grid-template-columns: 86px 1fr 78px;
+    gap: 8px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ring-progress,
+  .toast,
+  .icon-btn,
+  .copy-btn,
+  body {
+    transition: none;
+  }
+
+  .icon-btn.is-loading .refresh-svg {
+    animation: none;
+  }
 }
 </style>
 </head>
 <body>
-<div class="wrap">
-  <header>
-    <div class="brand">{{.Title}}</div>
-    <div>
-      <span id="status-pill" class="pill {{.Status}}">{{.Status}}</span>
+<div class="shell">
+  <header class="topbar">
+    <div class="brand-group">
+      <div class="brand-mark" aria-hidden="true">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
+          <path d="M4 5.5L12 19.5L20 5.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M8.5 5.5L12 11.75L15.5 5.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" opacity="0.55"/>
+        </svg>
+      </div>
+      <div class="brand-meta">
+        <h1 class="brand-title">{{.Title}}</h1>
+        <div class="acct-sub">
+          <span id="acct-name" class="acct-handle">{{.Username}}</span>
+          {{if .Note}}<span class="note-pill" title="{{.Note}}">{{.Note}}</span>{{end}}
+        </div>
+      </div>
+    </div>
+
+    <div class="header-actions">
+      <button id="refresh-btn" type="button" class="icon-btn is-refresh" aria-label="Refresh live usage stats" title="Refresh live stats">
+        <svg class="refresh-svg" width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="M21 12a9 9 0 1 1-2.64-6.36" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+          <path d="M21 3v6h-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <span class="refresh-label">Refresh</span>
+      </button>
+      <button id="theme-toggle" type="button" class="icon-btn is-icon-only" aria-label="Toggle color theme" title="Toggle dark or light theme">
+        <svg class="icon-moon" width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.79 9.79Z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <svg class="icon-sun" width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <circle cx="12" cy="12" r="4" stroke="currentColor" stroke-width="2"/>
+          <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+        </svg>
+      </button>
     </div>
   </header>
 
-  <div class="card">
-    <h2>Account: <span id="acct-name">{{.Username}}</span></h2>
-    <div class="meter-head">
-      <div class="big-num"><span id="used-human">{{.UsedHuman}}</span></div>
-      <div class="muted">of <span id="quota-human">{{.QuotaHuman}}</span> (<span id="pct-text">{{.UsagePercent}}%</span>)</div>
-    </div>
-    <div class="bar-track">
-      <div id="usage-bar" class="bar-fill {{.BarClass}}"></div>
-    </div>
-    <div class="grid">
-      <div class="stat">
-        <div class="stat-label">Upload (RX)</div>
-        <div id="up-human" class="stat-val">{{.UpHuman}}</div>
+  <section class="card" aria-label="Bandwidth and account summary">
+    <div class="hero-grid">
+      <div class="ring-wrap">
+        <svg class="ring-svg" viewBox="0 0 140 140" aria-hidden="true">
+          <circle class="ring-track" cx="70" cy="70" r="56"/>
+          <circle id="usage-ring" class="ring-progress {{.RingClass}}" cx="70" cy="70" r="56" transform="rotate(-90 70 70)" stroke-dasharray="351.86" stroke-dashoffset="351.86" data-pct="{{printf "%.2f" .UsagePercent}}" data-has-quota="{{if .HasQuota}}1{{else}}0{{end}}"/>
+        </svg>
+        <div class="ring-center">
+          <span id="pct-text" class="ring-pct">{{.UsagePercentText}}</span>
+          <span id="pct-label" class="ring-label">{{if .HasQuota}}Used{{else}}Unlimited{{end}}</span>
+        </div>
       </div>
-      <div class="stat">
-        <div class="stat-label">Download (TX)</div>
-        <div id="down-human" class="stat-val">{{.DownHuman}}</div>
-      </div>
-      <div class="stat">
-        <div class="stat-label">Remaining</div>
-        <div id="rem-human" class="stat-val">{{.RemainingHuman}}</div>
-      </div>
-      <div class="stat">
-        <div class="stat-label">Active devices</div>
-        <div id="devices-val" class="stat-val">{{.ActiveSessions}} / {{.MaxDevices}}</div>
-      </div>
-      <div class="stat">
-        <div class="stat-label">Expires</div>
-        <div id="expires-val" class="stat-val">{{.ExpiresText}}</div>
-      </div>
-    </div>
-    <div class="row-actions">
-      <button id="refresh-btn" type="button" class="primary">Refresh live stats</button>
-      <span id="refresh-note" class="muted"></span>
-    </div>
-  </div>
 
-  {{if .Note}}
-  <div class="card">
-    <h2>Account note</h2>
-    <div class="muted">{{.Note}}</div>
-  </div>
-  {{end}}
+      <div class="hero-right">
+        <div class="hero-kicker">Remaining data</div>
+        <div class="hero-metric-row">
+          <span id="rem-human" class="hero-value">{{.RemainingText}}</span>
+          <span id="quota-sub" class="hero-sub">{{if .HasQuota}}of {{.QuotaHuman}}{{else}}{{.UsedHuman}} used total{{end}}</span>
+        </div>
 
-  <div class="card">
-    <h2>Connection &amp; WebSocket payload helper</h2>
-    <div class="muted" style="margin-bottom:8px;">Host: <code>{{.PublicHost}}</code> · Port: <code>{{.PublicPort}}</code> · Username: <code>{{.Username}}</code></div>
-    <pre id="payload-box">{{.PayloadSnippet}}</pre>
-    <div class="row-actions">
-      <button id="copy-payload-btn" type="button">Copy payload</button>
-      <span id="copy-note" class="muted"></span>
-    </div>
-  </div>
-
-  {{if .Daily}}
-  <div class="card">
-    <h2>Recent daily usage (UTC)</h2>
-    <div class="daily-list">
-      {{range .Daily}}
-      <div class="daily-row">
-        <span>{{.DayUTC}}</span>
-        <div class="daily-track"><div class="daily-fill" data-pct="{{.Percent}}"></div></div>
-        <span style="text-align:right;">{{.TotalHuman}}</span>
+        <div class="stats-grid">
+          <div class="stat-tile">
+            <div class="stat-label">Status</div>
+            <div class="stat-value">
+              <span id="status-pill" class="status-pill {{.Status}}">
+                <span class="status-dot" aria-hidden="true"></span>
+                <span id="status-text">{{.StatusLabel}}</span>
+              </span>
+            </div>
+          </div>
+          <div class="stat-tile">
+            <div class="stat-label">Days Left</div>
+            <div id="days-left" class="stat-value">{{.DaysLeftText}}</div>
+          </div>
+          <div class="stat-tile">
+            <div class="stat-label">Expiry (UTC)</div>
+            <div id="expires-val" class="stat-value">{{.ExpiresText}}</div>
+          </div>
+          <div class="stat-tile">
+            <div class="stat-label">Downloaded</div>
+            <div id="down-human" class="stat-value">{{.DownHuman}}</div>
+          </div>
+          <div class="stat-tile">
+            <div class="stat-label">Uploaded</div>
+            <div id="up-human" class="stat-value">{{.UpHuman}}</div>
+          </div>
+          <div class="stat-tile">
+            <div class="stat-label">Active Devices</div>
+            <div id="devices-val" class="stat-value">{{.ActiveSessions}} / {{.MaxDevices}}</div>
+          </div>
+        </div>
       </div>
-      {{end}}
     </div>
-  </div>
-  {{end}}
+  </section>
+
+  <section class="card tabs-card" aria-label="Connection details and apps">
+    <div class="tablist" role="tablist" aria-label="Subscription views">
+      <button id="tab-btn-configs" type="button" class="tab-btn is-active" role="tab" aria-selected="true" aria-controls="panel-configs" data-tab="configs">Configs</button>
+      <button id="tab-btn-apps" type="button" class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-apps" data-tab="apps">Apps</button>
+      <button id="tab-btn-daily" type="button" class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-daily" data-tab="daily">Daily</button>
+    </div>
+
+    <div id="panel-configs" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-configs">
+      <div class="section-block">
+        <div class="section-head">
+          <h2 class="section-title">Server Details</h2>
+          <span class="section-desc">SSH-2 over WebSocket</span>
+        </div>
+        <div class="details-grid">
+          <div class="detail-item">
+            <div class="detail-info">
+              <div class="detail-label">Host</div>
+              <div id="cfg-host" class="detail-val">{{.PublicHost}}</div>
+            </div>
+            <button type="button" class="copy-btn" data-copy-target="cfg-host">Copy</button>
+          </div>
+          <div class="detail-item">
+            <div class="detail-info">
+              <div class="detail-label">Port</div>
+              <div id="cfg-port" class="detail-val">{{.PublicPort}}</div>
+            </div>
+            <button type="button" class="copy-btn" data-copy-target="cfg-port">Copy</button>
+          </div>
+          <div class="detail-item">
+            <div class="detail-info">
+              <div class="detail-label">Username</div>
+              <div id="cfg-user" class="detail-val">{{.Username}}</div>
+            </div>
+            <button type="button" class="copy-btn" data-copy-target="cfg-user">Copy</button>
+          </div>
+          {{if .UDPGWEnabled}}
+          <div class="detail-item">
+            <div class="detail-info">
+              <div class="detail-label">UDPGW (BadVPN)</div>
+              <div id="cfg-udpgw" class="detail-val">127.0.0.1:{{.UDPGWPort}}</div>
+            </div>
+            <button type="button" class="copy-btn" data-copy-target="cfg-udpgw">Copy</button>
+          </div>
+          {{end}}
+        </div>
+      </div>
+
+      <div class="section-block">
+        <div class="section-head">
+          <h2 class="section-title">WebSocket Payload</h2>
+          <button type="button" class="copy-btn is-primary" data-copy-target="payload-box">Copy Payload</button>
+        </div>
+        <pre id="payload-box" class="payload-box">{{.PayloadSnippet}}</pre>
+      </div>
+
+      <div class="section-block">
+        <div class="section-head">
+          <h2 class="section-title">Subscription Link</h2>
+          <button type="button" class="copy-btn" data-copy-target="sub-link-val">Copy Link</button>
+        </div>
+        <div class="sublink-row">
+          <span id="sub-link-val" class="sublink-text">{{.SubPath}}</span>
+        </div>
+      </div>
+    </div>
+
+    <div id="panel-apps" class="tab-panel is-hidden" role="tabpanel" aria-labelledby="tab-btn-apps">
+      <div class="section-head">
+        <h2 class="section-title">Client Setup Guides</h2>
+        <span class="section-desc">Use your SSH password provided separately</span>
+      </div>
+      <div class="apps-grid">
+        <article class="app-card">
+          <div class="app-head">
+            <span class="app-os">Android</span>
+            <span class="app-clients">HTTP Custom / Injector / NetMod</span>
+          </div>
+          <ol class="app-steps">
+            <li>Set SSH host to <code>{{.PublicHost}}</code>, port <code>{{.PublicPort}}</code>, and username <code>{{.Username}}</code>.</li>
+            <li>Paste the WebSocket payload from the Configs tab into custom payload settings.</li>
+            <li>{{if .UDPGWEnabled}}Enable UDP forwarding with UDPGW <code>127.0.0.1:{{.UDPGWPort}}</code>, then connect.{{else}}Enable SSH tunnel mode and connect.{{end}}</li>
+          </ol>
+        </article>
+
+        <article class="app-card">
+          <div class="app-head">
+            <span class="app-os">Windows</span>
+            <span class="app-clients">NetMod / SSH</span>
+          </div>
+          <ol class="app-steps">
+            <li>Create an SSH-WS profile pointing to <code>{{.PublicHost}}:{{.PublicPort}}</code>.</li>
+            <li>Enter username <code>{{.Username}}</code> and attach the WebSocket upgrade payload.</li>
+            <li>{{if .UDPGWEnabled}}Route UDP traffic via BadVPN UDPGW port <code>{{.UDPGWPort}}</code> and start the tunnel.{{else}}Start the local SOCKS5 tunnel and route system traffic.{{end}}</li>
+          </ol>
+        </article>
+
+        <article class="app-card">
+          <div class="app-head">
+            <span class="app-os">iOS</span>
+            <span class="app-clients">NapsternetV</span>
+          </div>
+          <ol class="app-steps">
+            <li>Add a new SSH WebSocket configuration for host <code>{{.PublicHost}}</code> on port <code>{{.PublicPort}}</code>.</li>
+            <li>Fill in username <code>{{.Username}}</code> and the HTTP Upgrade payload from Configs.</li>
+            <li>{{if .UDPGWEnabled}}Set UDPGW to <code>127.0.0.1:{{.UDPGWPort}}</code> if needed and toggle VPN on.{{else}}Save the profile and toggle the VPN connection on.{{end}}</li>
+          </ol>
+        </article>
+      </div>
+    </div>
+
+    <div id="panel-daily" class="tab-panel is-hidden" role="tabpanel" aria-labelledby="tab-btn-daily">
+      <div class="section-head">
+        <h2 class="section-title">Daily Traffic (UTC)</h2>
+        <span class="section-desc">Last 14 days</span>
+      </div>
+      <div id="daily-container">
+        {{if .Daily}}
+        <div class="daily-list">
+          {{range .Daily}}
+          <div class="daily-row">
+            <span class="daily-date">{{.DayUTC}}</span>
+            <svg class="daily-bar-svg" viewBox="0 0 100 6" preserveAspectRatio="none" aria-hidden="true">
+              <rect class="daily-bar-fill" x="0" y="0" width="{{.Percent}}" height="6" rx="3"/>
+            </svg>
+            <span class="daily-total">{{.TotalHuman}}</span>
+          </div>
+          {{end}}
+        </div>
+        {{else}}
+        <div class="empty-state">No daily traffic recorded yet.</div>
+        {{end}}
+      </div>
+    </div>
+  </section>
+
+  <footer class="footbar">
+    <span>VexTunnel v2 · SSH-2 / WebSocket{{if .UDPGWEnabled}} + UDPGW{{end}}</span>
+    <span id="sync-status">Live view ready</span>
+  </footer>
 </div>
 
-<script nonce="{{.CSPNonce}}">
-(function() {
-  var usageBar = document.getElementById('usage-bar');
-  if (usageBar) {
-    usageBar.style.width = '{{.UsagePercent}}%';
-  }
-  var dailyFills = document.querySelectorAll('.daily-fill');
-  for (var i = 0; i < dailyFills.length; i++) {
-    var pct = dailyFills[i].getAttribute('data-pct') || '0';
-    dailyFills[i].style.width = pct + '%';
+<div id="toast" class="toast" role="status" aria-live="polite">
+  <svg class="toast-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <path d="M20 6L9 17l-5-5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+  </svg>
+  <span id="toast-msg">Copied to clipboard</span>
+</div>
+
+<script nonce="{{.Nonce}}">
+(function () {
+  var CIRCUMFERENCE = 351.858;
+  var toastTimer = null;
+
+  function setText(id, value) {
+    var el = document.getElementById(id);
+    if (el) {
+      el.textContent = value;
+    }
   }
 
-  var copyBtn = document.getElementById('copy-payload-btn');
-  if (copyBtn) {
-    copyBtn.addEventListener('click', function() {
-      var text = document.getElementById('payload-box').textContent || '';
-      var note = document.getElementById('copy-note');
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(text).then(function() {
-          note.textContent = 'Copied.';
-        }, function() {
-          note.textContent = 'Copy blocked by browser.';
-        });
+  function showToast(msg) {
+    var toast = document.getElementById('toast');
+    var label = document.getElementById('toast-msg');
+    if (!toast || !label) {
+      return;
+    }
+    label.textContent = msg;
+    toast.classList.add('is-visible');
+    if (toastTimer) {
+      clearTimeout(toastTimer);
+    }
+    toastTimer = setTimeout(function () {
+      toast.classList.remove('is-visible');
+    }, 2200);
+  }
+
+  function applyRing(pct, hasQuota) {
+    var ring = document.getElementById('usage-ring');
+    if (!ring) {
+      return;
+    }
+    var clamped = Number(pct);
+    if (!isFinite(clamped) || clamped < 0) {
+      clamped = 0;
+    }
+    if (clamped > 100) {
+      clamped = 100;
+    }
+
+    var ringClass = 'ring-progress ';
+    var offset = CIRCUMFERENCE;
+    if (!hasQuota) {
+      ringClass += 'ring-unlimited';
+      offset = 0;
+    } else {
+      offset = CIRCUMFERENCE - (clamped / 100) * CIRCUMFERENCE;
+      if (clamped >= 95) {
+        ringClass += 'ring-danger';
+      } else if (clamped >= 80) {
+        ringClass += 'ring-warn';
       } else {
-        note.textContent = 'Select and copy manually.';
+        ringClass += 'ring-ok';
       }
+    }
+    ring.setAttribute('class', ringClass);
+    ring.setAttribute('stroke-dashoffset', offset.toFixed(2));
+  }
+
+  function initSubLink() {
+    var el = document.getElementById('sub-link-val');
+    if (el && window.location && window.location.origin) {
+      el.textContent = window.location.origin + window.location.pathname;
+    }
+  }
+
+  function initThemeToggle() {
+    var btn = document.getElementById('theme-toggle');
+    if (!btn) {
+      return;
+    }
+    btn.addEventListener('click', function () {
+      var root = document.documentElement;
+      var nextLight = root.getAttribute('data-theme') !== 'light';
+      if (nextLight) {
+        root.setAttribute('data-theme', 'light');
+      } else {
+        root.removeAttribute('data-theme');
+      }
+      try {
+        localStorage.setItem('vextunnel-theme', nextLight ? 'light' : 'dark');
+      } catch (e) {}
     });
   }
 
-  var refreshBtn = document.getElementById('refresh-btn');
-  if (refreshBtn) {
-    refreshBtn.addEventListener('click', function() {
-      var note = document.getElementById('refresh-note');
-      note.textContent = 'Updating...';
-      fetch(window.location.pathname + '?format=json', { headers: { 'Accept': 'application/json' } })
-        .then(function(res) {
-          if (!res.ok) { throw new Error('HTTP ' + res.status); }
+  function initTabs() {
+    var buttons = document.querySelectorAll('.tab-btn');
+    var panels = document.querySelectorAll('.tab-panel');
+    for (var i = 0; i < buttons.length; i++) {
+      buttons[i].addEventListener('click', function () {
+        var target = this.getAttribute('data-tab');
+        for (var j = 0; j < buttons.length; j++) {
+          var active = buttons[j].getAttribute('data-tab') === target;
+          buttons[j].classList.toggle('is-active', active);
+          buttons[j].setAttribute('aria-selected', active ? 'true' : 'false');
+        }
+        for (var k = 0; k < panels.length; k++) {
+          var match = panels[k].id === 'panel-' + target;
+          panels[k].classList.toggle('is-hidden', !match);
+        }
+      });
+    }
+  }
+
+  function fallbackCopy(text) {
+    var area = document.createElement('textarea');
+    area.className = 'copy-helper';
+    area.value = text;
+    area.setAttribute('readonly', '');
+    document.body.appendChild(area);
+    area.select();
+    var ok = false;
+    try {
+      ok = document.execCommand('copy');
+    } catch (e) {
+      ok = false;
+    }
+    document.body.removeChild(area);
+    return ok;
+  }
+
+  function initCopyButtons() {
+    var copyBtns = document.querySelectorAll('.copy-btn');
+    for (var i = 0; i < copyBtns.length; i++) {
+      copyBtns[i].addEventListener('click', function () {
+        var targetId = this.getAttribute('data-copy-target');
+        var src = targetId ? document.getElementById(targetId) : null;
+        var text = src ? (src.textContent || '') : '';
+        if (!text) {
+          return;
+        }
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(function () {
+            showToast('Copied to clipboard');
+          }, function () {
+            if (fallbackCopy(text)) {
+              showToast('Copied to clipboard');
+            } else {
+              showToast('Copy failed');
+            }
+          });
+        } else if (fallbackCopy(text)) {
+          showToast('Copied to clipboard');
+        } else {
+          showToast('Copy not supported');
+        }
+      });
+    }
+  }
+
+  function renderDaily(rows) {
+    var container = document.getElementById('daily-container');
+    if (!container) {
+      return;
+    }
+    while (container.firstChild) {
+      container.removeChild(container.firstChild);
+    }
+    if (!rows || !rows.length) {
+      var empty = document.createElement('div');
+      empty.className = 'empty-state';
+      empty.textContent = 'No daily traffic recorded yet.';
+      container.appendChild(empty);
+      return;
+    }
+    var list = document.createElement('div');
+    list.className = 'daily-list';
+    var svgNS = 'http://www.w3.org/2000/svg';
+    for (var i = 0; i < rows.length; i++) {
+      var row = rows[i];
+      var item = document.createElement('div');
+      item.className = 'daily-row';
+
+      var dt = document.createElement('span');
+      dt.className = 'daily-date';
+      dt.textContent = row.day_utc || '';
+
+      var svg = document.createElementNS(svgNS, 'svg');
+      svg.setAttribute('class', 'daily-bar-svg');
+      svg.setAttribute('viewBox', '0 0 100 6');
+      svg.setAttribute('preserveAspectRatio', 'none');
+      svg.setAttribute('aria-hidden', 'true');
+
+      var pct = Number(row.percent || 0);
+      if (!isFinite(pct) || pct < 0) {
+        pct = 0;
+      }
+      if (pct > 100) {
+        pct = 100;
+      }
+      var rect = document.createElementNS(svgNS, 'rect');
+      rect.setAttribute('class', 'daily-bar-fill');
+      rect.setAttribute('x', '0');
+      rect.setAttribute('y', '0');
+      rect.setAttribute('width', String(pct));
+      rect.setAttribute('height', '6');
+      rect.setAttribute('rx', '3');
+      svg.appendChild(rect);
+
+      var tot = document.createElement('span');
+      tot.className = 'daily-total';
+      tot.textContent = row.total_human || '';
+
+      item.appendChild(dt);
+      item.appendChild(svg);
+      item.appendChild(tot);
+      list.appendChild(item);
+    }
+    container.appendChild(list);
+  }
+
+  function initRefresh() {
+    var btn = document.getElementById('refresh-btn');
+    if (!btn) {
+      return;
+    }
+    btn.addEventListener('click', function () {
+      var syncEl = document.getElementById('sync-status');
+      btn.classList.add('is-loading');
+      btn.disabled = true;
+      if (syncEl) {
+        syncEl.classList.remove('sync-err');
+        syncEl.textContent = 'Refreshing...';
+      }
+
+      fetch(window.location.pathname + '?format=json', {
+        cache: 'no-store',
+        headers: { 'Accept': 'application/json' }
+      })
+        .then(function (res) {
+          if (!res.ok) {
+            throw new Error('HTTP ' + res.status);
+          }
           return res.json();
         })
-        .then(function(data) {
-          document.getElementById('used-human').textContent = data.used_human;
-          document.getElementById('quota-human').textContent = data.quota_human;
-          document.getElementById('pct-text').textContent = data.usage_percent + '%';
-          document.getElementById('up-human').textContent = data.up_human;
-          document.getElementById('down-human').textContent = data.down_human;
-          document.getElementById('rem-human').textContent = data.remaining_human;
-          document.getElementById('devices-val').textContent = data.active_sessions + ' / ' + data.max_devices;
-          var bar = document.getElementById('usage-bar');
-          bar.style.width = data.usage_percent + '%';
-          bar.className = 'bar-fill ' + (data.usage_percent >= 95 ? 'danger' : (data.usage_percent >= 80 ? 'warn' : ''));
+        .then(function (data) {
+          var hasQuota = Boolean(data.has_quota);
+          var exactPct = typeof data.usage_percent_exact === 'number'
+            ? data.usage_percent_exact
+            : Number(data.usage_percent || 0);
+
+          setText('pct-text', hasQuota ? exactPct.toFixed(1) + '%' : '\u221e');
+          setText('pct-label', hasQuota ? 'Used' : 'Unlimited');
+          setText('rem-human', data.remaining_human || '');
+          setText('quota-sub', hasQuota
+            ? ('of ' + (data.quota_human || ''))
+            : ((data.used_human || '') + ' used total'));
+          setText('up-human', data.up_human || '');
+          setText('down-human', data.down_human || '');
+          setText('devices-val', String(data.active_sessions) + ' / ' + String(data.max_devices));
+          if (data.days_left_text) {
+            setText('days-left', data.days_left_text);
+          }
+          if (data.expires_text) {
+            setText('expires-val', data.expires_text);
+          }
+
           var pill = document.getElementById('status-pill');
-          pill.textContent = data.status;
-          pill.className = 'pill ' + data.status;
-          note.textContent = 'Updated just now.';
+          if (pill && data.status) {
+            pill.className = 'status-pill ' + String(data.status).toLowerCase();
+          }
+          setText('status-text', data.status_label || data.status || '');
+          applyRing(exactPct, hasQuota);
+          if (Array.isArray(data.daily_usage)) {
+            renderDaily(data.daily_usage);
+          }
+          if (syncEl) {
+            syncEl.textContent = 'Updated just now';
+          }
         })
-        .catch(function() {
-          note.textContent = 'Refresh failed.';
+        .catch(function () {
+          if (syncEl) {
+            syncEl.classList.add('sync-err');
+            syncEl.textContent = 'Refresh failed';
+          }
+        })
+        .finally(function () {
+          btn.classList.remove('is-loading');
+          btn.disabled = false;
         });
     });
+  }
+
+  initSubLink();
+  initThemeToggle();
+  initTabs();
+  initCopyButtons();
+  initRefresh();
+
+  var ring = document.getElementById('usage-ring');
+  if (ring) {
+    var initialPct = Number(ring.getAttribute('data-pct') || '0');
+    var initialHasQuota = ring.getAttribute('data-has-quota') === '1';
+    if (window.requestAnimationFrame) {
+      window.requestAnimationFrame(function () {
+        applyRing(initialPct, initialHasQuota);
+      });
+    } else {
+      applyRing(initialPct, initialHasQuota);
+    }
   }
 })();
 </script>
