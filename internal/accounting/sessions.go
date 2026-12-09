@@ -42,6 +42,9 @@ type Options struct {
 	MultiLoginPolicy    MultiLoginPolicy
 	Now                 func() time.Time
 	Logger              *slog.Logger
+	OnQuotaExceeded     func(username string)
+	OnUserExpired       func(username string)
+	OnQuotaThreshold    func(username string, pct int, usedBytes, quotaBytes int64)
 }
 
 // Session represents an active authenticated VPN SSH session.
@@ -91,8 +94,11 @@ type Manager struct {
 	flushInterval       time.Duration
 	expiryCheckInterval time.Duration
 	policy              MultiLoginPolicy
-	now                 func() time.Time
-	logger              *slog.Logger
+	now              func() time.Time
+	logger           *slog.Logger
+	onQuotaExceeded  func(username string)
+	onUserExpired    func(username string)
+	onQuotaThreshold func(username string, pct int, usedBytes, quotaBytes int64)
 
 	mu       sync.Mutex
 	nextID   atomic.Uint64
@@ -133,6 +139,9 @@ func NewManager(opts Options) *Manager {
 		policy:              policy,
 		now:                 nowFn,
 		logger:              logger,
+		onQuotaExceeded:     opts.OnQuotaExceeded,
+		onUserExpired:       opts.OnUserExpired,
+		onQuotaThreshold:    opts.OnQuotaThreshold,
 		users:               make(map[string]*UserState),
 		sessions:            make(map[string][]*Session),
 	}

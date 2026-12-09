@@ -50,6 +50,9 @@ func (m *Manager) HandleQuotaExceeded(username string) {
 		"username", username,
 		"kicked_sessions", kicked,
 	)
+	if m.onQuotaExceeded != nil {
+		m.onQuotaExceeded(username)
+	}
 }
 
 // HandleUserExpired logs account expiry and terminates active sessions.
@@ -63,6 +66,9 @@ func (m *Manager) HandleUserExpired(username string) {
 		"username", username,
 		"kicked_sessions", kicked,
 	)
+	if m.onUserExpired != nil {
+		m.onUserExpired(username)
+	}
 }
 
 // SyncUser refreshes in-memory limits from an updated store.User and immediately
@@ -90,6 +96,63 @@ func (m *Manager) PendingBytes(username string) int64 {
 	uState := m.users[username]
 	m.mu.Unlock()
 	return uState.PendingTotal()
+}
+
+// PendingUsage returns the currently unflushed RAM upload and download bytes for username.
+func (m *Manager) PendingUsage(username string) (up int64, down int64) {
+	if m == nil || username == "" {
+		return 0, 0
+	}
+	m.mu.Lock()
+	uState := m.users[username]
+	m.mu.Unlock()
+	if uState == nil {
+		return 0, 0
+	}
+	return uState.PendingUp.Load(), uState.PendingDown.Load()
+}
+
+// TotalPendingBytes returns aggregate unflushed RAM upload and download bytes across all tracked users.
+func (m *Manager) TotalPendingBytes() (up int64, down int64) {
+	if m == nil {
+		return 0, 0
+	}
+	m.mu.Lock()
+	for _, uState := range m.users {
+		up = saturatingAdd(up, uState.PendingUp.Load())
+		down = saturatingAdd(down, uState.PendingDown.Load())
+	}
+	m.mu.Unlock()
+	return up, down
+}
+
+// ResetUserState zeroes in-memory usage counters and clears cut triggers for username.
+func (m *Manager) ResetUserState(username string) {
+	if m == nil || username == "" {
+		return
+	}
+	m.mu.Lock()
+	uState := m.users[username]
+	m.mu.Unlock()
+	if uState == nil {
+		return
+	}
+	uState.PersistedBytes.Store(0)
+	uState.PendingUp.Store(0)
+	uState.PendingDown.Store(0)
+	uState.CutTriggered.Store(false)
+}
+
+// DeleteUserState kicks all active sessions for username and removes cached state.
+func (m *Manager) DeleteUserState(username string) int {
+	if m == nil || username == "" {
+		return 0
+	}
+	kicked := m.KickUser(username)
+	m.mu.Lock()
+	delete(m.users, username)
+	m.mu.Unlock()
+	return kicked
 }
 
 // ActiveSessionCount returns the number of active sessions for username.

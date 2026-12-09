@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}} — Subscription</title>
+<style nonce="{{.CSPNonce}}">
+:root {
+  --bg: #0b0f19;
+  --surface: #121826;
+  --surface-alt: #182032;
+  --border: #232d42;
+  --ink: #e2e8f0;
+  --muted: #94a3b8;
+  --accent: #38bdf8;
+  --ok: #10b981;
+  --warn: #f59e0b;
+  --danger: #ef4444;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  min-height: 100vh;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--sans);
+  line-height: 1.5;
+  padding: 24px 16px 48px;
+}
+.wrap {
+  max-width: 780px;
+  margin: 0 auto;
+}
+header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 24px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--border);
+}
+.brand {
+  font-size: 1.25rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+.pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  text-transform: capitalize;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+}
+.pill.active { color: var(--ok); border-color: rgba(16, 185, 129, 0.4); }
+.pill.locked, .pill.expired, .pill.exhausted { color: var(--danger); border-color: rgba(239, 68, 68, 0.4); }
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 20px;
+  margin-bottom: 16px;
+}
+.card h2 {
+  margin: 0 0 14px;
+  font-size: 0.95rem;
+  color: var(--muted);
+  font-weight: 600;
+}
+.meter-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin-bottom: 8px;
+}
+.big-num {
+  font-size: 1.6rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.muted { color: var(--muted); font-size: 0.9rem; }
+.bar-track {
+  height: 10px;
+  background: var(--surface-alt);
+  border-radius: 999px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+}
+.bar-fill {
+  height: 100%;
+  background: var(--accent);
+  width: 0%;
+  transition: width 0.25s ease;
+}
+.bar-fill.warn { background: var(--warn); }
+.bar-fill.danger { background: var(--danger); }
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 12px;
+  margin-top: 16px;
+}
+.stat {
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px;
+}
+.stat-label { font-size: 0.78rem; color: var(--muted); }
+.stat-val { font-size: 1.05rem; font-weight: 600; font-variant-numeric: tabular-nums; margin-top: 2px; }
+.daily-list { display: flex; flex-direction: column; gap: 8px; }
+.daily-row {
+  display: grid;
+  grid-template-columns: 96px 1fr 110px;
+  gap: 10px;
+  align-items: center;
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+}
+.daily-track {
+  height: 8px;
+  background: var(--surface-alt);
+  border-radius: 4px;
+  overflow: hidden;
+}
+.daily-fill { height: 100%; background: var(--accent); }
+pre {
+  margin: 0;
+  padding: 12px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-family: var(--mono);
+  font-size: 0.82rem;
+  overflow-x: auto;
+  color: var(--ink);
+}
+.row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+button, input[type="text"] {
+  font-family: inherit;
+  font-size: 0.9rem;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+}
+button {
+  background: var(--surface-alt);
+  color: var(--ink);
+  padding: 8px 14px;
+  cursor: pointer;
+  font-weight: 600;
+}
+button.primary { background: var(--accent); color: #082f49; border-color: transparent; }
+button:hover { opacity: 0.92; }
+input[type="text"] {
+  width: 100%;
+  background: var(--bg);
+  color: var(--ink);
+  padding: 10px 12px;
+  font-family: var(--mono);
+}
+.lookup-form { display: flex; gap: 8px; }
+.err-text { color: var(--danger); font-size: 0.85rem; margin-top: 8px; min-height: 1.2em; }
+@media (max-width: 520px) {
+  .daily-row { grid-template-columns: 82px 1fr 84px; font-size: 0.78rem; }
+  .lookup-form { flex-direction: column; }
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="brand">{{.Title}}</div>
+    {{if .IsSubPage}}
+    <div>
+      <span id="status-pill" class="pill {{.Status}}">{{.Status}}</span>
+    </div>
+    {{end}}
+  </header>
+
+  {{if not .IsSubPage}}
+  <div class="card">
+    <h2>Subscription lookup</h2>
+    <p class="muted">Enter your 32-character subscription token to view live bandwidth usage and connection settings.</p>
+    <form id="lookup-form" class="lookup-form">
+      <input id="token-input" type="text" maxlength="32" autocomplete="off" placeholder="e.g. a1b2c3d4e5f60718293a4b5c6d7e8f90" required>
+      <button type="submit" class="primary">View usage</button>
+    </form>
+    <div id="lookup-err" class="err-text"></div>
+  </div>
+  {{else}}
+  <div class="card">
+    <h2>Account: <span id="acct-name">{{.Username}}</span></h2>
+    <div class="meter-head">
+      <div class="big-num"><span id="used-human">{{.UsedHuman}}</span></div>
+      <div class="muted">of <span id="quota-human">{{.QuotaHuman}}</span> (<span id="pct-text">{{.UsagePercent}}%</span>)</div>
+    </div>
+    <div class="bar-track">
+      <div id="usage-bar" class="bar-fill {{.BarClass}}"></div>
+    </div>
+    <div class="grid">
+      <div class="stat">
+        <div class="stat-label">Upload (RX)</div>
+        <div id="up-human" class="stat-val">{{.UpHuman}}</div>
+      </div>
+      <div class="stat">
+        <div class="stat-label">Download (TX)</div>
+        <div id="down-human" class="stat-val">{{.DownHuman}}</div>
+      </div>
+      <div class="stat">
+        <div class="stat-label">Remaining</div>
+        <div id="rem-human" class="stat-val">{{.RemainingHuman}}</div>
+      </div>
+      <div class="stat">
+        <div class="stat-label">Active devices</div>
+        <div id="devices-val" class="stat-val">{{.ActiveSessions}} / {{.MaxDevices}}</div>
+      </div>
+      <div class="stat">
+        <div class="stat-label">Expires</div>
+        <div id="expires-val" class="stat-val">{{.ExpiresText}}</div>
+      </div>
+    </div>
+    <div class="row-actions">
+      <button id="refresh-btn" type="button" class="primary">Refresh live stats</button>
+      <span id="refresh-note" class="muted"></span>
+    </div>
+  </div>
+
+  {{if .Note}}
+  <div class="card">
+    <h2>Account note</h2>
+    <div class="muted">{{.Note}}</div>
+  </div>
+  {{end}}
+
+  <div class="card">
+    <h2>Connection &amp; WebSocket payload helper</h2>
+    <div class="muted" style="margin-bottom:8px;">Host: <code>{{.PublicHost}}</code> · Port: <code>{{.PublicPort}}</code> · Username: <code>{{.Username}}</code></div>
+    <pre id="payload-box">{{.PayloadSnippet}}</pre>
+    <div class="row-actions">
+      <button id="copy-payload-btn" type="button">Copy payload</button>
+      <span id="copy-note" class="muted"></span>
+    </div>
+  </div>
+
+  {{if .Daily}}
+  <div class="card">
+    <h2>Recent daily usage (UTC)</h2>
+    <div class="daily-list">
+      {{range .Daily}}
+      <div class="daily-row">
+        <span>{{.DayUTC}}</span>
+        <div class="daily-track"><div class="daily-fill" data-pct="{{.Percent}}"></div></div>
+        <span style="text-align:right;">{{.TotalHuman}}</span>
+      </div>
+      {{end}}
+    </div>
+  </div>
+  {{end}}
+  {{end}}
+</div>
+
+<script nonce="{{.CSPNonce}}">
+(function() {
+  var lookupForm = document.getElementById('lookup-form');
+  if (lookupForm) {
+    lookupForm.addEventListener('submit', function(e) {
+      e.preventDefault();
+      var raw = (document.getElementById('token-input').value || '').trim().toLowerCase();
+      var errEl = document.getElementById('lookup-err');
+      if (!/^[a-f0-9]{32}$/.test(raw)) {
+        errEl.textContent = 'Token must be exactly 32 lowercase hex characters.';
+        return;
+      }
+      errEl.textContent = '';
+      window.location.assign('/sub/' + raw);
+    });
+    return;
+  }
+
+  var usageBar = document.getElementById('usage-bar');
+  if (usageBar) {
+    usageBar.style.width = '{{.UsagePercent}}%';
+  }
+  var dailyFills = document.querySelectorAll('.daily-fill');
+  for (var i = 0; i < dailyFills.length; i++) {
+    var pct = dailyFills[i].getAttribute('data-pct') || '0';
+    dailyFills[i].style.width = pct + '%';
+  }
+
+  var copyBtn = document.getElementById('copy-payload-btn');
+  if (copyBtn) {
+    copyBtn.addEventListener('click', function() {
+      var text = document.getElementById('payload-box').textContent || '';
+      var note = document.getElementById('copy-note');
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(function() {
+          note.textContent = 'Copied.';
+        }, function() {
+          note.textContent = 'Copy blocked by browser.';
+        });
+      } else {
+        note.textContent = 'Select and copy manually.';
+      }
+    });
+  }
+
+  var refreshBtn = document.getElementById('refresh-btn');
+  if (refreshBtn) {
+    refreshBtn.addEventListener('click', function() {
+      var note = document.getElementById('refresh-note');
+      note.textContent = 'Updating...';
+      fetch(window.location.pathname + '?format=json', { headers: { 'Accept': 'application/json' } })
+        .then(function(res) {
+          if (!res.ok) { throw new Error('HTTP ' + res.status); }
+          return res.json();
+        })
+        .then(function(data) {
+          document.getElementById('used-human').textContent = data.used_human;
+          document.getElementById('quota-human').textContent = data.quota_human;
+          document.getElementById('pct-text').textContent = data.usage_percent + '%';
+          document.getElementById('up-human').textContent = data.up_human;
+          document.getElementById('down-human').textContent = data.down_human;
+          document.getElementById('rem-human').textContent = data.remaining_human;
+          document.getElementById('devices-val').textContent = data.active_sessions + ' / ' + data.max_devices;
+          var bar = document.getElementById('usage-bar');
+          bar.style.width = data.usage_percent + '%';
+          bar.className = 'bar-fill ' + (data.usage_percent >= 95 ? 'danger' : (data.usage_percent >= 80 ? 'warn' : ''));
+          var pill = document.getElementById('status-pill');
+          pill.textContent = data.status;
+          pill.className = 'pill ' + data.status;
+          note.textContent = 'Updated just now.';
+        })
+        .catch(function() {
+          note.textContent = 'Refresh failed.';
+        });
+    });
+  }
+})();
+</script>
+</body>
+</html>

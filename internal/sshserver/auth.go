@@ -191,6 +191,9 @@ func (s *Server) authenticateConn(
 					"ip", clientIP.String(),
 					"failures", failures,
 				)
+				if s.onIPBanned != nil {
+					s.onIPBanned(clientIP, failures)
+				}
 			}
 		}
 		s.logger.Warn("ssh auth failed",

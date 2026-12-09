@@ -66,6 +66,9 @@ type Config struct {
 	UDPGWMaxConnsPerClient int               `json:"udpgw_max_conns_per_client"`
 	UDPGWIdleTimeoutSec    int               `json:"udpgw_idle_timeout_sec"`
 	UDPGWDNSTimeoutSec     int               `json:"udpgw_dns_timeout_sec"`
+	AdminAPI               AdminAPIConfig    `json:"admin_api"`
+	Portal                 PortalConfig      `json:"portal"`
+	Notify                 NotifyConfig      `json:"notify"`
 }
 
 // Default returns sane defaults for VexTunnel v2.
@@ -93,6 +96,9 @@ func Default() Config {
 		UDPGWMaxConnsPerClient: defaultUDPGWMaxConnsPerClient,
 		UDPGWIdleTimeoutSec:    defaultUDPGWIdleTimeoutSec,
 		UDPGWDNSTimeoutSec:     defaultUDPGWDNSTimeoutSec,
+		AdminAPI:               defaultAdminAPIConfig(),
+		Portal:                 defaultPortalConfig(),
+		Notify:                 defaultNotifyConfig(),
 	}
 }
 
@@ -156,6 +162,9 @@ func (c Config) Validate() error {
 		return err
 	}
 	if err := c.validateUDPGW(); err != nil {
+		return err
+	}
+	if err := c.validatePhase4(); err != nil {
 		return err
 	}
 	return nil

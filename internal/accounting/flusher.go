@@ -129,6 +129,20 @@ func (m *Manager) Flush(ctx context.Context) error {
 
 	for _, snap := range snapshots {
 		snap.state.PersistedBytes.Add(saturatingAdd(snap.up, snap.down))
+		if m.onQuotaThreshold != nil {
+			quota := snap.state.QuotaBytes.Load()
+			if quota > 0 {
+				total := snap.state.TotalBytes()
+				if total < quota {
+					switch {
+					case total >= (quota*90)/100:
+						m.onQuotaThreshold(snap.state.Username, 90, total, quota)
+					case total >= (quota*80)/100:
+						m.onQuotaThreshold(snap.state.Username, 80, total, quota)
+					}
+				}
+			}
+		}
 	}
 	m.pruneIdleUsers()
 	return nil

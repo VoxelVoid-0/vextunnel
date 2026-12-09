@@ -86,6 +86,7 @@ type Options struct {
 	KeepaliveTimeout   time.Duration
 	KeepaliveMaxMissed int
 	Logger             *slog.Logger
+	OnIPBanned         func(ip netip.Addr, failures int)
 }
 
 // Server terminates virtual SSH-2 connections with zero shell/SFTP/reverse-tunnel
@@ -106,6 +107,7 @@ type Server struct {
 	keepaliveTimeout  time.Duration
 	keepaliveMissed   int
 	logger            *slog.Logger
+	onIPBanned        func(ip netip.Addr, failures int)
 }
 
 // New initializes a virtual SSH-2 Server and ensures host keys exist.
@@ -184,6 +186,7 @@ func New(opts Options) (*Server, error) {
 		keepaliveTimeout:  kaTimeout,
 		keepaliveMissed:   kaMissed,
 		logger:            logger,
+		onIPBanned:        opts.OnIPBanned,
 	}, nil
 }
 
