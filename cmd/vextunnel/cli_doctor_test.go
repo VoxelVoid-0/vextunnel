@@ -153,10 +153,10 @@ func TestRunCLIScriptableAndInteractiveWithLiveAdminAPI(t *testing.T) {
 		t.Fatalf("cli bad-cmd exit=%d, want %d", code, exitUsage)
 	}
 
-	// 2. Interactive CLI menu via piped stdin (3 = List Users, 0 = Exit).
+	// 2. Interactive CLI menu via piped stdin (1 = List Users, 0 = Exit).
 	stdout.Reset()
 	stderr.Reset()
-	menuInput := strings.NewReader("3\n0\n")
+	menuInput := strings.NewReader("1\n0\n")
 	code = runWithIO(ctx, []string{"cli", "-config", cfgPath}, menuInput, &stdout, &stderr)
 	if code != exitOK || !strings.Contains(stdout.String(), "charlie") || !strings.Contains(stdout.String(), "Goodbye.") {
 		t.Fatalf("cli menu exit=%d stdout=%s stderr=%s", code, stdout.String(), stderr.String())
@@ -240,7 +240,7 @@ func TestBareCommandAndDefaultConfigEnv(t *testing.T) {
 	stdout.Reset()
 	stderr.Reset()
 	code = runWithIO(ctx, nil, strings.NewReader("0\n"), &stdout, &stderr)
-	if code != exitOK || !strings.Contains(stdout.String(), "=== VexTunnel v2 Admin CLI ===") || !strings.Contains(stdout.String(), "Goodbye.") {
+	if code != exitOK || !strings.Contains(stdout.String(), "VEXTUNNEL") || !strings.Contains(stdout.String(), "Goodbye.") {
 		t.Fatalf("bare run interactive menu: exit=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
 	}
 

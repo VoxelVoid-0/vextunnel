@@ -13,7 +13,6 @@ import (
 )
 
 func (a *App) menuUpdateUser(ctx context.Context, sc *bufio.Scanner) error {
-	writeSectionHeader(a.out(), "Update User")
 	username, ok := a.promptLine(sc, "Username to update: ")
 	if !ok || username == "" {
 		return fmt.Errorf("username is required")
@@ -94,7 +93,6 @@ func (a *App) menuUpdateUser(ctx context.Context, sc *bufio.Scanner) error {
 }
 
 func (a *App) menuLockUnlock(ctx context.Context, sc *bufio.Scanner) error {
-	writeSectionHeader(a.out(), "Lock / Unlock User")
 	username, ok := a.promptLine(sc, "Username: ")
 	if !ok || username == "" {
 		return fmt.Errorf("username is required")
@@ -125,7 +123,6 @@ func (a *App) menuLockUnlock(ctx context.Context, sc *bufio.Scanner) error {
 }
 
 func (a *App) menuResetQuota(ctx context.Context, sc *bufio.Scanner) error {
-	writeSectionHeader(a.out(), "Reset User Quota")
 	username, ok := a.promptLine(sc, "Username: ")
 	if !ok || username == "" {
 		return fmt.Errorf("username is required")
@@ -143,7 +140,6 @@ func (a *App) menuResetQuota(ctx context.Context, sc *bufio.Scanner) error {
 }
 
 func (a *App) menuKickUser(ctx context.Context, sc *bufio.Scanner) error {
-	writeSectionHeader(a.out(), "Kick Active Sessions")
 	username, ok := a.promptLine(sc, "Username: ")
 	if !ok || username == "" {
 		return fmt.Errorf("username is required")
@@ -161,7 +157,6 @@ func (a *App) menuKickUser(ctx context.Context, sc *bufio.Scanner) error {
 }
 
 func (a *App) menuDeleteUser(ctx context.Context, sc *bufio.Scanner) error {
-	writeSectionHeader(a.out(), "Delete User")
 	username, ok := a.promptLine(sc, "Username to DELETE: ")
 	if !ok || username == "" {
 		return fmt.Errorf("username is required")
@@ -185,7 +180,6 @@ func (a *App) menuDeleteUser(ctx context.Context, sc *bufio.Scanner) error {
 }
 
 func (a *App) menuUsageAndAudit(ctx context.Context, sc *bufio.Scanner) error {
-	writeSectionHeader(a.out(), "Daily Usage & Audit Logs")
 	username, ok := a.promptLine(sc, "Filter username (blank = all): ")
 	if !ok {
 		return nil
@@ -211,7 +205,6 @@ func (a *App) menuUsageAndAudit(ctx context.Context, sc *bufio.Scanner) error {
 }
 
 func (a *App) menuBackup(ctx context.Context, sc *bufio.Scanner) error {
-	writeSectionHeader(a.out(), "SQLite Hot Backup")
 	filename, ok := a.promptLine(sc, "Backup filename (blank = auto timestamp): ")
 	if !ok {
 		return nil
@@ -237,8 +230,21 @@ func (a *App) formatServiceStatusLine(ctx context.Context, st termStyle) string 
 	return fmt.Sprintf("Service: %s   Autostart: %s", st.statusBadge(state), st.statusBadge(autostart))
 }
 
+func (a *App) menuDoctor(ctx context.Context) error {
+	det := a.detector()
+	report := RunDoctor(ctx, DoctorOptions{
+		ConfigPath:  a.ConfigPath,
+		Runner:      a.runner(),
+		Detector:    &det,
+		AdminClient: a.Client,
+		Now:         a.Now,
+	})
+	WriteDoctorReport(a.out(), report)
+	fmt.Fprintln(a.out())
+	return nil
+}
+
 func (a *App) menuServiceControl(ctx context.Context, sc *bufio.Scanner) error {
-	writeSectionHeader(a.out(), "Service Control & Updates")
 	st := styleFor(a.out())
 	fmt.Fprintln(a.out(), a.formatServiceStatusLine(ctx, st))
 	fmt.Fprintln(a.out())
@@ -270,18 +276,8 @@ func (a *App) menuServiceControl(ctx context.Context, sc *bufio.Scanner) error {
 	case "5":
 		action = "disable"
 	case "6":
-		det := a.detector()
-		report := RunDoctor(ctx, DoctorOptions{
-			ConfigPath:  a.ConfigPath,
-			Runner:      a.runner(),
-			Detector:    &det,
-			AdminClient: a.Client,
-			Now:         a.Now,
-		})
 		fmt.Fprintln(a.out())
-		WriteDoctorReport(a.out(), report)
-		fmt.Fprintln(a.out())
-		return nil
+		return a.menuDoctor(ctx)
 	case "7":
 		return a.menuSelfUpdate(ctx, sc)
 	case "8":

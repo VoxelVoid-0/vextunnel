@@ -16,97 +16,110 @@ import (
 func (a *App) RunMenu(ctx context.Context) error {
 	scanner := bufio.NewScanner(a.in())
 	interactive := isInteractiveIO(a.in(), a.out())
-	showStatus := interactive && runtime.GOOS == "linux"
+	showSystemd := interactive && runtime.GOOS == "linux"
 	for {
 		if ctx.Err() != nil {
 			return nil
 		}
-		a.printMenuHeader(ctx, showStatus)
-		choice, ok := a.promptLine(scanner, "Select option [0-14]: ")
+		clearScreen(a.out(), interactive)
+		snap := a.collectTelemetry(ctx, showSystemd)
+		st := styleFor(a.out())
+		renderDashboard(a.out(), st, termWidth(a.out()), a.Version, snap)
+
+		choice, ok := a.promptLine(scanner, st.boldWhite("Select option: "))
 		if !ok {
 			fmt.Fprintln(a.out())
 			return nil
 		}
 
 		var err error
-		switch choice {
+		switch strings.ToLower(choice) {
 		case "0", "q", "quit", "exit":
 			fmt.Fprintln(a.out(), "Goodbye.")
 			return nil
-		case "1":
+		case "r", "refresh":
+			continue
+		case "d", "doctor":
+			a.enterMenuAction(interactive, "Monitor & Operations", "Doctor Audit")
+			err = a.menuDoctor(ctx)
+		case "s", "sessions":
+			a.enterMenuAction(interactive, "Monitor & Operations", "Server Health & Sessions")
 			err = a.menuHealthAndSessions(ctx)
-		case "2":
-			err = a.menuRecentLogs(ctx)
-		case "3":
+		case "1":
+			a.enterMenuAction(interactive, "Users", "List Users")
 			err = a.menuListUsers(ctx)
-		case "4":
+		case "2":
+			a.enterMenuAction(interactive, "Users", "Create User")
 			err = a.menuCreateUser(ctx, scanner)
-		case "5":
+		case "3":
+			a.enterMenuAction(interactive, "Users", "View User Details")
 			err = a.menuUserDetail(ctx, scanner)
-		case "6":
+		case "4":
+			a.enterMenuAction(interactive, "Users", "Update User")
 			err = a.menuUpdateUser(ctx, scanner)
-		case "7":
+		case "5":
+			a.enterMenuAction(interactive, "Users", "Lock / Unlock User")
 			err = a.menuLockUnlock(ctx, scanner)
-		case "8":
+		case "6":
+			a.enterMenuAction(interactive, "Users", "Reset Quota")
 			err = a.menuResetQuota(ctx, scanner)
-		case "9":
+		case "7":
+			a.enterMenuAction(interactive, "Users", "Kick Sessions")
 			err = a.menuKickUser(ctx, scanner)
-		case "10":
+		case "8":
+			a.enterMenuAction(interactive, "Users", "Delete User")
 			err = a.menuDeleteUser(ctx, scanner)
+		case "9":
+			a.enterMenuAction(interactive, "Monitor & Operations", "Server Health & Sessions")
+			err = a.menuHealthAndSessions(ctx)
+		case "10":
+			a.enterMenuAction(interactive, "Monitor & Operations", "Recent Daemon Logs")
+			err = a.menuRecentLogs(ctx)
 		case "11":
+			a.enterMenuAction(interactive, "Monitor & Operations", "Daily Usage & Audit Logs")
 			err = a.menuUsageAndAudit(ctx, scanner)
 		case "12":
+			a.enterMenuAction(interactive, "Monitor & Operations", "SQLite Hot Backup")
 			err = a.menuBackup(ctx, scanner)
 		case "13":
+			a.enterMenuAction(interactive, "Monitor & Operations", "Service Control & Updates")
 			err = a.menuServiceControl(ctx, scanner)
 		case "14":
+			a.enterMenuAction(interactive, "Monitor & Operations", "System Ops (BBR / FW / F2B)")
 			err = a.menuSysops(ctx, scanner)
 		default:
-			fmt.Fprintf(a.out(), "Invalid choice %q. Please choose 0-14.\n", choice)
+			fmt.Fprintf(a.out(), "Invalid choice %q. Please choose 0-14 or r/d/s/q.\n", choice)
+			if interactive && !a.pauseForReturn(scanner, st) {
+				return nil
+			}
 			continue
 		}
 		if err != nil {
 			fmt.Fprintf(a.out(), "Error: %v\n", err)
 		}
-		if interactive {
-			st := styleFor(a.out())
-			fmt.Fprintf(a.out(), "\n%s", st.dim("Press Enter to return to menu..."))
-			if !scanner.Scan() {
-				fmt.Fprintln(a.out())
-				return nil
-			}
+		if interactive && !a.pauseForReturn(scanner, st) {
+			return nil
 		}
 	}
 }
 
-func (a *App) printMenuHeader(ctx context.Context, showStatus bool) {
+func (a *App) enterMenuAction(interactive bool, section, action string) {
 	out := a.out()
+	clearScreen(out, interactive)
 	st := styleFor(out)
 	fmt.Fprintln(out)
-	fmt.Fprintln(out, st.title("=== VexTunnel v2 Admin CLI ==="))
-	fmt.Fprintln(out, st.divider())
-	fmt.Fprintln(out, st.section("Monitor:"))
-	fmt.Fprintln(out, "   1. Server Health & Active Sessions")
-	fmt.Fprintln(out, "   2. Recent Daemon Logs")
-	fmt.Fprintln(out, st.section("Users:"))
-	fmt.Fprintln(out, "   3. List Users")
-	fmt.Fprintln(out, "   4. Create User")
-	fmt.Fprintln(out, "   5. View User Details")
-	fmt.Fprintln(out, "   6. Update User")
-	fmt.Fprintln(out, "   7. Lock / Unlock User")
-	fmt.Fprintln(out, "   8. Reset Quota")
-	fmt.Fprintln(out, "   9. Kick Sessions")
-	fmt.Fprintln(out, "  10. Delete User")
-	fmt.Fprintln(out, st.section("Operations:"))
-	fmt.Fprintln(out, "  11. Daily Usage & Audit Logs")
-	fmt.Fprintln(out, "  12. SQLite Hot Backup")
-	fmt.Fprintln(out, "  13. Service Control & Updates (Start / Stop / Restart / Doctor / Update)")
-	fmt.Fprintln(out, "  14. System Operations (Tuning / Firewall / Fail2ban)")
-	fmt.Fprintln(out, st.divider())
-	if showStatus {
-		fmt.Fprintln(out, a.formatServiceStatusLine(ctx, st))
+	fmt.Fprintln(out, st.breadcrumb("VexTunnel", section, action))
+	fmt.Fprintln(out, st.rule(dashboardBoxWidth(termWidth(out))))
+	fmt.Fprintln(out)
+}
+
+func (a *App) pauseForReturn(sc *bufio.Scanner, st termStyle) bool {
+	fmt.Fprintf(a.out(), "\n%s", st.dim("Press Enter to return to menu..."))
+	if !sc.Scan() {
+		fmt.Fprintln(a.out())
+		return false
 	}
-	fmt.Fprintln(out, "   0. Exit")
+	return true
 }
 
 func (a *App) promptLine(sc *bufio.Scanner, prompt string) (string, bool) {
@@ -118,7 +131,6 @@ func (a *App) promptLine(sc *bufio.Scanner, prompt string) (string, bool) {
 }
 
 func (a *App) menuHealthAndSessions(ctx context.Context) error {
-	writeSectionHeader(a.out(), "Server Health & Active Sessions")
 	client, err := a.requireClient()
 	if err != nil {
 		return err
@@ -139,7 +151,6 @@ func (a *App) menuHealthAndSessions(ctx context.Context) error {
 }
 
 func (a *App) menuRecentLogs(ctx context.Context) error {
-	writeSectionHeader(a.out(), "Recent Daemon Logs")
 	client, err := a.requireClient()
 	if err != nil {
 		return err
@@ -154,7 +165,6 @@ func (a *App) menuRecentLogs(ctx context.Context) error {
 }
 
 func (a *App) menuListUsers(ctx context.Context) error {
-	writeSectionHeader(a.out(), "Users")
 	client, err := a.requireClient()
 	if err != nil {
 		return err
@@ -163,13 +173,12 @@ func (a *App) menuListUsers(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	WriteUsersTable(a.out(), a.Config, users, a.now())
+	WriteUsersTableTUI(a.out(), a.Config, users, a.now())
 	fmt.Fprintln(a.out())
 	return nil
 }
 
 func (a *App) menuCreateUser(ctx context.Context, sc *bufio.Scanner) error {
-	writeSectionHeader(a.out(), "Create User")
 	username, ok := a.promptLine(sc, "Username: ")
 	if !ok || username == "" {
 		return fmt.Errorf("username is required")
@@ -252,7 +261,6 @@ func (a *App) menuCreateUser(ctx context.Context, sc *bufio.Scanner) error {
 }
 
 func (a *App) menuUserDetail(ctx context.Context, sc *bufio.Scanner) error {
-	writeSectionHeader(a.out(), "User Details")
 	username, ok := a.promptLine(sc, "Username: ")
 	if !ok || username == "" {
 		return fmt.Errorf("username is required")

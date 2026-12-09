@@ -237,28 +237,28 @@ func TestCLIInteractiveMenuFlows(t *testing.T) {
 	ctx := context.Background()
 
 	// Piped menu sequence:
-	// 4 -> create bob (auto password, 5 GB, 15 days, 2 devices, note)
-	// 3 -> list users
-	// 5 -> view bob details
-	// 6 -> update bob with all blank fields (No changes made.)
-	// 7 -> lock bob
-	// 8 -> reset quota bob
-	// 2 -> recent daemon logs
+	// 2 -> create bob (auto password, 5 GB, 15 days, 2 devices, note)
+	// 1 -> list users
+	// 3 -> view bob details
+	// 4 -> update bob with all blank fields (No changes made.)
+	// 5 -> lock bob
+	// 6 -> reset quota bob
+	// 10 -> recent daemon logs
 	// 12 -> auto backup
 	// 99 -> invalid choice
-	// 10 -> delete bob (confirm y)
+	// 8 -> delete bob (confirm y)
 	// 0 -> exit
 	script := strings.Join([]string{
-		"4", "bob", "", "5", "15", "2", "phone",
-		"3",
-		"5", "bob",
-		"6", "bob", "", "", "", "", "",
-		"7", "bob", "lock",
-		"8", "bob",
-		"2",
+		"2", "bob", "", "5", "15", "2", "phone",
+		"1",
+		"3", "bob",
+		"4", "bob", "", "", "", "", "",
+		"5", "bob", "lock",
+		"6", "bob",
+		"10",
 		"12", "",
 		"99",
-		"10", "bob", "y",
+		"8", "bob", "y",
 		"0", "",
 	}, "\n")
 
@@ -277,11 +277,12 @@ func TestCLIInteractiveMenuFlows(t *testing.T) {
 
 	got := out.String()
 	for _, want := range []string{
-		"=== VexTunnel v2 Admin CLI ===",
-		"Monitor:",
-		"Users:",
-		"Operations:",
-		"------------------------",
+		"VEXTUNNEL",
+		"[ USERS ]",
+		"[ MONITOR & OPERATIONS ]",
+		"Quick: [r] Refresh",
+		"VexTunnel › Users › List Users",
+		"● Active",
 		"Generated Password",
 		"bob",
 		"No changes made.",
@@ -289,7 +290,7 @@ func TestCLIInteractiveMenuFlows(t *testing.T) {
 		"Quota reset for bob",
 		"daemon started",
 		"Backup created:",
-		`Invalid choice "99". Please choose 0-14.`,
+		`Invalid choice "99". Please choose 0-14 or r/d/s/q.`,
 		"Deleted user bob",
 		"Goodbye.",
 	} {

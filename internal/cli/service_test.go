@@ -60,8 +60,8 @@ func TestCLIServiceControlMenuWithMockRunner(t *testing.T) {
 	}
 	got := out.String()
 	for _, want := range []string{
-		"Service Control & Updates (Start / Stop / Restart / Doctor / Update)",
-		"Service Control & Updates",
+		"13) Service Control & Updates",
+		"VexTunnel › Monitor & Operations › Service Control & Updates",
 		"Service: inactive   Autostart: disabled",
 		"Executed: systemctl start vextunnel.service",
 		"Executed: systemctl restart vextunnel.service",
