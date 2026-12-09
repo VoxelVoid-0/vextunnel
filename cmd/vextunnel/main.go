@@ -15,9 +15,13 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/VoxelVoid-0/vextunnel/internal/accounting"
 	"github.com/VoxelVoid-0/vextunnel/internal/config"
 	"github.com/VoxelVoid-0/vextunnel/internal/ingress"
+	"github.com/VoxelVoid-0/vextunnel/internal/router"
+	"github.com/VoxelVoid-0/vextunnel/internal/security"
 	"github.com/VoxelVoid-0/vextunnel/internal/sshserver"
+	"github.com/VoxelVoid-0/vextunnel/internal/store"
 	"github.com/VoxelVoid-0/vextunnel/internal/udpgw"
 )
 
@@ -113,6 +117,52 @@ func runServeWithContext(ctx context.Context, args []string, stderr io.Writer) i
 	}
 
 	var (
+		st      *store.Store
+		acctMgr *accounting.Manager
+		auth    sshserver.Authenticator
+	)
+	if cfg.DBPath != "" {
+		st, err = store.Open(ctx, cfg.DBPath)
+		if err != nil {
+			logger.Error("failed to open sqlite store", "db_path", cfg.DBPath, "err", err)
+			return exitFailed
+		}
+		defer func() {
+			shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer shutdownCancel()
+			if acctMgr != nil {
+				if err := acctMgr.Shutdown(shutdownCtx); err != nil {
+					logger.Error("failed to flush accounting on shutdown", "err", err)
+				}
+			}
+			if err := st.Close(); err != nil {
+				logger.Error("failed to close sqlite store", "err", err)
+			}
+		}()
+
+		acctMgr = accounting.NewManager(accounting.Options{
+			Store:            st,
+			FlushInterval:    time.Duration(cfg.AccountingFlushSec) * time.Second,
+			MultiLoginPolicy: accounting.PolicyStrictReject,
+			Logger:           logger,
+		})
+		acctMgr.Start(ctx)
+		auth = sshserver.NewSQLiteAuthenticator(st, acctMgr)
+		logger.Info("sqlite user store enabled", "db_path", cfg.DBPath, "flush_sec", cfg.AccountingFlushSec)
+	} else {
+		auth = sshserver.NewStaticAuthenticator(cfg.Users)
+		logger.Warn("db_path is empty, using static config users fallback")
+	}
+
+	rateLimiter := security.NewAuthRateLimiter(
+		cfg.AuthMaxFailures,
+		time.Duration(cfg.AuthBanSec)*time.Second,
+	)
+	rtr := router.New(router.Options{
+		BlockTorrent: cfg.BlockTorrent,
+	})
+
+	var (
 		udpgwPort    uint16
 		udpgwHandler sshserver.UDPGWHandler
 	)
@@ -122,6 +172,7 @@ func runServeWithContext(ctx context.Context, args []string, stderr io.Writer) i
 			MaxConnsPerClient: cfg.UDPGWMaxConnsPerClient,
 			IdleTimeout:       time.Duration(cfg.UDPGWIdleTimeoutSec) * time.Second,
 			DNSTimeout:        time.Duration(cfg.UDPGWDNSTimeoutSec) * time.Second,
+			ValidateTarget:    rtr.ValidateUDPTarget,
 			Logger:            logger,
 		})
 		logger.Info("embedded udpgw enabled", "port", udpgwPort, "max_conns", cfg.UDPGWMaxConnsPerClient)
@@ -129,7 +180,11 @@ func runServeWithContext(ctx context.Context, args []string, stderr io.Writer) i
 
 	sshSrv, err := sshserver.New(sshserver.Options{
 		HostKeyDir:      cfg.HostKeyDir,
-		Authenticator:   sshserver.NewStaticAuthenticator(cfg.Users),
+		Authenticator:   auth,
+		AuthRateLimiter: rateLimiter,
+		Accounting:      acctMgr,
+		Router:          rtr,
+		BlockTorrent:    cfg.BlockTorrent,
 		UDPGWPort:       udpgwPort,
 		UDPGWHandler:    udpgwHandler,
 		LegacySSHCompat: cfg.LegacySSHCompat,

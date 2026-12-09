@@ -17,6 +17,14 @@ const (
 	ModeDirectSSH = "direct_ssh"
 
 	defaultHostKeyDir = "/var/lib/vextunnel/hostkeys"
+	defaultDBPath     = "/var/lib/vextunnel/vextunnel.db"
+
+	defaultAccountingFlushSec = 15
+	defaultAuthMaxFailures    = 10
+	defaultAuthBanSec         = 300
+	maxAccountingFlushSec     = 3600
+	maxAuthFailures           = 1000
+	maxAuthBanSec             = 86400
 
 	defaultUDPGWPort              = 7300
 	defaultUDPGWMaxConnsPerClient = 512
@@ -48,6 +56,11 @@ type Config struct {
 	LegacySSHCompat        bool              `json:"legacy_ssh_compat"`
 	HostKeyDir             string            `json:"hostkey_dir"`
 	Users                  map[string]string `json:"users"`
+	DBPath                 string            `json:"db_path"`
+	AccountingFlushSec     int               `json:"accounting_flush_sec"`
+	AuthMaxFailures        int               `json:"auth_max_failures"`
+	AuthBanSec             int               `json:"auth_ban_sec"`
+	BlockTorrent           bool              `json:"block_torrent"`
 	UDPGWEnabled           bool              `json:"udpgw_enabled"`
 	UDPGWPort              int               `json:"udpgw_port"`
 	UDPGWMaxConnsPerClient int               `json:"udpgw_max_conns_per_client"`
@@ -70,6 +83,11 @@ func Default() Config {
 		LegacySSHCompat:        false,
 		HostKeyDir:             defaultHostKeyDir,
 		Users:                  map[string]string{},
+		DBPath:                 defaultDBPath,
+		AccountingFlushSec:     defaultAccountingFlushSec,
+		AuthMaxFailures:        defaultAuthMaxFailures,
+		AuthBanSec:             defaultAuthBanSec,
+		BlockTorrent:           true,
 		UDPGWEnabled:           true,
 		UDPGWPort:              defaultUDPGWPort,
 		UDPGWMaxConnsPerClient: defaultUDPGWMaxConnsPerClient,
@@ -134,8 +152,27 @@ func (c Config) Validate() error {
 			return fmt.Errorf("%w: password for user %q must not be empty", ErrInvalidConfig, user)
 		}
 	}
+	if err := c.validatePhase3(); err != nil {
+		return err
+	}
 	if err := c.validateUDPGW(); err != nil {
 		return err
+	}
+	return nil
+}
+
+func (c Config) validatePhase3() error {
+	if c.DBPath != "" && strings.TrimSpace(c.DBPath) == "" {
+		return fmt.Errorf("%w: db_path must not be whitespace", ErrInvalidConfig)
+	}
+	if c.AccountingFlushSec < 1 || c.AccountingFlushSec > maxAccountingFlushSec {
+		return fmt.Errorf("%w: accounting_flush_sec %d must be between 1 and %d", ErrInvalidConfig, c.AccountingFlushSec, maxAccountingFlushSec)
+	}
+	if c.AuthMaxFailures < 1 || c.AuthMaxFailures > maxAuthFailures {
+		return fmt.Errorf("%w: auth_max_failures %d must be between 1 and %d", ErrInvalidConfig, c.AuthMaxFailures, maxAuthFailures)
+	}
+	if c.AuthBanSec < 1 || c.AuthBanSec > maxAuthBanSec {
+		return fmt.Errorf("%w: auth_ban_sec %d must be between 1 and %d", ErrInvalidConfig, c.AuthBanSec, maxAuthBanSec)
 	}
 	return nil
 }

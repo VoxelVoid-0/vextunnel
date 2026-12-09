@@ -17,6 +17,8 @@ var (
 	ErrBlockedAddress = errors.New("security: blocked target IP address")
 	// ErrBlockedPort indicates the target TCP port is blocked by anti-abuse policy.
 	ErrBlockedPort = errors.New("security: blocked target port")
+	// ErrBlockedTorrent indicates BitTorrent/P2P traffic was blocked by policy.
+	ErrBlockedTorrent = errors.New("security: blocked torrent/p2p traffic")
 	// ErrInvalidTarget indicates an invalid network, host, or port specification.
 	ErrInvalidTarget = errors.New("security: invalid target address")
 )
@@ -88,6 +90,12 @@ func IsBlockedUDPPort(port uint16) bool {
 	}
 }
 
+// IsTorrentPort reports whether port is a classic BitTorrent/P2P port
+// (6881-6889 or tracker port 6969).
+func IsTorrentPort(port uint16) bool {
+	return (port >= 6881 && port <= 6889) || port == 6969
+}
+
 // ValidateUDPTarget performs a zero-allocation IPv4 SSRF and anti-abuse port
 // check for an outbound UDPGW datagram destination.
 func ValidateUDPTarget(ip netip.Addr, port uint16) error {
@@ -95,6 +103,18 @@ func ValidateUDPTarget(ip netip.Addr, port uint16) error {
 		return ErrBlockedAddress
 	}
 	if IsBlockedUDPPort(port) {
+		return ErrBlockedPort
+	}
+	return nil
+}
+
+// ValidateUDPTargetWithPolicy performs a zero-allocation IPv4 SSRF, anti-abuse
+// port, and optional BitTorrent port check for an outbound UDPGW destination.
+func ValidateUDPTargetWithPolicy(ip netip.Addr, port uint16, blockTorrent bool) error {
+	if err := ValidateUDPTarget(ip, port); err != nil {
+		return err
+	}
+	if blockTorrent && IsTorrentPort(port) {
 		return ErrBlockedPort
 	}
 	return nil

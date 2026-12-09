@@ -3,19 +3,15 @@ package sshserver
 import (
 	"context"
 	"errors"
-	"io"
 	"net"
 	"strconv"
 	"strings"
 	"sync"
-	"time"
 
 	"golang.org/x/crypto/ssh"
 
 	"github.com/VoxelVoid-0/vextunnel/internal/security"
 )
-
-const relayBufferSize = 32 * 1024
 
 type directTCPIPExtra struct {
 	DestAddr   string
@@ -42,7 +38,7 @@ func (s *Server) handleDirectTCPIP(ctx context.Context, newCh ssh.NewChannel) {
 
 	target := net.JoinHostPort(extra.DestAddr, strconv.FormatUint(uint64(extra.DestPort), 10))
 	dialCtx, dialCancel := context.WithTimeout(ctx, s.dialTimeout)
-	targetConn, err := s.dialer.DialContext(dialCtx, "tcp4", target)
+	targetConn, err := s.router.DialContext(dialCtx, "tcp4", target)
 	dialCancel()
 	if err != nil {
 		reason := ssh.ConnectionFailed
@@ -59,15 +55,6 @@ func (s *Server) handleDirectTCPIP(ctx context.Context, newCh ssh.NewChannel) {
 		return
 	}
 
-	relayCtx, relayCancel := context.WithCancel(ctx)
-	defer relayCancel()
-
-	stopClose := context.AfterFunc(relayCtx, func() {
-		_ = ch.Close()
-		_ = targetConn.Close()
-	})
-	defer stopClose()
-
 	var wg sync.WaitGroup
 	wg.Add(1)
 	go func() {
@@ -75,62 +62,13 @@ func (s *Server) handleDirectTCPIP(ctx context.Context, newCh ssh.NewChannel) {
 		rejectAllChannelRequests(chReqs)
 	}()
 
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		s.copyStream(targetConn, ch, nil)
-		closeWriteConn(targetConn)
-	}()
-
-	s.copyStream(ch, targetConn, targetConn)
-	_ = ch.CloseWrite()
-
-	// Wait for the uplink copy to finish before tearing down both endpoints,
-	// or rely on relayCtx cancellation when the parent SSH session ends.
+	if err := s.router.Relay(ctx, ch, targetConn); errors.Is(err, security.ErrBlockedTorrent) {
+		s.logger.Warn("blocked p2p/bittorrent stream on direct-tcpip",
+			"event", "torrent_blocked",
+			"target", target,
+		)
+	}
 	wg.Wait()
-	_ = ch.Close()
-	_ = targetConn.Close()
-}
-
-func (s *Server) copyStream(dst io.Writer, src io.Reader, readDeadlineTarget net.Conn) {
-	bufPtr := s.bufPool.Get().(*[]byte)
-	defer s.bufPool.Put(bufPtr)
-	buf := *bufPtr
-
-	for {
-		if readDeadlineTarget != nil && s.idleTimeout > 0 {
-			_ = readDeadlineTarget.SetReadDeadline(time.Now().Add(s.idleTimeout))
-		}
-		nr, rerr := src.Read(buf)
-		if nr > 0 {
-			if err := writeFull(dst, buf[:nr]); err != nil {
-				return
-			}
-		}
-		if rerr != nil {
-			return
-		}
-	}
-}
-
-func writeFull(w io.Writer, data []byte) error {
-	for len(data) > 0 {
-		nw, err := w.Write(data)
-		if err != nil {
-			return err
-		}
-		if nw <= 0 {
-			return io.ErrShortWrite
-		}
-		data = data[nw:]
-	}
-	return nil
-}
-
-func closeWriteConn(conn net.Conn) {
-	if cw, ok := conn.(interface{ CloseWrite() error }); ok {
-		_ = cw.CloseWrite()
-	}
 }
 
 func rejectAllChannelRequests(reqs <-chan *ssh.Request) {
@@ -173,5 +111,6 @@ func (s *Server) handleUDPGWChannel(ctx context.Context, newCh ssh.NewChannel) {
 func isPolicyError(err error) bool {
 	return errors.Is(err, security.ErrBlockedAddress) ||
 		errors.Is(err, security.ErrBlockedPort) ||
+		errors.Is(err, security.ErrBlockedTorrent) ||
 		errors.Is(err, security.ErrInvalidTarget)
 }

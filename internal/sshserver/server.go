@@ -12,6 +12,8 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/VoxelVoid-0/vextunnel/internal/accounting"
+	"github.com/VoxelVoid-0/vextunnel/internal/router"
 	"github.com/VoxelVoid-0/vextunnel/internal/security"
 )
 
@@ -68,7 +70,11 @@ type Options struct {
 	HostKeyDir         string
 	HostKeys           []ssh.Signer
 	Authenticator      Authenticator
+	AuthRateLimiter    *security.AuthRateLimiter
+	Accounting         *accounting.Manager
+	Router             *router.Router
 	Dialer             Dialer
+	BlockTorrent       bool
 	UDPGWPort          uint16
 	UDPGWHandler       UDPGWHandler
 	LegacySSHCompat    bool
@@ -76,24 +82,30 @@ type Options struct {
 	HandshakeTimeout   time.Duration
 	DialTimeout        time.Duration
 	IdleTimeout        time.Duration
+	KeepaliveInterval  time.Duration
+	KeepaliveTimeout   time.Duration
+	KeepaliveMaxMissed int
 	Logger             *slog.Logger
 }
 
 // Server terminates virtual SSH-2 connections with zero shell/SFTP/reverse-tunnel
-// support and forwards direct-tcpip channels via an SSRF-guarded Dialer.
+// support and forwards direct-tcpip channels via an SSRF- and policy-guarded Router.
 type Server struct {
-	hostKeys         []ssh.Signer
-	auth             Authenticator
-	dialer           Dialer
-	udpgwPort        uint16
-	udpgwHandler     UDPGWHandler
-	sshAlgConfig     ssh.Config
-	maxChannels      int
-	handshakeTimeout time.Duration
-	dialTimeout      time.Duration
-	idleTimeout      time.Duration
-	logger           *slog.Logger
-	bufPool          sync.Pool
+	hostKeys          []ssh.Signer
+	auth              Authenticator
+	rateLimiter       *security.AuthRateLimiter
+	accounting        *accounting.Manager
+	router            *router.Router
+	udpgwPort         uint16
+	udpgwHandler      UDPGWHandler
+	sshAlgConfig      ssh.Config
+	maxChannels       int
+	handshakeTimeout  time.Duration
+	dialTimeout       time.Duration
+	keepaliveInterval time.Duration
+	keepaliveTimeout  time.Duration
+	keepaliveMissed   int
+	logger            *slog.Logger
 }
 
 // New initializes a virtual SSH-2 Server and ensures host keys exist.
@@ -114,10 +126,6 @@ func New(opts Options) (*Server, error) {
 		}
 	}
 
-	dialer := opts.Dialer
-	if dialer == nil {
-		dialer = security.NewSafeDialer(defaultDialTimeout)
-	}
 	maxChannels := opts.MaxChannelsPerConn
 	if maxChannels <= 0 {
 		maxChannels = defaultMaxChannelsPerConn
@@ -134,29 +142,48 @@ func New(opts Options) (*Server, error) {
 	if idleTimeout <= 0 {
 		idleTimeout = defaultIdleTimeout
 	}
+	rtr := opts.Router
+	if rtr == nil {
+		rtr = router.New(router.Options{
+			Dialer:       opts.Dialer,
+			DialTimeout:  dialTimeout,
+			IdleTimeout:  idleTimeout,
+			BlockTorrent: opts.BlockTorrent,
+		})
+	}
+	kaInterval := opts.KeepaliveInterval
+	if kaInterval == 0 {
+		kaInterval = defaultKeepaliveInterval
+	}
+	kaTimeout := opts.KeepaliveTimeout
+	if kaTimeout <= 0 {
+		kaTimeout = defaultKeepaliveTimeout
+	}
+	kaMissed := opts.KeepaliveMaxMissed
+	if kaMissed <= 0 {
+		kaMissed = defaultKeepaliveMaxMissed
+	}
 	logger := opts.Logger
 	if logger == nil {
 		logger = slog.Default()
 	}
 
 	return &Server{
-		hostKeys:         keys,
-		auth:             opts.Authenticator,
-		dialer:           dialer,
-		udpgwPort:        opts.UDPGWPort,
-		udpgwHandler:     opts.UDPGWHandler,
-		sshAlgConfig:     buildSSHConfig(opts.LegacySSHCompat),
-		maxChannels:      maxChannels,
-		handshakeTimeout: handshakeTimeout,
-		dialTimeout:      dialTimeout,
-		idleTimeout:      idleTimeout,
-		logger:           logger,
-		bufPool: sync.Pool{
-			New: func() any {
-				b := make([]byte, relayBufferSize)
-				return &b
-			},
-		},
+		hostKeys:          keys,
+		auth:              opts.Authenticator,
+		rateLimiter:       opts.AuthRateLimiter,
+		accounting:        opts.Accounting,
+		router:            rtr,
+		udpgwPort:         opts.UDPGWPort,
+		udpgwHandler:      opts.UDPGWHandler,
+		sshAlgConfig:      buildSSHConfig(opts.LegacySSHCompat),
+		maxChannels:       maxChannels,
+		handshakeTimeout:  handshakeTimeout,
+		dialTimeout:       dialTimeout,
+		keepaliveInterval: kaInterval,
+		keepaliveTimeout:  kaTimeout,
+		keepaliveMissed:   kaMissed,
+		logger:            logger,
 	}, nil
 }
 
@@ -185,58 +212,33 @@ func buildSSHConfig(legacyCompat bool) ssh.Config {
 	}
 }
 
-func (s *Server) serverConfigFor(clientIP netip.Addr) *ssh.ServerConfig {
-	cfg := &ssh.ServerConfig{
-		Config:        s.sshAlgConfig,
-		ServerVersion: defaultServerVersion,
-		MaxAuthTries:  defaultMaxAuthTries,
-		NoClientAuth:  false,
-		PasswordCallback: func(meta ssh.ConnMetadata, password []byte) (*ssh.Permissions, error) {
-			if err := s.auth.Authenticate(meta.User(), password, clientIP); err != nil {
-				s.logger.Warn("ssh auth failed",
-					"event", "ssh_auth_failed",
-					"ip", clientIP.String(),
-					"username", meta.User(),
-				)
-				return nil, err
-			}
-			s.logger.Info("ssh auth succeeded",
-				"event", "ssh_auth_succeeded",
-				"ip", clientIP.String(),
-				"username", meta.User(),
-			)
-			return &ssh.Permissions{
-				Extensions: map[string]string{
-					"username":  meta.User(),
-					"client_ip": clientIP.String(),
-				},
-			}, nil
-		},
-	}
-	for _, key := range s.hostKeys {
-		cfg.AddHostKey(key)
-	}
-	return cfg
-}
-
 // HandleConn performs the SSH-2 handshake and serves direct-tcpip channels
 // until the connection closes or ctx is cancelled.
 func (s *Server) HandleConn(ctx context.Context, conn net.Conn, clientIP netip.Addr) {
 	connCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	stopClose := context.AfterFunc(connCtx, func() {
-		_ = conn.Close()
-	})
+	closeRaw := func() { _ = conn.Close() }
+	stopClose := context.AfterFunc(connCtx, closeRaw)
 	defer stopClose()
 
-	_ = conn.SetDeadline(time.Now().Add(s.handshakeTimeout))
-	sshConn, chans, reqs, err := ssh.NewServerConn(conn, s.serverConfigFor(clientIP))
+	countedConn := accounting.NewCountingConn(conn)
+	defer func() {
+		if sess := countedConn.Session(); sess != nil && s.accounting != nil {
+			s.accounting.UnregisterSession(sess)
+		}
+	}()
+
+	_ = countedConn.SetDeadline(time.Now().Add(s.handshakeTimeout))
+	sshConn, chans, reqs, err := ssh.NewServerConn(
+		countedConn,
+		s.serverConfigFor(clientIP, cancel, closeRaw, countedConn),
+	)
 	if err != nil {
 		s.logger.Debug("ssh handshake failed", "ip", clientIP.String(), "err", err)
 		return
 	}
-	_ = conn.SetDeadline(time.Time{})
+	_ = countedConn.SetDeadline(time.Time{})
 	defer func() {
 		_ = sshConn.Close()
 	}()
@@ -247,6 +249,14 @@ func (s *Server) HandleConn(ctx context.Context, conn net.Conn, clientIP netip.A
 		defer wg.Done()
 		rejectAllGlobalRequests(reqs)
 	}()
+
+	if s.keepaliveInterval > 0 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			keepaliveLoop(connCtx, cancel, sshConn, s.keepaliveInterval, s.keepaliveTimeout, s.keepaliveMissed, s.logger)
+		}()
+	}
 
 	sem := make(chan struct{}, s.maxChannels)
 	for newCh := range chans {
