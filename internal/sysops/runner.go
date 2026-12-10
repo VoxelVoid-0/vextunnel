@@ -14,7 +14,10 @@ import (
 	"time"
 )
 
-const defaultCommandTimeout = 5 * time.Second
+const (
+	defaultCommandTimeout = 5 * time.Second
+	longCommandTimeout    = 90 * time.Second
+)
 
 var (
 	// ErrCommandNotAllowed indicates an attempt to run a binary outside the fixed allowlist.
@@ -35,6 +38,8 @@ var (
 		"systemctl":       {},
 		"fail2ban-client": {},
 		"ss":              {},
+		"certbot":         {},
+		"cloudflared":     {},
 	}
 
 	ifaceRe     = regexp.MustCompile(`^[A-Za-z0-9_.:-]{1,15}$`)
@@ -63,12 +68,20 @@ func (r ExecRunner) Run(ctx context.Context, name string, args ...string) ([]byt
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	timeout := r.Timeout
-	if timeout <= 0 {
-		timeout = defaultCommandTimeout
+	runCtx := ctx
+	var cancel context.CancelFunc
+	if r.Timeout > 0 {
+		runCtx, cancel = context.WithTimeout(ctx, r.Timeout)
+	} else if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+		timeout := defaultCommandTimeout
+		if name == "certbot" || name == "cloudflared" {
+			timeout = longCommandTimeout
+		}
+		runCtx, cancel = context.WithTimeout(ctx, timeout)
 	}
-	runCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
+	if cancel != nil {
+		defer cancel()
+	}
 
 	cmd := exec.CommandContext(runCtx, name, args...)
 	out, err := cmd.CombinedOutput()
@@ -76,13 +89,38 @@ func (r ExecRunner) Run(ctx context.Context, name string, args ...string) ([]byt
 		if errors.Is(err, exec.ErrNotFound) {
 			return out, fmt.Errorf("%w: %s: %w", ErrCommandNotFound, name, err)
 		}
+		safeArgs := redactCommandArgs(name, args)
 		trimmed := strings.TrimSpace(string(out))
 		if trimmed != "" {
-			return out, fmt.Errorf("sysops: run %s %v: %w (%s)", name, args, err, trimmed)
+			return out, fmt.Errorf("sysops: run %s %v: %w (%s)", name, safeArgs, err, trimmed)
 		}
-		return out, fmt.Errorf("sysops: run %s %v: %w", name, args, err)
+		return out, fmt.Errorf("sysops: run %s %v: %w", name, safeArgs, err)
 	}
 	return out, nil
+}
+
+func redactCommandArgs(name string, args []string) []string {
+	if name != "cloudflared" || len(args) == 0 {
+		return args
+	}
+	cp := append([]string(nil), args...)
+	for i := 0; i < len(cp); i++ {
+		arg := cp[i]
+		if arg == "install" && i+1 < len(cp) {
+			cp[i+1] = "[REDACTED]"
+			i++
+			continue
+		}
+		if arg == "--token" && i+1 < len(cp) {
+			cp[i+1] = "[REDACTED]"
+			i++
+			continue
+		}
+		if strings.HasPrefix(arg, "--token=") {
+			cp[i] = "--token=[REDACTED]"
+		}
+	}
+	return cp
 }
 
 func isCommandNotFound(err error) bool {
@@ -125,8 +163,12 @@ func ValidateRTT(rtt string) error {
 }
 
 func writeFileAtomic(path string, data []byte, mode fs.FileMode) error {
+	return writeFileAtomicOwned(path, data, mode, 0o755, false)
+}
+
+func writeFileAtomicOwned(path string, data []byte, mode, dirMode fs.FileMode, chownVexGroup bool) error {
 	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, dirMode); err != nil {
 		return fmt.Errorf("sysops: create dir %q: %w", dir, err)
 	}
 	tmp, err := os.CreateTemp(dir, ".vextunnel-tmp-*")
@@ -151,6 +193,9 @@ func writeFileAtomic(path string, data []byte, mode fs.FileMode) error {
 	}
 	if err := tmp.Close(); err != nil {
 		return fmt.Errorf("sysops: close temp file %q: %w", tmpName, err)
+	}
+	if chownVexGroup {
+		_ = chownGroupVexTunnel(tmpName)
 	}
 	if err := os.Rename(tmpName, path); err != nil {
 		return fmt.Errorf("sysops: rename %q to %q: %w", tmpName, path, err)

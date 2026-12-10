@@ -88,6 +88,10 @@ func TestDashboardResponsiveLayoutAndBoxAlignment(t *testing.T) {
 				}
 			}
 
+			if !strings.Contains(out, "15)") || !strings.Contains(out, "Domain, SSL & Access Setup") {
+				t.Fatalf("dashboard missing option 15:\n%s", out)
+			}
+
 			for _, line := range lines {
 				if vl := visibleLen(line); vl > tc.width {
 					t.Fatalf("line exceeds width=%d (visible=%d): %q", tc.width, vl, line)

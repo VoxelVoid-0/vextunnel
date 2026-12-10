@@ -87,8 +87,11 @@ func (a *App) RunMenu(ctx context.Context) error {
 		case "14":
 			a.enterMenuAction(interactive, "Monitor & Operations", "System Ops (BBR / FW / F2B)")
 			err = a.menuSysops(ctx, scanner)
+		case "15":
+			a.enterMenuAction(interactive, "Monitor & Operations", "Domain, SSL & Access Setup")
+			err = a.menuAccessSetup(ctx, scanner)
 		default:
-			fmt.Fprintf(a.out(), "Invalid choice %q. Please choose 0-14 or r/d/s/q.\n", choice)
+			fmt.Fprintf(a.out(), "Invalid choice %q. Please choose 0-15 or r/d/s/q.\n", choice)
 			if interactive && !a.pauseForReturn(scanner, st) {
 				return nil
 			}

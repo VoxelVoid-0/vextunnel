@@ -478,6 +478,7 @@ VexTunnel v2 installation complete!
 Next steps:
   1. Launch the interactive admin CLI (manage users, service control, tuning, firewall, fail2ban):
        sudo vex
+     Tip: Choose Option 15 (Domain, SSL & Access Setup) to enable public HTTPS Sub Links & WSS.
 
   2. Run the built-in environment & security audit:
        sudo vextunnel doctor

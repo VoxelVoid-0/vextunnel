@@ -21,7 +21,7 @@ VexTunnel v2 replaces fragile OS-user + `iptables` scripts with a ~14 MB static 
 - **Multi-Mode TCP4 Ingress (`ws` / `wss` / `direct_ssh`):** MPTCP explicitly disabled (`SetMultipathTCP(false)`), strict IPv4 (`tcp4`/`udp4`), bounded pre-auth admission caps (`max_concurrent_conns: 4096`, `max_conns_per_ip: 64`), mtime/size-checked TLS `GetCertificate` auto-reload on `wss`, Direct SSL-to-SSH auto-detect on `wss`, `direct_ssh` raw SSH-2 bypass, and `ws` HTTP/WebSocket upgrade + split `100-continue` / `GET-` / relaxed HTTP-101 & unmasked WebSocket framing (intentional for mobile SSH-WS payload compatibility).
 - **Embedded Full-Cone NAT UDPGW:** Native Go `badvpn-udpgw` frame engine using unconnected `ListenUDP("udp4")` sockets for VoIP, WhatsApp calls, gaming, and DNS with per-datagram SSRF and amplification-port blocking.
 - **Pure-Go SQLite WAL & Exact Hard Cap:** Separate read/write WAL pools (`SetMaxOpenConns(1)` writer), Argon2id + v1 PBKDF2 dual verification, and `CountingConn` atomic byte tracking across TCP + UDP with async instant session cut on quota exhaustion.
-- **Zero-Trust Loopback Web Portal:** Single-file embedded dark-slate dashboard (`127.0.0.1:8088`) returning `404` on `/` and exposing only `/sub/<32-hex>` (plus `?format=json`) with live RAM + DB stats and strict CSP.
+- **Zero-Trust Loopback Web Portal & Optional Ingress `/sub/` Routing:** Single-file embedded dark-slate dashboard (`127.0.0.1:8088`) returning `404` on `/` and exposing only `/sub/<32-hex>` (plus `?format=json`) with live RAM + DB stats, strict CSP, and optional decoupled `public_base_url` / in-process `expose_via_ingress` dispatch.
 - **SSRF, Abuse & BitTorrent Guard:** IPv4-only DNS + `Dialer.Control` anti-rebinding shield blocking private/loopback/link-local/cloud-metadata CIDRs, abuse ports (`25`, `465`, `587`, `2525`, `23`, `135-139`, `445`), and optional BitTorrent peer-wire handshake + best-effort HTTP tracker (`/announce?info_hash=`) sniffing.
 - **CLI-Only Adaptive SysOps:** Interactive terminal UI and scriptable `vextunnel cli` / `vextunnel doctor` communicating over `/run/vextunnel/admin.sock` (`0660`), plus on-demand root `BBR+FQ` / `BBR+CAKE` tuning, `ufw`/`iptables` management, and Cloudflare-aware `fail2ban` setup.
 
@@ -123,7 +123,18 @@ curl -fsSL https://raw.githubusercontent.com/VoxelVoid-0/vextunnel/main/scripts/
 
 The built-in Subscription Portal binds strictly to `127.0.0.1:8088` and serves `404` on `/`. Only valid `/sub/<32-hex>` tokens return a user's dashboard or JSON feed (`?format=json`). Never expose port `8088` directly on `0.0.0.0`.
 
-### Option A: Cloudflare Zero Trust Tunnel (`cloudflared`) — Recommended
+Run `sudo vex` → Option **15 (`Domain, SSL & Access Setup`)** to configure any of the three supported access modes interactively with atomic config validation and automatic rollback:
+
+### Option A: Single-Domain All-in-One (HTTPS VPN + Public Sub Link)
+
+Enable `wss` on `:443` and `portal.expose_via_ingress: true` so browsers requesting `GET /sub/<token>` over HTTPS/HTTP are dispatched in-process to the loopback portal while `/` returns a stealth `404` and VPN clients still connect on the same domain. Option 15 supports:
+- **Auto Let's Encrypt (`certbot --standalone`)** with automatic `vextunnel` group key sync (`/etc/letsencrypt/renewal-hooks/deploy/vextunnel-cert-sync.sh`).
+- **Cloudflare Origin Certificate PEM** paste (validated via `tls.X509KeyPair` before saving to `/etc/vextunnel/certs/`).
+- **Existing certificate & key paths** on disk.
+
+### Option B: Cloudflare Zero Trust Tunnel (`cloudflared`) — Recommended for Decoupled Portals
+
+Set `portal.public_host` to your VPN host (e.g. `vpn.example.com`), `portal.public_base_url` to your Zero Trust portal URL (e.g. `https://sub.example.com`), and keep `portal.expose_via_ingress: false`. Option 15 can also run `cloudflared service install <token>` safely without printing the token, or you can configure `/etc/cloudflared/config.yml` manually:
 
 Point a Cloudflare Tunnel hostname (e.g., `sub.example.com`) at `http://127.0.0.1:8088` in `/etc/cloudflared/config.yml`:
 
@@ -137,7 +148,9 @@ ingress:
   - service: http_status:404
 ```
 
-### Option B: Caddy or Nginx HTTPS Reverse Proxy
+### Option C: No-Domain / IP-Only or External Reverse Proxy (Caddy / Nginx)
+
+For IP-only deployments, Option 15 can enable Direct HTTP Sub Links on port 80 (`expose_via_ingress: true`, `http://<VPS_IP>/sub/<token>`), keep the portal strictly on `127.0.0.1:8088` (with temporary `cloudflared tunnel --url http://127.0.0.1:8088` support), or you can front `127.0.0.1:8088` with Caddy or Nginx:
 
 **Caddy (`/etc/caddy/Caddyfile`):**
 
@@ -224,7 +237,7 @@ server {
 }
 ```
 
-To enable TLS (`wss`) on `:443`, add an entry to `listeners` with `"mode": "wss"`, `"tls_cert_file"`, and `"tls_key_file"` (certificates auto-reload on disk changes via `GetCertificate`). Set `portal.public_host` and `portal.public_port` so the subscription page renders accurate client connection snippets. If `admin_api.listen_addr` is configured on any TCP address (including loopback), a non-empty `admin_api.auth_token` is required.
+To enable TLS (`wss`) on `:443`, run `sudo vex` → Option **15 (`Domain, SSL & Access Setup`)** or add an entry to `listeners` with `"mode": "wss"`, `"tls_cert_file"`, and `"tls_key_file"` (certificates auto-reload on disk changes via `GetCertificate`). Set `portal.public_host`, `portal.public_port`, and optionally `portal.public_base_url` (which overrides host/port when generating `/sub/<token>` links) plus `portal.expose_via_ingress` (to dispatch `GET /sub/<token>` directly on `ws`/`wss` listeners while keeping `/` as `404`). If `admin_api.listen_addr` is configured on any TCP address (including loopback), a non-empty `admin_api.auth_token` is required.
 
 ### Production Filesystem Layout
 
@@ -233,6 +246,7 @@ To enable TLS (`wss`) on `:443`, add an entry to `listeners` with `"mode": "wss"
 | `/usr/local/bin/vextunnel` | `root:root` `0755` | Static binary (`serve`, `cli`, `doctor`, `version`) |
 | `/usr/local/bin/vex` | symlink | Shortcut symlink to `/usr/local/bin/vextunnel` (opens interactive CLI) |
 | `/etc/vextunnel/` | `root:vextunnel` `0750` | Read-only configuration directory (`config.json` `0640`) |
+| `/etc/vextunnel/certs/` | `root:vextunnel` `0750` | Managed TLS certificates (`*.crt` `0644`, `*.key` `0640` `root:vextunnel`) |
 | `/var/lib/vextunnel/` | `vextunnel:vextunnel` `0700` | SQLite WAL database, `hostkeys/` (`0700`), and `backups/` |
 | `/run/vextunnel/admin.sock` | `vextunnel:vextunnel` `0660` | Daemon-to-CLI Unix domain socket (`RuntimeDirectory=vextunnel`) |
 | `/etc/systemd/system/vextunnel.service` | `root:root` `0644` | Hardened non-root systemd service with dynamic `GOMEMLIMIT` |

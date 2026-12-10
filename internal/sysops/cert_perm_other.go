@@ -1,0 +1,13 @@
+//go:build !linux
+
+package sysops
+
+func chownGroupVexTunnel(_ string) error {
+	return nil
+}
+
+func statOwnership(_ string) (uid, gid int, ok bool) {
+	return -1, -1, false
+}
+
+func restoreOwnership(_ string, _, _ int) {}

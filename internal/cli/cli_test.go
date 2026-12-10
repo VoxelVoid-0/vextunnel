@@ -290,7 +290,7 @@ func TestCLIInteractiveMenuFlows(t *testing.T) {
 		"Quota reset for bob",
 		"daemon started",
 		"Backup created:",
-		`Invalid choice "99". Please choose 0-14 or r/d/s/q.`,
+		`Invalid choice "99". Please choose 0-15 or r/d/s/q.`,
 		"Deleted user bob",
 		"Goodbye.",
 	} {

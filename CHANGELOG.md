@@ -4,6 +4,18 @@ All notable changes to VexTunnel are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.1.0] - 2026-12-10
+
+### Added
+
+- **In-Process `/sub/` Portal Dispatch & Decoupled Sub Links (`internal/ingress`, `internal/portal`, `internal/config`):**
+  - Added `portal.public_base_url` to decouple generated subscription links from `portal.public_host` / `portal.public_port`.
+  - Added `portal.expose_via_ingress` to dispatch `GET /sub/<token>` (and `?format=json`) over `ws`/`wss` ingress listeners in-process with `X-Forwarded-For` / `CF-Connecting-IP` handling while preserving stealth `404` on `/`.
+- **Interactive Domain, SSL & Access Setup Wizard (`sudo vex` Option `15`, `internal/cli`, `internal/sysops`):**
+  - Added Option `15) Domain, SSL & Access Setup` with live mode, host, sub-link base, ingress `/sub/` status, WSS cert expiry (`daysLeft`), and `certbot`/`cloudflared` availability header.
+  - Added guided setup flows for Single-Domain HTTPS (Auto Let's Encrypt Certbot standalone + renewal deploy hook `/etc/letsencrypt/renewal-hooks/deploy/vextunnel-cert-sync.sh`, Cloudflare Origin PEM paste, or existing disk cert/key paths), Cloudflare Zero Trust (`cloudflared service install` with token redaction), and No-Domain / IP-Only mode.
+  - Added pure-Go domain/token validators, `SaveKeyPair` (`tls.X509KeyPair` validation, atomic writes, `0640` `root:vextunnel` key permissions on Linux), `InspectCertExpiry`, and `ApplyConfigWithRollback` crash-safe atomic config replacement with automatic service recovery.
+
 ## [2.0.3] - 2026-12-10
 
 ### Security & Reliability Hardening

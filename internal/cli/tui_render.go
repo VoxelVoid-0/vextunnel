@@ -30,6 +30,7 @@ var (
 		{12, "SQLite Hot Backup"},
 		{13, "Service Control & Updates"},
 		{14, "System Ops (BBR / FW / F2B)"},
+		{15, "Domain, SSL & Access Setup"},
 	}
 )
 

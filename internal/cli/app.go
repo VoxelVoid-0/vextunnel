@@ -22,6 +22,7 @@ var ErrUsage = errors.New("cli: invalid usage")
 type App struct {
 	Config     config.Config
 	ConfigPath string
+	CertDir    string
 	Version    string
 	Client     *adminapi.Client
 	Runner     sysops.Runner
@@ -252,6 +253,13 @@ func (a *App) detector() sysops.Detector {
 		d.Runner = a.runner()
 	}
 	return d
+}
+
+func (a *App) certDir() string {
+	if strings.TrimSpace(a.CertDir) != "" {
+		return strings.TrimSpace(a.CertDir)
+	}
+	return sysops.DefaultCertDir
 }
 
 func (a *App) in() io.Reader {
