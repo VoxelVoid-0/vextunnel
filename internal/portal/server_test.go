@@ -299,6 +299,34 @@ func TestPortalTokenValidationAndRateLimiting(t *testing.T) {
 		}
 	}
 
+	// Official Cloudflare CIDR peer honors CF-Connecting-IP per real client IP.
+	for i := 0; i < 3; i++ {
+		r := httptest.NewRequest(http.MethodGet, "/sub/"+u.SubToken, nil)
+		r.RemoteAddr = "173.245.48.10:55555"
+		r.Header.Set("CF-Connecting-IP", "198.51.100.77")
+		w := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(w, r)
+		if w.Code != http.StatusOK {
+			t.Fatalf("CF edge req %d status = %d, want 200", i+1, w.Code)
+		}
+	}
+	rBlocked := httptest.NewRequest(http.MethodGet, "/sub/"+u.SubToken, nil)
+	rBlocked.RemoteAddr = "173.245.48.11:55556"
+	rBlocked.Header.Set("CF-Connecting-IP", "198.51.100.77")
+	wBlocked := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(wBlocked, rBlocked)
+	if wBlocked.Code != http.StatusTooManyRequests {
+		t.Fatalf("CF edge 4th req for same client IP = %d, want 429", wBlocked.Code)
+	}
+	rOther := httptest.NewRequest(http.MethodGet, "/sub/"+u.SubToken, nil)
+	rOther.RemoteAddr = "173.245.48.10:55557"
+	rOther.Header.Set("CF-Connecting-IP", "198.51.100.88")
+	wOther := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(wOther, rOther)
+	if wOther.Code != http.StatusOK {
+		t.Fatalf("CF edge req for distinct client IP = %d, want 200", wOther.Code)
+	}
+
 	shutCtx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	if err := srv.Shutdown(shutCtx); err != nil {

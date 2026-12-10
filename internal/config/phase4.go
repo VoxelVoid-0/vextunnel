@@ -60,12 +60,40 @@ func (a AdminAPIConfig) ParsedSocketMode() (fs.FileMode, error) {
 
 // PortalConfig configures the loopback-only Zero Trust subscription portal.
 type PortalConfig struct {
-	Enabled         bool   `json:"enabled"`
-	ListenAddr      string `json:"listen_addr"`
-	Title           string `json:"title"`
-	RateLimitPerMin int    `json:"rate_limit_per_min"`
-	PublicHost      string `json:"public_host,omitempty"`
-	PublicPort      int    `json:"public_port,omitempty"`
+	Enabled          bool   `json:"enabled"`
+	ListenAddr       string `json:"listen_addr"`
+	Title            string `json:"title"`
+	RateLimitPerMin  int    `json:"rate_limit_per_min"`
+	PublicHost       string `json:"public_host,omitempty"`
+	PublicPort       int    `json:"public_port,omitempty"`
+	PublicBaseURL    string `json:"public_base_url,omitempty"`
+	ExposeViaIngress bool   `json:"expose_via_ingress,omitempty"`
+}
+
+// SubURL builds the public subscription portal URL for token.
+// When PublicBaseURL is set it takes precedence over PublicHost/PublicPort.
+func (p PortalConfig) SubURL(token string) string {
+	tok := strings.TrimSpace(token)
+	if tok == "" {
+		return ""
+	}
+	if base := strings.TrimRight(strings.TrimSpace(p.PublicBaseURL), "/"); base != "" {
+		return base + "/sub/" + tok
+	}
+	if host := strings.TrimSpace(p.PublicHost); host != "" {
+		switch p.PublicPort {
+		case 0, 443:
+			return fmt.Sprintf("https://%s/sub/%s", host, tok)
+		case 80:
+			return fmt.Sprintf("http://%s/sub/%s", host, tok)
+		default:
+			return fmt.Sprintf("https://%s:%d/sub/%s", host, p.PublicPort, tok)
+		}
+	}
+	if addr := strings.TrimSpace(p.ListenAddr); addr != "" {
+		return fmt.Sprintf("http://%s/sub/%s", addr, tok)
+	}
+	return "/sub/" + tok
 }
 
 // NotifyEventsConfig toggles which lifecycle and security events trigger alerts.
@@ -169,6 +197,9 @@ func (p PortalConfig) validate() error {
 	if p.PublicPort < 0 || p.PublicPort > 65535 {
 		return fmt.Errorf("%w: portal.public_port %d must be between 0 and 65535", ErrInvalidConfig, p.PublicPort)
 	}
+	if _, err := validatePublicBaseURL(p.PublicBaseURL); err != nil {
+		return err
+	}
 	if p.Enabled {
 		if p.RateLimitPerMin < 1 || p.RateLimitPerMin > maxPortalRateLimitPerMin {
 			return fmt.Errorf("%w: portal.rate_limit_per_min %d must be between 1 and %d", ErrInvalidConfig, p.RateLimitPerMin, maxPortalRateLimitPerMin)
@@ -267,4 +298,28 @@ func validateHTTPURL(raw, field string) error {
 		return fmt.Errorf("%w: %s must be an http or https URL with a host", ErrInvalidConfig, field)
 	}
 	return nil
+}
+
+func validatePublicBaseURL(raw string) (string, error) {
+	if raw == "" {
+		return "", nil
+	}
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", fmt.Errorf("%w: portal.public_base_url must not be whitespace", ErrInvalidConfig)
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil {
+		return "", fmt.Errorf("%w: portal.public_base_url invalid url: %v", ErrInvalidConfig, err)
+	}
+	if (u.Scheme != "http" && u.Scheme != "https") || strings.TrimSpace(u.Host) == "" || u.Opaque != "" {
+		return "", fmt.Errorf("%w: portal.public_base_url must be an http or https URL with a host", ErrInvalidConfig)
+	}
+	if u.RawQuery != "" || u.ForceQuery {
+		return "", fmt.Errorf("%w: portal.public_base_url must not include a query string", ErrInvalidConfig)
+	}
+	if u.Fragment != "" || strings.Contains(trimmed, "#") {
+		return "", fmt.Errorf("%w: portal.public_base_url must not include a fragment", ErrInvalidConfig)
+	}
+	return strings.TrimRight(trimmed, "/"), nil
 }

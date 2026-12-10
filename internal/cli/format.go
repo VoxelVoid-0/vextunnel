@@ -119,25 +119,11 @@ func GeneratePassword(length int) (string, error) {
 
 // BuildPortalURL returns the subscription portal URL for subToken.
 func BuildPortalURL(cfg config.Config, subToken string) string {
-	if strings.TrimSpace(subToken) == "" {
+	u := cfg.Portal.SubURL(subToken)
+	if u == "" {
 		return "-"
 	}
-	host := strings.TrimSpace(cfg.Portal.PublicHost)
-	if host != "" {
-		port := cfg.Portal.PublicPort
-		switch port {
-		case 0, 443:
-			return fmt.Sprintf("https://%s/sub/%s", host, subToken)
-		case 80:
-			return fmt.Sprintf("http://%s/sub/%s", host, subToken)
-		default:
-			return fmt.Sprintf("https://%s:%d/sub/%s", host, port, subToken)
-		}
-	}
-	if addr := strings.TrimSpace(cfg.Portal.ListenAddr); addr != "" {
-		return fmt.Sprintf("http://%s/sub/%s", addr, subToken)
-	}
-	return "/sub/" + subToken
+	return u
 }
 
 // WriteHealth renders server health and DB summary cleanly.

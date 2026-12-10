@@ -120,13 +120,13 @@ func pruneOldHits(hits []time.Time, cutoff time.Time) []time.Time {
 
 // resolveClientIP extracts the real client IP for portal requests.
 // CF-Connecting-IP is trusted ONLY when the direct TCP peer is loopback
-// (i.e. local cloudflared tunnel daemon).
-func resolveClientIP(r *http.Request) netip.Addr {
+// (i.e. local cloudflared tunnel daemon) or belongs to Cloudflare's IPv4 CIDRs.
+func resolveClientIP(r *http.Request, cfMatcher *security.CloudflareMatcher) netip.Addr {
 	peer := parseRemoteAddrIP(r.RemoteAddr)
 	if !peer.IsValid() {
 		return netip.Addr{}
 	}
-	if peer.IsLoopback() {
+	if peer.IsLoopback() || (cfMatcher != nil && cfMatcher.Contains(peer)) {
 		if cfIP := strings.TrimSpace(r.Header.Get("CF-Connecting-IP")); cfIP != "" {
 			if parsed, err := netip.ParseAddr(cfIP); err == nil {
 				parsed = parsed.Unmap()

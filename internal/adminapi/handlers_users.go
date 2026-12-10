@@ -19,6 +19,7 @@ var validUsernameRe = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 type UserResponse struct {
 	Username       string     `json:"username"`
 	SubToken       string     `json:"sub_token"`
+	SubURL         string     `json:"sub_url,omitempty"`
 	Status         string     `json:"status"`
 	Locked         bool       `json:"locked"`
 	MaxDevices     int        `json:"max_devices"`
@@ -73,6 +74,7 @@ func (s *Server) toUserResponse(u *store.User) UserResponse {
 	return UserResponse{
 		Username:       u.Username,
 		SubToken:       u.SubToken,
+		SubURL:         s.opts.Portal.SubURL(u.SubToken),
 		Status:         u.Status,
 		Locked:         u.IsLocked(),
 		MaxDevices:     u.MaxDevices,

@@ -222,3 +222,124 @@ func TestValidatePhase4Failures(t *testing.T) {
 		})
 	}
 }
+
+func TestPortalPublicBaseURLValidationAndSubURL(t *testing.T) {
+	t.Parallel()
+
+	path := filepath.Join(t.TempDir(), "portal-base.json")
+	raw := `{
+		"listeners": [{"addr": "127.0.0.1:8080", "mode": "ws", "enabled": true}],
+		"hostkey_dir": "/tmp/hostkeys",
+		"portal": {
+			"enabled": true,
+			"listen_addr": "127.0.0.1:8088",
+			"public_host": "vpn.example.com",
+			"public_port": 443,
+			"public_base_url": "https://sub.example.com///",
+			"expose_via_ingress": true
+		}
+	}`
+	if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load() unexpected error: %v", err)
+	}
+	if cfg.Portal.PublicBaseURL != "https://sub.example.com" {
+		t.Fatalf("PublicBaseURL = %q, want trailing slash trimmed", cfg.Portal.PublicBaseURL)
+	}
+	if !cfg.Portal.ExposeViaIngress {
+		t.Fatal("expected ExposeViaIngress = true")
+	}
+	if got := cfg.Portal.SubURL("abc123"); got != "https://sub.example.com/sub/abc123" {
+		t.Fatalf("SubURL() = %q, want https://sub.example.com/sub/abc123", got)
+	}
+
+	// Default ExposeViaIngress must remain false when omitted.
+	if Default().Portal.ExposeViaIngress {
+		t.Fatal("expected Default().Portal.ExposeViaIngress = false")
+	}
+
+	// Invalid public_base_url inputs must fail validation.
+	for _, bad := range []string{
+		"   ",
+		"ftp://sub.example.com",
+		"https://",
+		"sub.example.com",
+		"https://sub.example.com?a=1",
+		"https://sub.example.com?",
+		"https://sub.example.com#frag",
+		"https://sub.example.com#",
+	} {
+		c := Default()
+		c.HostKeyDir = "/tmp/hk"
+		c.Portal.PublicBaseURL = bad
+		if err := c.Validate(); !errors.Is(err, ErrInvalidConfig) {
+			t.Fatalf("Validate(%q) = %v, want ErrInvalidConfig", bad, err)
+		}
+	}
+
+	// SubURL precedence & fallbacks.
+	subCases := []struct {
+		name string
+		cfg  PortalConfig
+		tok  string
+		want string
+	}{
+		{
+			name: "empty token",
+			cfg:  PortalConfig{PublicBaseURL: "https://sub.example.com"},
+			tok:  "   ",
+			want: "",
+		},
+		{
+			name: "public_base_url wins and trims trailing slash",
+			cfg:  PortalConfig{PublicBaseURL: "https://sub.example.com/", PublicHost: "vpn.example.com", PublicPort: 80},
+			tok:  "tok1",
+			want: "https://sub.example.com/sub/tok1",
+		},
+		{
+			name: "public_host port 443",
+			cfg:  PortalConfig{PublicHost: "vpn.example.com", PublicPort: 443},
+			tok:  "tok2",
+			want: "https://vpn.example.com/sub/tok2",
+		},
+		{
+			name: "public_host port 0",
+			cfg:  PortalConfig{PublicHost: "vpn.example.com", PublicPort: 0},
+			tok:  "tok3",
+			want: "https://vpn.example.com/sub/tok3",
+		},
+		{
+			name: "public_host port 80",
+			cfg:  PortalConfig{PublicHost: "vpn.example.com", PublicPort: 80},
+			tok:  "tok4",
+			want: "http://vpn.example.com/sub/tok4",
+		},
+		{
+			name: "public_host custom port",
+			cfg:  PortalConfig{PublicHost: "vpn.example.com", PublicPort: 8443},
+			tok:  "tok5",
+			want: "https://vpn.example.com:8443/sub/tok5",
+		},
+		{
+			name: "loopback fallback",
+			cfg:  PortalConfig{ListenAddr: "127.0.0.1:8088"},
+			tok:  "tok6",
+			want: "http://127.0.0.1:8088/sub/tok6",
+		},
+		{
+			name: "bare relative fallback",
+			cfg:  PortalConfig{},
+			tok:  "tok7",
+			want: "/sub/tok7",
+		},
+	}
+	for _, tc := range subCases {
+		if got := tc.cfg.SubURL(tc.tok); got != tc.want {
+			t.Errorf("%s: SubURL() = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}

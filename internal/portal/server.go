@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/VoxelVoid-0/vextunnel/internal/accounting"
+	"github.com/VoxelVoid-0/vextunnel/internal/security"
 	"github.com/VoxelVoid-0/vextunnel/internal/store"
 )
 
@@ -36,6 +37,7 @@ type Options struct {
 	UDPGWDisabled   bool
 	UDPGWPort       int
 	RateLimitPerMin int
+	CFMatcher       *security.CloudflareMatcher
 	Store           *store.Store
 	Accounting      *accounting.Manager
 	Now             func() time.Time
@@ -44,11 +46,12 @@ type Options struct {
 
 // Server serves the loopback-only client subscription dashboard and JSON endpoint.
 type Server struct {
-	opts    Options
-	tmpl    *template.Template
-	limiter *ipLimiter
-	httpSrv *http.Server
-	logger  *slog.Logger
+	opts      Options
+	tmpl      *template.Template
+	limiter   *ipLimiter
+	cfMatcher *security.CloudflareMatcher
+	httpSrv   *http.Server
+	logger    *slog.Logger
 
 	mu sync.Mutex
 	ln net.Listener
@@ -71,6 +74,9 @@ func New(opts Options) (*Server, error) {
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
+	if opts.CFMatcher == nil {
+		opts.CFMatcher = security.DefaultCloudflareMatcher()
+	}
 	logger := opts.Logger
 	if logger == nil {
 		logger = slog.Default()
@@ -82,10 +88,11 @@ func New(opts Options) (*Server, error) {
 	}
 
 	s := &Server{
-		opts:    opts,
-		tmpl:    tmpl,
-		limiter: newIPLimiter(opts.RateLimitPerMin, opts.Now),
-		logger:  logger,
+		opts:      opts,
+		tmpl:      tmpl,
+		limiter:   newIPLimiter(opts.RateLimitPerMin, opts.Now),
+		cfMatcher: opts.CFMatcher,
+		logger:    logger,
 	}
 
 	mux := http.NewServeMux()
@@ -196,7 +203,7 @@ func (s *Server) securityHeaders(next http.Handler) http.Handler {
 }
 
 func (s *Server) enforceRateLimit(w http.ResponseWriter, r *http.Request) bool {
-	ip := resolveClientIP(r)
+	ip := resolveClientIP(r, s.cfMatcher)
 	if !s.limiter.Allow(ip) {
 		w.Header().Set("Retry-After", "60")
 		http.Error(w, "rate limit exceeded", http.StatusTooManyRequests)

@@ -267,7 +267,16 @@ func checkPortal(report *DoctorReport, cfg config.Config) {
 		report.add("portal", StatusPASS, "subscription portal disabled")
 		return
 	}
-	report.add("portal", StatusPASS, fmt.Sprintf("loopback-only Zero Trust binding (%s)", cfg.Portal.ListenAddr))
+	ingressState := "ingress=off"
+	if cfg.Portal.ExposeViaIngress {
+		ingressState = "ingress=/sub/"
+	}
+	detail := fmt.Sprintf("loopback-only Zero Trust binding (%s, %s", cfg.Portal.ListenAddr, ingressState)
+	if base := strings.TrimSpace(cfg.Portal.PublicBaseURL); base != "" {
+		detail += fmt.Sprintf(", public_base_url=%s", base)
+	}
+	detail += ")"
+	report.add("portal", StatusPASS, detail)
 }
 
 func checkHostAndSystemd(ctx context.Context, report *DoctorReport, det sysops.Detector, runner sysops.Runner) {

@@ -157,6 +157,46 @@ func TestRunDoctorAllGreenAndFailures(t *testing.T) {
 		t.Fatalf("expected all-green doctor report, got:\n%s", buf.String())
 	}
 
+	var defaultPortalFound bool
+	for _, chk := range report.Checks {
+		if chk.Name == "portal" {
+			defaultPortalFound = true
+			if chk.Status != StatusPASS || !strings.Contains(chk.Summary, "ingress=off") {
+				t.Fatalf("unexpected default portal check: %+v", chk)
+			}
+		}
+	}
+	if !defaultPortalFound {
+		t.Fatal("missing portal check in doctor report")
+	}
+
+	// Verify ingress=/sub/ and public_base_url visibility in doctor portal check.
+	ingCfgPath := filepath.Join(tmp, "ingress-portal.json")
+	ingCfgJSON := fmt.Sprintf(`{
+		"listeners": [{"addr": ":80", "mode": "ws", "enabled": true}],
+		"hostkey_dir": %q,
+		"db_path": %q,
+		"admin_api": {"enabled": true, "listen_addr": "127.0.0.1:0", "auth_token": "doctor-test-token"},
+		"portal": {"enabled": true, "listen_addr": "127.0.0.1:8088", "public_base_url": "https://vpn.example.com/", "expose_via_ingress": true}
+	}`, filepath.ToSlash(hostKeyDir), filepath.ToSlash(dbPath))
+	if err := os.WriteFile(ingCfgPath, []byte(ingCfgJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ingReport := RunDoctor(ctx, DoctorOptions{
+		ConfigPath:  ingCfgPath,
+		Runner:      runner,
+		Detector:    det,
+		AdminClient: admClient,
+		Now:         func() time.Time { return now },
+	})
+	for _, chk := range ingReport.Checks {
+		if chk.Name == "portal" {
+			if chk.Status != StatusPASS || !strings.Contains(chk.Summary, "ingress=/sub/") || !strings.Contains(chk.Summary, "public_base_url=https://vpn.example.com") {
+				t.Fatalf("unexpected ingress portal check: %+v", chk)
+			}
+		}
+	}
+
 	// Failure scenario: expired TLS cert + MPTCP enabled + unreachable Admin API.
 	expCert, expKey := writeTestCertPair(t, tmp, "expired", now.Add(-60*24*time.Hour), now.Add(-24*time.Hour))
 	_ = os.WriteFile(filepath.Join(proc, "sys/net/mptcp/enabled"), []byte("1\n"), 0o644)

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/VoxelVoid-0/vextunnel/internal/accounting"
+	"github.com/VoxelVoid-0/vextunnel/internal/config"
 	"github.com/VoxelVoid-0/vextunnel/internal/notify"
 	"github.com/VoxelVoid-0/vextunnel/internal/store"
 )
@@ -42,6 +43,7 @@ type Options struct {
 	Accounting *accounting.Manager
 	Notifier   *notify.Dispatcher
 	LogBuffer  *LogBuffer
+	Portal     config.PortalConfig
 	Logger     *slog.Logger
 }
 

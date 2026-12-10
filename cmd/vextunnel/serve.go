@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/http"
 	"sync"
 	"time"
 
@@ -176,12 +177,40 @@ func runServeWithContext(ctx context.Context, args []string, stderr io.Writer) i
 		return exitFailed
 	}
 
+	var portalHandler http.Handler
+	if cfg.Portal.Enabled {
+		if st == nil {
+			logger.Error("portal requires db_path to be configured")
+			return exitFailed
+		}
+		portalSrv, err = portal.New(portal.Options{
+			ListenAddr:      cfg.Portal.ListenAddr,
+			Title:           cfg.Portal.Title,
+			PublicHost:      cfg.Portal.PublicHost,
+			PublicPort:      cfg.Portal.PublicPort,
+			UDPGWDisabled:   !cfg.UDPGWEnabled,
+			UDPGWPort:       cfg.UDPGWPort,
+			RateLimitPerMin: cfg.Portal.RateLimitPerMin,
+			Store:           st,
+			Accounting:      acctMgr,
+			Logger:          logger,
+		})
+		if err != nil {
+			logger.Error("failed to initialize portal", "err", err)
+			return exitFailed
+		}
+		if cfg.Portal.ExposeViaIngress {
+			portalHandler = portalSrv.Handler()
+		}
+	}
+
 	ingSrv, err := ingress.NewServer(ingress.Options{
 		Listeners:          cfg.Listeners,
 		MaxConcurrentConns: cfg.MaxConcurrentConns,
 		MaxConnsPerIP:      cfg.MaxConnsPerIP,
 		AllowNonWSPayloads: cfg.AllowNonWSPayloads,
 		Send100Continue:    cfg.Send100Continue,
+		PortalHandler:      portalHandler,
 		Logger:             logger,
 		Handler: func(connCtx context.Context, conn net.Conn, meta ingress.ConnMeta) {
 			sshSrv.HandleConn(connCtx, conn, meta.ClientIP)
@@ -217,6 +246,7 @@ func runServeWithContext(ctx context.Context, args []string, stderr io.Writer) i
 			Accounting: acctMgr,
 			Notifier:   notifier,
 			LogBuffer:  logBuf,
+			Portal:     cfg.Portal,
 			Logger:     logger,
 		})
 		if err != nil {
@@ -237,30 +267,16 @@ func runServeWithContext(ctx context.Context, args []string, stderr io.Writer) i
 		}()
 	}
 
-	if cfg.Portal.Enabled {
-		if st == nil {
-			logger.Error("portal requires db_path to be configured")
-			return exitFailed
-		}
-		portalSrv, err = portal.New(portal.Options{
-			ListenAddr:      cfg.Portal.ListenAddr,
-			Title:           cfg.Portal.Title,
-			PublicHost:      cfg.Portal.PublicHost,
-			PublicPort:      cfg.Portal.PublicPort,
-			RateLimitPerMin: cfg.Portal.RateLimitPerMin,
-			Store:           st,
-			Accounting:      acctMgr,
-			Logger:          logger,
-		})
-		if err != nil {
-			logger.Error("failed to initialize portal", "err", err)
-			return exitFailed
-		}
+	if portalSrv != nil {
 		if err := portalSrv.Listen(ctx); err != nil {
 			logger.Error("failed to bind portal", "err", err)
 			return exitFailed
 		}
-		logger.Info("subscription portal listening", "addr", portalSrv.Addr().String())
+		logAttrs := []any{"addr", portalSrv.Addr().String(), "ingress_sub", cfg.Portal.ExposeViaIngress}
+		if cfg.Portal.PublicBaseURL != "" {
+			logAttrs = append(logAttrs, "public_base_url", cfg.Portal.PublicBaseURL)
+		}
+		logger.Info("subscription portal listening", logAttrs...)
 		srvWG.Add(1)
 		go func() {
 			defer srvWG.Done()

@@ -311,3 +311,35 @@ func TestCLIInteractiveMenuFlows(t *testing.T) {
 		t.Fatalf("sensitive credential leaked in menu output")
 	}
 }
+
+func TestBuildPortalURLDecoupledFromPublicHost(t *testing.T) {
+	t.Parallel()
+
+	cfg := config.Default()
+	cfg.Portal.PublicHost = "vpn.example.com"
+	cfg.Portal.PublicPort = 443
+	cfg.Portal.PublicBaseURL = "https://sub.example.com/"
+	cfg.Listeners = []config.ListenerConfig{
+		{Addr: ":443", Mode: config.ModeWSS, Enabled: true},
+	}
+
+	tok := "0123456789abcdef0123456789abcdef"
+	if got := BuildPortalURL(cfg, tok); got != "https://sub.example.com/sub/"+tok {
+		t.Fatalf("BuildPortalURL() = %q, want https://sub.example.com/sub/%s", got, tok)
+	}
+
+	var buf bytes.Buffer
+	WriteUserDetail(&buf, cfg, &adminapi.UserResponse{
+		Username:   "alice",
+		SubToken:   tok,
+		Status:     "active",
+		MaxDevices: 1,
+	}, time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC))
+	detail := buf.String()
+	if !strings.Contains(detail, "https://sub.example.com/sub/"+tok) {
+		t.Fatalf("WriteUserDetail missing decoupled Portal URL:\n%s", detail)
+	}
+	if !strings.Contains(detail, "vpn.example.com:443 (wss)") {
+		t.Fatalf("WriteUserDetail missing vpn.example.com Ingress Endpoints:\n%s", detail)
+	}
+}

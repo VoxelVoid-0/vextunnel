@@ -129,6 +129,7 @@ func Load(path string) (Config, error) {
 	if err := cfg.Validate(); err != nil {
 		return Config{}, err
 	}
+	cfg.Portal.PublicBaseURL = strings.TrimRight(strings.TrimSpace(cfg.Portal.PublicBaseURL), "/")
 	return cfg, nil
 }
 

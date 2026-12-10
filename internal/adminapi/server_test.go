@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/VoxelVoid-0/vextunnel/internal/accounting"
+	"github.com/VoxelVoid-0/vextunnel/internal/config"
 	"github.com/VoxelVoid-0/vextunnel/internal/security"
 	"github.com/VoxelVoid-0/vextunnel/internal/store"
 )
@@ -257,5 +258,45 @@ func TestAdminAPIOversizedBodyAndBackup(t *testing.T) {
 	info, err := os.Stat(filepath.Join(f.backups, "snap-01.db"))
 	if err != nil || info.Size() == 0 {
 		t.Fatalf("expected non-empty backup file, err=%v", err)
+	}
+}
+
+func TestAdminAPIUserResponseSubURL(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "suburl.db"))
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+
+	srv, err := New(Options{
+		AuthToken: "tok",
+		Store:     st,
+		Portal: config.PortalConfig{
+			PublicHost:    "vpn.example.com",
+			PublicPort:    443,
+			PublicBaseURL: "https://sub.example.com/",
+		},
+	})
+	if err != nil {
+		t.Fatalf("adminapi.New: %v", err)
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/v1/users", strings.NewReader(`{"username":"alice","password":"pw"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer tok")
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("POST /v1/users status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+
+	var got UserResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if got.SubURL != "https://sub.example.com/sub/"+got.SubToken {
+		t.Fatalf("SubURL = %q, want https://sub.example.com/sub/%s", got.SubURL, got.SubToken)
 	}
 }

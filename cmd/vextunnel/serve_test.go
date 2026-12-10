@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"github.com/VoxelVoid-0/vextunnel/internal/notify"
+	"github.com/VoxelVoid-0/vextunnel/internal/security"
+	"github.com/VoxelVoid-0/vextunnel/internal/store"
 )
 
 func TestRunServeWithPhase4ComponentsEnabled(t *testing.T) {
@@ -118,5 +120,113 @@ func TestRunServeWithPhase4ComponentsEnabled(t *testing.T) {
 	}
 	if !sawStart || !sawStop {
 		t.Fatalf("expected daemon_start and daemon_stop webhook events, got %+v", events)
+	}
+}
+
+func TestRunServePortalExposedViaIngress(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	tmp := t.TempDir()
+	hostKeyDir := filepath.ToSlash(filepath.Join(tmp, "hostkeys"))
+	dbPath := filepath.ToSlash(filepath.Join(tmp, "vextunnel.db"))
+	st, err := store.Open(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	hash, _ := security.HashPasswordArgon2id("pw123")
+	u, err := st.CreateUser(ctx, store.User{Username: "alice", PasswordHash: hash, QuotaBytes: 4096, MaxDevices: 2})
+	if err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+	_ = st.Close()
+
+	cfgPath := filepath.Join(tmp, "config.json")
+	cfgJSON := fmt.Sprintf(`{
+		"listeners": [{"addr": "127.0.0.1:0", "mode": "ws", "enabled": true}],
+		"hostkey_dir": %q,
+		"db_path": %q,
+		"portal": {
+			"enabled": true,
+			"listen_addr": "127.0.0.1:0",
+			"title": "EdgeServe",
+			"public_host": "vpn.example.com",
+			"public_port": 443,
+			"public_base_url": "https://sub.example.com",
+			"expose_via_ingress": true
+		}
+	}`, hostKeyDir, dbPath)
+	if err := os.WriteFile(cfgPath, []byte(cfgJSON), 0o600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+
+	var stdout, stderr syncBuffer
+	exitCh := make(chan int, 1)
+	go func() {
+		exitCh <- runWithContext(ctx, []string{"serve", "-config", cfgPath}, &stdout, &stderr)
+	}()
+
+	var ingressAddr string
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		logs := stderr.String()
+		if strings.Contains(logs, "vextunnel ingress listening") && strings.Contains(logs, "subscription portal listening") {
+			for _, line := range strings.Split(logs, "\n") {
+				if strings.Contains(line, "vextunnel ingress listening") {
+					if _, after, ok := strings.Cut(line, "addr="); ok {
+						ingressAddr = strings.TrimSpace(strings.Fields(after)[0])
+					}
+				}
+			}
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if ingressAddr == "" {
+		cancel()
+		<-exitCh
+		t.Fatalf("missing ingress address in logs:\n%s", stderr.String())
+	}
+
+	logs := stderr.String()
+	if !strings.Contains(logs, "ingress_sub=true") || !strings.Contains(logs, "public_base_url=https://sub.example.com") {
+		cancel()
+		<-exitCh
+		t.Fatalf("portal startup log missing ingress_sub/public_base_url:\n%s", logs)
+	}
+
+	client := &http.Client{Timeout: 3 * time.Second}
+	resp, err := client.Get("http://" + ingressAddr + "/sub/" + u.SubToken)
+	if err != nil {
+		cancel()
+		<-exitCh
+		t.Fatalf("GET ingress /sub: %v", err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), "alice") {
+		cancel()
+		<-exitCh
+		t.Fatalf("GET ingress /sub = %d body=%q", resp.StatusCode, string(body))
+	}
+
+	probeResp, err := client.Get("http://" + ingressAddr + "/admin")
+	if err != nil {
+		cancel()
+		<-exitCh
+		t.Fatalf("GET ingress /admin: %v", err)
+	}
+	_ = probeResp.Body.Close()
+	if probeResp.StatusCode != http.StatusNotFound {
+		cancel()
+		<-exitCh
+		t.Fatalf("GET ingress /admin = %d, want 404", probeResp.StatusCode)
+	}
+
+	cancel()
+	if code := <-exitCh; code != exitOK {
+		t.Fatalf("serve exit code = %d, want %d", code, exitOK)
 	}
 }

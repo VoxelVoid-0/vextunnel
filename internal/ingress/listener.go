@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/http"
 	"net/netip"
 	"sync"
 	"time"
@@ -39,6 +40,7 @@ type Options struct {
 	AutoDetectTimeout  time.Duration
 	CFMatcher          *security.CloudflareMatcher
 	Handler            ConnHandler
+	PortalHandler      http.Handler
 	Logger             *slog.Logger
 }
 
@@ -314,7 +316,7 @@ func (s *Server) handleWSS(ctx context.Context, al activeListener, rawConn net.C
 		return
 	}
 
-	s.finishHTTPUpgrade(ctx, bc, meta)
+	s.dispatchHTTPOrUpgrade(ctx, bc, meta)
 }
 
 func (s *Server) handleHTTPOrSSH(ctx context.Context, rawConn net.Conn, meta ConnMeta) {
@@ -322,30 +324,5 @@ func (s *Server) handleHTTPOrSSH(ctx context.Context, rawConn net.Conn, meta Con
 	if err := bc.SetReadDeadline(time.Now().Add(s.opts.PreAuthTimeout)); err != nil {
 		return
 	}
-	s.finishHTTPUpgrade(ctx, bc, meta)
-}
-
-func (s *Server) finishHTTPUpgrade(ctx context.Context, bc *BufferedConn, meta ConnMeta) {
-	res, err := HandleHTTPPayload(bc, PayloadOptions{
-		AllowNonWSPayloads: s.opts.AllowNonWSPayloads,
-		Send100Continue:    s.opts.Send100Continue,
-	})
-	if err != nil {
-		s.opts.Logger.Debug("ingress payload rejected", "remote", meta.RemoteAddr.String(), "err", err)
-		return
-	}
-
-	realIP, trustedCF := s.opts.CFMatcher.ExtractClientIP(meta.RemoteAddr, res.CFConnectingIP)
-	meta.ClientIP = realIP
-	meta.TrustedCF = trustedCF
-
-	streamConn, mode, err := AutoDetect(bc, res, s.opts.AutoDetectTimeout)
-	if err != nil {
-		s.opts.Logger.Debug("ingress autodetect failed", "remote", meta.RemoteAddr.String(), "err", err)
-		return
-	}
-	_ = bc.SetReadDeadline(time.Time{})
-
-	meta.StreamMode = mode
-	s.opts.Handler(ctx, streamConn, meta)
+	s.dispatchHTTPOrUpgrade(ctx, bc, meta)
 }
