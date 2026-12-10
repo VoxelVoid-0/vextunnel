@@ -41,7 +41,7 @@ func TestMenuAccessSingleDomainCustomPort8443(t *testing.T) {
 	certPEM, keyPEM := generateTestCertAndKeyPEM(t, "vpn.example.com")
 	script := strings.Join([]string{
 		"15",
-		"1",
+		"2",
 		"vpn.example.com",
 		"8443",
 		"2",
@@ -162,7 +162,7 @@ func TestMenuAccessSingleDomainDefaultPort443AndValidation(t *testing.T) {
 	app := &App{
 		Config:     config.Default(),
 		ConfigPath: cfgPath,
-		In:         strings.NewReader("15\n1\nvpn.example.com\n70000\n0\n"),
+		In:         strings.NewReader("15\n2\nvpn.example.com\n70000\n0\n"),
 		Out:        &errOut,
 		Err:        &bytes.Buffer{},
 	}

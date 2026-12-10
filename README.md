@@ -123,20 +123,15 @@ curl -fsSL https://raw.githubusercontent.com/VoxelVoid-0/vextunnel/main/scripts/
 
 The built-in Subscription Portal binds strictly to `127.0.0.1:8088` and serves `404` on `/`. Only valid `/sub/<32-hex>` tokens return a user's dashboard or JSON feed (`?format=json`). Never expose port `8088` directly on `0.0.0.0`.
 
-Run `sudo vex` → Option **15 (`Domain, SSL & Access Setup`)** to configure any of the three supported access modes interactively with atomic config validation and automatic rollback:
+See the full step-by-step operator guide in [docs/ACCESS_GUIDE.md](docs/ACCESS_GUIDE.md) (including initial Zero Trust setup, wildcard certs, changing domains later, and switching modes).
 
-### Option A: Single-Domain All-in-One (HTTPS VPN + Public Sub Link)
+Run `sudo vex` → Option **15 (`Domain, SSL & Access Setup`)** to configure or update any of the supported access modes interactively with atomic config validation and automatic rollback (use Option **15 → 4** to change domains, rotate WSS certs, or replace/uninstall `cloudflared` later):
 
-Enable `wss` on `:443` and `portal.expose_via_ingress: true` so browsers requesting `GET /sub/<token>` over HTTPS/HTTP are dispatched in-process to the loopback portal while `/` returns a stealth `404` and VPN clients still connect on the same domain. Option 15 supports:
-- **Auto Let's Encrypt (`certbot --standalone`)** with automatic `vextunnel` group key sync (`/etc/letsencrypt/renewal-hooks/deploy/vextunnel-cert-sync.sh`).
-- **Cloudflare Origin Certificate PEM** paste (validated via `tls.X509KeyPair` before saving to `/etc/vextunnel/certs/`).
-- **Existing certificate & key paths** on disk.
+### Option 1: Cloudflare Zero Trust Tunnel (`cloudflared`) [Recommended]
 
-### Option B: Cloudflare Zero Trust Tunnel (`cloudflared`) — Recommended for Decoupled Portals
+Set `portal.public_host` to your VPN host (e.g. `vpn.example.com`), `portal.public_base_url` to your Zero Trust portal URL (e.g. `https://sub.example.com`), and keep `portal.expose_via_ingress: false`. Option 15 installs `cloudflared` on demand, automatically replaces any prior `cloudflared` service cleanly without printing the token, or preserves the existing tunnel when the token prompt is left blank.
 
-Set `portal.public_host` to your VPN host (e.g. `vpn.example.com`), `portal.public_base_url` to your Zero Trust portal URL (e.g. `https://sub.example.com`), and keep `portal.expose_via_ingress: false`. Option 15 can also run `cloudflared service install <token>` safely without printing the token, or you can configure `/etc/cloudflared/config.yml` manually:
-
-Point a Cloudflare Tunnel hostname (e.g., `sub.example.com`) at `http://127.0.0.1:8088` in `/etc/cloudflared/config.yml`:
+If configuring `/etc/cloudflared/config.yml` manually, point your hostname at `http://127.0.0.1:8088`:
 
 ```yaml
 tunnel: <YOUR_TUNNEL_ID>
@@ -148,7 +143,14 @@ ingress:
   - service: http_status:404
 ```
 
-### Option C: No-Domain / IP-Only or External Reverse Proxy (Caddy / Nginx)
+### Option 2: Single-Domain All-in-One (HTTPS VPN + Public Sub Link)
+
+Enable `wss` on `:443` (or Cloudflare CDN ports such as `2053`, `2083`, `2087`, `2096`, `8443`) and `portal.expose_via_ingress: true` so browsers requesting `GET /sub/<token>` over HTTPS/HTTP are dispatched in-process to the loopback portal while `/` returns a stealth `404` and VPN clients still connect on the same domain. Option 15 supports:
+- **Auto Let's Encrypt (`certbot --standalone`)** with automatic `vextunnel` group key sync (`/etc/letsencrypt/renewal-hooks/deploy/vextunnel-cert-sync.sh`).
+- **Cloudflare Origin Certificate PEM** paste (validated via `tls.X509KeyPair` before saving to `/etc/vextunnel/certs/`).
+- **Existing certificate & key paths** on disk.
+
+### Option 3: No-Domain / IP-Only or External Reverse Proxy (Caddy / Nginx)
 
 For IP-only deployments, Option 15 can enable Direct HTTP Sub Links on port 80 (`expose_via_ingress: true`, `http://<VPS_IP>/sub/<token>`), keep the portal strictly on `127.0.0.1:8088` (with temporary `cloudflared tunnel --url http://127.0.0.1:8088` support), or you can front `127.0.0.1:8088` with Caddy or Nginx:
 

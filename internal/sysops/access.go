@@ -147,8 +147,85 @@ func IssueLetsEncryptCertWithOptions(ctx context.Context, runner Runner, opts Le
 	return certPath, keyPath, nil
 }
 
+// IsCloudflaredServiceActive checks whether the cloudflared systemd service is currently active.
+func IsCloudflaredServiceActive(ctx context.Context, runner Runner) bool {
+	if runner == nil {
+		return false
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	active, _, _ := CheckSystemdService(probeCtx, runner, "cloudflared")
+	return active
+}
+
+func isCloudflaredServiceInstalled(ctx context.Context, runner Runner) bool {
+	if IsCloudflaredServiceActive(ctx, runner) {
+		return true
+	}
+	if runner == nil {
+		return false
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	out, err := runner.Run(probeCtx, "systemctl", "is-enabled", "cloudflared")
+	if err != nil {
+		return false
+	}
+	switch strings.TrimSpace(string(out)) {
+	case "enabled", "enabled-runtime", "static", "indirect":
+		return true
+	default:
+		return false
+	}
+}
+
+func isAlreadyInstalledErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "already installed") ||
+		strings.Contains(msg, "already exists") ||
+		strings.Contains(msg, "service is already")
+}
+
+// UninstallCloudflaredTunnel removes an installed cloudflared systemd service safely.
+func UninstallCloudflaredTunnel(ctx context.Context, runner Runner) error {
+	if runner == nil {
+		return fmt.Errorf("%w: nil runner", ErrInvalidInput)
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if _, err := runner.Run(ctx, "cloudflared", "--version"); err != nil {
+		if isCommandNotFound(err) {
+			return fmt.Errorf("sysops: cloudflared not found in $PATH: %w", err)
+		}
+		return fmt.Errorf("sysops: check cloudflared availability: %w", err)
+	}
+
+	runCtx := ctx
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+		var cancel context.CancelFunc
+		runCtx, cancel = context.WithTimeout(ctx, longCommandTimeout)
+		defer cancel()
+	}
+	if _, err := runner.Run(runCtx, "cloudflared", "service", "uninstall"); err != nil {
+		return fmt.Errorf("sysops: cloudflared service uninstall failed: %w", err)
+	}
+	return nil
+}
+
 // InstallCloudflaredTunnel installs the cloudflared systemd service using token
 // without printing or returning the raw token in error output.
+// If an existing cloudflared service is already installed or active, it uninstalls
+// the previous service first before installing the new token.
 func InstallCloudflaredTunnel(ctx context.Context, runner Runner, token string) error {
 	if runner == nil {
 		return fmt.Errorf("%w: nil runner", ErrInvalidInput)
@@ -173,7 +250,25 @@ func InstallCloudflaredTunnel(ctx context.Context, runner Runner, token string) 
 		runCtx, cancel = context.WithTimeout(ctx, longCommandTimeout)
 		defer cancel()
 	}
-	if _, err := runner.Run(runCtx, "cloudflared", "service", "install", token); err != nil {
+
+	alreadyUninstalled := false
+	if isCloudflaredServiceInstalled(runCtx, runner) {
+		if _, err := runner.Run(runCtx, "cloudflared", "service", "uninstall"); err != nil {
+			safeErr := strings.ReplaceAll(err.Error(), token, "[REDACTED]")
+			return fmt.Errorf("sysops: uninstall existing cloudflared service: %s", safeErr)
+		}
+		alreadyUninstalled = true
+	}
+
+	_, err := runner.Run(runCtx, "cloudflared", "service", "install", token)
+	if err != nil && !alreadyUninstalled && isAlreadyInstalledErr(err) {
+		if _, unErr := runner.Run(runCtx, "cloudflared", "service", "uninstall"); unErr != nil {
+			safeErr := strings.ReplaceAll(unErr.Error(), token, "[REDACTED]")
+			return fmt.Errorf("sysops: uninstall existing cloudflared service: %s", safeErr)
+		}
+		_, err = runner.Run(runCtx, "cloudflared", "service", "install", token)
+	}
+	if err != nil {
 		safeErr := strings.ReplaceAll(err.Error(), token, "[REDACTED]")
 		return fmt.Errorf("sysops: cloudflared service install failed: %s", safeErr)
 	}

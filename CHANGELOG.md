@@ -4,6 +4,23 @@ All notable changes to VexTunnel are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.1.2] - 2026-12-10
+
+### Added & Changed
+
+- **SysOps Tunnel Replace/Uninstall & X.509 Hostname Verification (`internal/sysops`):**
+  - Added `UninstallCloudflaredTunnel` and `IsCloudflaredServiceActive` in `internal/sysops/access.go`.
+  - Updated `InstallCloudflaredTunnel` to automatically uninstall any existing/active `cloudflared` service before installing a new token while keeping the token `[REDACTED]` in all error paths.
+  - Added pure-Go `CertMatchesHostname(certPath, host)` in `internal/sysops/cert_store.go` using `x509.Certificate.VerifyHostname` (supporting SANs and wildcards such as `*.example.com`).
+- **Zero Trust Promotion, Status Warnings & Default-Preserving Prompts (`internal/cli`):**
+  - Reordered `sudo vex` Option `15` to promote `Cloudflare Zero Trust (cloudflared Tunnel) [Recommended]` to Mode `1`, `Single-Domain All-in-One` to Mode `2`, `No-Domain / IP-Only` to Mode `3`, and added Option `4) Manage / Update Current Access`.
+  - Enhanced the Option `15` live status header to show `cloudflared` as `active` / `installed` / `missing` and print a `[WARN]` when an active WSS certificate does not cover `portal.public_host`.
+  - Updated Mode `1` and Mode `2` prompts to display existing configured values as `[...]` defaults (press `Enter` to keep) and clarify blank-token preservation vs token replacement in Mode `1`.
+- **Manage / Update Current Access Submenu (`internal/cli/menu_access_manage.go`):**
+  - Added `15 -> 4 -> 1` (`Update VPN Host / Sub Link URL Only`), `15 -> 4 -> 2` (`Update / Rotate WSS TLS Certificate` while preserving Zero Trust `public_base_url` and `expose_via_ingress`), and `15 -> 4 -> 3` (`Replace or Uninstall cloudflared Tunnel`).
+- **Operator Access Guide (`docs/ACCESS_GUIDE.md`, `README.md`):**
+  - Added `docs/ACCESS_GUIDE.md` covering initial Zero Trust setup, wildcard Origin Cert tips, changing domains/accounts later, and switching between modes, and linked it from `README.md`.
+
 ## [2.1.1] - 2026-12-10
 
 ### Added & Fixed

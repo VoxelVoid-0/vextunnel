@@ -81,7 +81,7 @@ func TestAutoInstallPromptsLetsEncrypt(t *testing.T) {
 			LiveDir:        liveDir,
 			DeployHookPath: hookPath,
 		},
-		In:  strings.NewReader("15\n1\nvpn.example.com\n\n1\nn\n0\n"),
+		In:  strings.NewReader("15\n2\nvpn.example.com\n\n1\nn\n0\n"),
 		Out: &out,
 		Err: &bytes.Buffer{},
 	}
@@ -131,7 +131,7 @@ func TestAutoInstallPromptsLetsEncrypt(t *testing.T) {
 	}
 	out.Reset()
 	app.Runner = acceptRunner
-	app.In = strings.NewReader("15\n1\nvpn.example.com\n\n1\ny\nops@example.com\n0\n")
+	app.In = strings.NewReader("15\n2\nvpn.example.com\n\n1\ny\nops@example.com\n0\n")
 	if err := app.RunCommand(ctx, nil); err != nil {
 		t.Fatalf("RunCommand accept certbot: %v", err)
 	}
@@ -193,7 +193,7 @@ func TestAutoInstallPromptsCloudflaredAndFail2ban(t *testing.T) {
 			URL:        srv.URL,
 			HTTPClient: srv.Client(),
 		},
-		In:  strings.NewReader("15\n2\nvpn.example.com\nhttps://sub.example.com\n" + tok + "\nn\n0\n"),
+		In:  strings.NewReader("15\n1\nvpn.example.com\nhttps://sub.example.com\n" + tok + "\nn\n0\n"),
 		Out: &out,
 		Err: &bytes.Buffer{},
 	}
@@ -213,7 +213,7 @@ func TestAutoInstallPromptsCloudflaredAndFail2ban(t *testing.T) {
 
 	// 2. Accept cloudflared install -> downloads ELF, runs service install, updates config.
 	out.Reset()
-	app.In = strings.NewReader("15\n2\nvpn.example.com\nhttps://sub.example.com\n" + tok + "\ny\n0\n")
+	app.In = strings.NewReader("15\n1\nvpn.example.com\nhttps://sub.example.com\n" + tok + "\ny\n0\n")
 	if err := app.RunCommand(ctx, nil); err != nil {
 		t.Fatalf("RunCommand accept cloudflared: %v", err)
 	}

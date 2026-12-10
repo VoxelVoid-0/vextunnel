@@ -4,6 +4,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -167,16 +168,10 @@ func ValidateKeyPairFiles(certPath, keyPath string) error {
 	return nil
 }
 
-// InspectCertExpiry parses the leaf X.509 certificate at certPath in pure Go and returns
-// its UTC NotAfter timestamp along with whole days remaining until expiry.
-func InspectCertExpiry(certPath string) (notAfter time.Time, daysLeft int, err error) {
-	return inspectCertExpiryAt(certPath, time.Now().UTC())
-}
-
-func inspectCertExpiryAt(certPath string, now time.Time) (notAfter time.Time, daysLeft int, err error) {
+func parseLeafCertificate(certPath string) (*x509.Certificate, error) {
 	raw, err := readBoundedRegularFile(certPath, maxPEMFileBytes)
 	if err != nil {
-		return time.Time{}, 0, fmt.Errorf("sysops: read certificate %q: %w", certPath, err)
+		return nil, fmt.Errorf("sysops: read certificate %q: %w", certPath, err)
 	}
 	rest := raw
 	for len(rest) > 0 {
@@ -190,13 +185,50 @@ func inspectCertExpiryAt(certPath string, now time.Time) (notAfter time.Time, da
 		}
 		cert, err := x509.ParseCertificate(block.Bytes)
 		if err != nil {
-			return time.Time{}, 0, fmt.Errorf("sysops: parse certificate %q: %w", certPath, err)
+			return nil, fmt.Errorf("sysops: parse certificate %q: %w", certPath, err)
 		}
-		notAfter = cert.NotAfter.UTC()
-		daysLeft = int(math.Floor(notAfter.Sub(now.UTC()).Hours() / 24.0))
-		return notAfter, daysLeft, nil
+		return cert, nil
 	}
-	return time.Time{}, 0, fmt.Errorf("%w: no CERTIFICATE PEM block found in %q", ErrInvalidInput, certPath)
+	return nil, fmt.Errorf("%w: no CERTIFICATE PEM block found in %q", ErrInvalidInput, certPath)
+}
+
+// InspectCertExpiry parses the leaf X.509 certificate at certPath in pure Go and returns
+// its UTC NotAfter timestamp along with whole days remaining until expiry.
+func InspectCertExpiry(certPath string) (notAfter time.Time, daysLeft int, err error) {
+	return inspectCertExpiryAt(certPath, time.Now().UTC())
+}
+
+func inspectCertExpiryAt(certPath string, now time.Time) (notAfter time.Time, daysLeft int, err error) {
+	cert, err := parseLeafCertificate(certPath)
+	if err != nil {
+		return time.Time{}, 0, err
+	}
+	notAfter = cert.NotAfter.UTC()
+	daysLeft = int(math.Floor(notAfter.Sub(now.UTC()).Hours() / 24.0))
+	return notAfter, daysLeft, nil
+}
+
+// CertMatchesHostname parses the leaf X.509 certificate at certPath and checks whether
+// it covers host via VerifyHostname (supporting SAN entries and wildcards like *.example.com).
+// Returns (false, nil) on hostname mismatch and (false, err) on file/parse/input errors.
+func CertMatchesHostname(certPath, host string) (bool, error) {
+	trimmedHost := strings.TrimSpace(host)
+	if trimmedHost == "" {
+		return false, fmt.Errorf("%w: host must not be empty", ErrInvalidInput)
+	}
+	cert, err := parseLeafCertificate(certPath)
+	if err != nil {
+		return false, err
+	}
+	err = cert.VerifyHostname(trimmedHost)
+	if err == nil {
+		return true, nil
+	}
+	var hostErr x509.HostnameError
+	if errors.As(err, &hostErr) {
+		return false, nil
+	}
+	return false, err
 }
 
 func readBoundedRegularFile(path string, maxBytes int64) ([]byte, error) {

@@ -3,7 +3,6 @@ package cli
 import (
 	"bufio"
 	"context"
-	"errors"
 	"fmt"
 	"net/netip"
 	"strings"
@@ -16,24 +15,27 @@ func (a *App) menuAccessSetup(ctx context.Context, sc *bufio.Scanner) error {
 	a.renderAccessStatusHeader(ctx)
 
 	out := a.out()
-	fmt.Fprintln(out, "   1. Single-Domain All-in-One (HTTPS VPN + Public Sub Link)")
-	fmt.Fprintln(out, "   2. Cloudflare Zero Trust (cloudflared Tunnel)")
+	fmt.Fprintln(out, "   1. Cloudflare Zero Trust (cloudflared Tunnel) [Recommended]")
+	fmt.Fprintln(out, "   2. Single-Domain All-in-One (HTTPS VPN + Public Sub Link)")
 	fmt.Fprintln(out, "   3. No-Domain / IP-Only Mode")
+	fmt.Fprintln(out, "   4. Manage / Update Current Access (Change Domains, Rotate Cert, Tunnel)")
 	fmt.Fprintln(out, "   0. Back")
 	fmt.Fprintln(out)
 
-	choice, ok := a.promptLine(sc, "Select access mode [0-3]: ")
+	choice, ok := a.promptLine(sc, "Select access mode [0-4]: ")
 	if !ok || choice == "0" {
 		return nil
 	}
 
 	switch choice {
 	case "1":
-		return a.menuAccessSingleDomain(ctx, sc)
-	case "2":
 		return a.menuAccessCloudflareZT(ctx, sc)
+	case "2":
+		return a.menuAccessSingleDomain(ctx, sc)
 	case "3":
 		return a.menuAccessIPOnly(ctx, sc)
+	case "4":
+		return a.menuAccessManage(ctx, sc)
 	default:
 		return fmt.Errorf("invalid access setup choice %q", choice)
 	}
@@ -73,6 +75,7 @@ func (a *App) renderAccessStatusHeader(ctx context.Context) {
 			}
 			fmt.Fprintf(out, "  WSS Listener    : %s (%s, %s)\n", ln.Addr, ln.TLSCertFile, expiryNote)
 		}
+		warnWSSCertHostnameMismatch(out, cfg)
 	}
 
 	certbotStatus := "missing"
@@ -81,7 +84,11 @@ func (a *App) renderAccessStatusHeader(ctx context.Context) {
 	}
 	cfStatus := "missing"
 	if sysops.CheckCommandAvailable(ctx, a.runner(), "cloudflared") {
-		cfStatus = "available"
+		if sysops.IsCloudflaredServiceActive(ctx, a.runner()) {
+			cfStatus = "active"
+		} else {
+			cfStatus = "installed"
+		}
 	}
 	fmt.Fprintf(out, "  Host Tools      : certbot=%s   cloudflared=%s\n\n", certbotStatus, cfStatus)
 }
@@ -90,7 +97,7 @@ func (a *App) menuAccessSingleDomain(ctx context.Context, sc *bufio.Scanner) err
 	out := a.out()
 	writeSectionHeader(out, "Single-Domain All-in-One (HTTPS VPN + Public Sub Link)")
 
-	domain, ok := a.promptLine(sc, "Domain (e.g. vpn.example.com): ")
+	domain, ok := a.promptWithDefault(sc, "Domain", "e.g. vpn.example.com", defaultDomainHost(a.Config.Portal.PublicHost))
 	if !ok {
 		return nil
 	}
@@ -99,68 +106,20 @@ func (a *App) menuAccessSingleDomain(ctx context.Context, sc *bufio.Scanner) err
 	}
 	domain = strings.ToLower(domain)
 
-	portInput, ok := a.promptLine(sc, "WSS / HTTPS Port [443] (CF CDN: 443, 2053, 2083, 2087, 2096, 8443): ")
+	defPort := defaultWSSPort(a.Config)
+	portPrompt := fmt.Sprintf("WSS / HTTPS Port [%d] (CF CDN: 443, 2053, 2083, 2087, 2096, 8443): ", defPort)
+	portInput, ok := a.promptLine(sc, portPrompt)
 	if !ok {
 		return nil
 	}
-	port, err := parseWSSPort(portInput)
+	port, err := parseWSSPortWithDefault(portInput, defPort)
 	if err != nil {
 		return err
 	}
 
-	fmt.Fprintln(out)
-	fmt.Fprintln(out, "  Select SSL Certificate Method:")
-	fmt.Fprintln(out, "   1. Auto Let's Encrypt (Certbot standalone)")
-	fmt.Fprintln(out, "   2. Cloudflare Origin Certificate (Paste Cert & Key PEM)")
-	fmt.Fprintln(out, "   3. Existing Certificate & Key Paths on Disk")
-	fmt.Fprintln(out, "   0. Cancel")
-
-	sslChoice, ok := a.promptLine(sc, "Select SSL method [0-3]: ")
-	if !ok || sslChoice == "0" {
-		return nil
-	}
-
-	var certPath, keyPath string
-	switch sslChoice {
-	case "1":
-		installed, err := a.ensureCertbotInstalled(ctx, sc)
-		if err != nil {
-			return err
-		}
-		if !installed {
-			return nil
-		}
-		email, ok := a.promptLine(sc, "Let's Encrypt email (optional, blank = no email): ")
-		if !ok {
-			return nil
-		}
-		certPath, keyPath, err = a.issueLetsEncryptCert(ctx, domain, email)
-		if err != nil {
-			return err
-		}
-	case "2":
-		certPath, keyPath, err = a.promptSingleDomainPEM(sc, domain)
-		if err != nil {
-			if errors.Is(err, ErrCancelled) {
-				fmt.Fprintln(out, "Cancelled.")
-				return nil
-			}
-			return err
-		}
-	case "3":
-		certPath, ok = a.promptLine(sc, "Certificate PEM path: ")
-		if !ok || certPath == "" {
-			return fmt.Errorf("certificate path is required")
-		}
-		keyPath, ok = a.promptLine(sc, "Private key PEM path: ")
-		if !ok || keyPath == "" {
-			return fmt.Errorf("private key path is required")
-		}
-		if err := sysops.ValidateKeyPairFiles(certPath, keyPath); err != nil {
-			return err
-		}
-	default:
-		return fmt.Errorf("invalid SSL method %q", sslChoice)
+	certPath, keyPath, cancelled, err := a.promptAndAcquireWSSCert(ctx, sc, domain)
+	if err != nil || cancelled {
+		return err
 	}
 
 	baseURL := formatHTTPSBaseURL(domain, port)
@@ -193,7 +152,7 @@ func (a *App) menuAccessCloudflareZT(ctx context.Context, sc *bufio.Scanner) err
 	out := a.out()
 	writeSectionHeader(out, "Cloudflare Zero Trust (cloudflared Tunnel)")
 
-	vpnHost, ok := a.promptLine(sc, "VPN Host domain (e.g. vpn.example.com): ")
+	vpnHost, ok := a.promptWithDefault(sc, "VPN Host domain", "e.g. vpn.example.com", defaultDomainHost(a.Config.Portal.PublicHost))
 	if !ok {
 		return nil
 	}
@@ -202,7 +161,8 @@ func (a *App) menuAccessCloudflareZT(ctx context.Context, sc *bufio.Scanner) err
 	}
 	vpnHost = strings.ToLower(vpnHost)
 
-	subInput, ok := a.promptLine(sc, "Sub Link Base URL (e.g. https://sub.example.com): ")
+	currentSub := strings.TrimRight(strings.TrimSpace(a.Config.Portal.PublicBaseURL), "/")
+	subInput, ok := a.promptWithDefault(sc, "Sub Link Base URL", "e.g. https://sub.example.com", currentSub)
 	if !ok {
 		return nil
 	}
@@ -211,7 +171,10 @@ func (a *App) menuAccessCloudflareZT(ctx context.Context, sc *bufio.Scanner) err
 		return err
 	}
 
-	token, ok := a.promptLine(sc, "Cloudflare Tunnel Token (blank = configure VexTunnel only): ")
+	fmt.Fprintln(out, "  Note: Leave Tunnel Token blank to keep the existing cloudflared service untouched")
+	fmt.Fprintln(out, "        (ideal when only changing a subdomain on the same Cloudflare account).")
+	fmt.Fprintln(out, "        Pasting a new token automatically replaces any existing cloudflared service.")
+	token, ok := a.promptLine(sc, "Cloudflare Tunnel Token (blank = keep existing / configure VexTunnel only): ")
 	if !ok {
 		return nil
 	}

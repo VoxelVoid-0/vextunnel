@@ -69,7 +69,7 @@ func TestMenuAccessSetupSingleDomainPEM(t *testing.T) {
 	certPEM, keyPEM := generateTestCertAndKeyPEM(t, "vpn.example.com")
 	script := strings.Join([]string{
 		"15",
-		"1",
+		"2",
 		"vpn.example.com",
 		"",
 		"2",
@@ -152,7 +152,7 @@ func TestMenuAccessSetupCloudflareZeroTrustAndIPOnly(t *testing.T) {
 		Runner:     runner,
 		In: strings.NewReader(strings.Join([]string{
 			"15",
-			"2",
+			"1",
 			"vpn.example.com",
 			"https://sub.example.com/",
 			"",
