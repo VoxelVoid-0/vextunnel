@@ -212,7 +212,22 @@ func (a *App) menuSysops(ctx context.Context, sc *bufio.Scanner) error {
 	case "3":
 		return a.cmdSysopsFirewallApply(ctx, nil)
 	case "4":
-		return a.cmdSysopsFail2banInstall(ctx, nil)
+		if !sysops.CheckCommandAvailable(ctx, a.runner(), "fail2ban-client") {
+			confirm, ok := a.promptLine(sc, "fail2ban is not installed. Install official fail2ban package now? [y/N]: ")
+			if !ok || !isYes(confirm) {
+				fmt.Fprintln(a.out(), "Cancelled.")
+				return nil
+			}
+			fmt.Fprintln(a.out(), "Installing fail2ban...")
+			if err := sysops.InstallSystemPackage(ctx, a.runner(), "fail2ban"); err != nil {
+				return err
+			}
+		}
+		var args []string
+		if dir := strings.TrimSpace(a.Fail2banDir); dir != "" {
+			args = []string{"-dir", dir}
+		}
+		return a.cmdSysopsFail2banInstall(ctx, args)
 	default:
 		return fmt.Errorf("invalid sysops choice %q", choice)
 	}

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/ecdsa"
@@ -9,6 +10,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"errors"
 	"math/big"
 	"os"
 	"path/filepath"
@@ -69,6 +71,7 @@ func TestMenuAccessSetupSingleDomainPEM(t *testing.T) {
 		"15",
 		"1",
 		"vpn.example.com",
+		"",
 		"2",
 		certPEM,
 		keyPEM,
@@ -97,6 +100,8 @@ func TestMenuAccessSetupSingleDomainPEM(t *testing.T) {
 		"Configured Single-Domain HTTPS mode for vpn.example.com.",
 		"https://vpn.example.com/sub/<token>",
 		"404 to browsers",
+		"Option 14 -> 3 (Apply Firewall)",
+		"TCP 443",
 		"Goodbye.",
 	} {
 		if !strings.Contains(got, want) {
@@ -231,5 +236,93 @@ func TestMenuAccessSetupCloudflareZeroTrustAndIPOnly(t *testing.T) {
 	}
 	if hasEnabledListenerMode(cfgFinal, config.ModeWSS) {
 		t.Fatalf("expected stale WSS listener to be removed, got %+v", cfgFinal.Listeners)
+	}
+}
+
+func TestReadPEMBlockCancelAndMismatch(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name         string
+		input        string
+		expectedKind string
+		wantCancel   bool
+		wantSub      string
+	}{
+		{
+			name:         "cancel keyword",
+			input:        "-----BEGIN CERTIFICATE-----\ncancel\n",
+			expectedKind: "CERTIFICATE",
+			wantCancel:   true,
+		},
+		{
+			name:         "q keyword",
+			input:        "q\n",
+			expectedKind: "CERTIFICATE",
+			wantCancel:   true,
+		},
+		{
+			name:         "0 keyword",
+			input:        "0\n",
+			expectedKind: "PRIVATE KEY",
+			wantCancel:   true,
+		},
+		{
+			name:         "EOF without END",
+			input:        "-----BEGIN CERTIFICATE-----\nMIIB",
+			expectedKind: "CERTIFICATE",
+			wantCancel:   true,
+		},
+		{
+			name:         "private key pasted at certificate prompt",
+			input:        "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC\n",
+			expectedKind: "CERTIFICATE",
+			wantSub:      "detected PRIVATE KEY instead of CERTIFICATE — paste the Origin Certificate PEM first",
+		},
+		{
+			name:         "RSA private key pasted at certificate prompt",
+			input:        "-----BEGIN RSA PRIVATE KEY-----\n",
+			expectedKind: "CERTIFICATE",
+			wantSub:      "detected PRIVATE KEY instead of CERTIFICATE",
+		},
+		{
+			name:         "EC private key pasted at certificate prompt",
+			input:        "-----BEGIN EC PRIVATE KEY-----\n",
+			expectedKind: "CERTIFICATE",
+			wantSub:      "detected PRIVATE KEY instead of CERTIFICATE",
+		},
+		{
+			name:         "END private key line at certificate prompt",
+			input:        "-----END PRIVATE KEY-----\n",
+			expectedKind: "CERTIFICATE",
+			wantSub:      "detected PRIVATE KEY instead of CERTIFICATE",
+		},
+		{
+			name:         "certificate pasted at private key prompt",
+			input:        "-----BEGIN CERTIFICATE-----\n",
+			expectedKind: "PRIVATE KEY",
+			wantSub:      "detected CERTIFICATE instead of PRIVATE KEY",
+		},
+		{
+			name:         "oversized PEM rejected",
+			input:        "-----BEGIN CERTIFICATE-----\n" + strings.Repeat(strings.Repeat("A", 64)+"\n", 1050),
+			expectedKind: "CERTIFICATE",
+			wantSub:      "exceeds",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			sc := bufio.NewScanner(strings.NewReader(tc.input))
+			_, err := readPEMBlock(sc, tc.expectedKind)
+			if tc.wantCancel {
+				if !errors.Is(err, ErrCancelled) {
+					t.Fatalf("got err = %v, want ErrCancelled", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.wantSub) {
+				t.Fatalf("got err = %v, want substring %q", err, tc.wantSub)
+			}
+		})
 	}
 }

@@ -3,9 +3,9 @@ package cli
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"net/netip"
-	"runtime"
 	"strings"
 
 	"github.com/VoxelVoid-0/vextunnel/internal/config"
@@ -99,6 +99,15 @@ func (a *App) menuAccessSingleDomain(ctx context.Context, sc *bufio.Scanner) err
 	}
 	domain = strings.ToLower(domain)
 
+	portInput, ok := a.promptLine(sc, "WSS / HTTPS Port [443] (CF CDN: 443, 2053, 2083, 2087, 2096, 8443): ")
+	if !ok {
+		return nil
+	}
+	port, err := parseWSSPort(portInput)
+	if err != nil {
+		return err
+	}
+
 	fmt.Fprintln(out)
 	fmt.Fprintln(out, "  Select SSL Certificate Method:")
 	fmt.Fprintln(out, "   1. Auto Let's Encrypt (Certbot standalone)")
@@ -112,30 +121,30 @@ func (a *App) menuAccessSingleDomain(ctx context.Context, sc *bufio.Scanner) err
 	}
 
 	var certPath, keyPath string
-	var err error
 	switch sslChoice {
 	case "1":
+		installed, err := a.ensureCertbotInstalled(ctx, sc)
+		if err != nil {
+			return err
+		}
+		if !installed {
+			return nil
+		}
 		email, ok := a.promptLine(sc, "Let's Encrypt email (optional, blank = no email): ")
 		if !ok {
 			return nil
 		}
-		certPath, keyPath, err = sysops.IssueLetsEncryptCert(ctx, a.runner(), domain, email, a.certDir())
+		certPath, keyPath, err = a.issueLetsEncryptCert(ctx, domain, email)
 		if err != nil {
 			return err
 		}
 	case "2":
-		fmt.Fprintln(out, "Paste Certificate PEM (ends with -----END CERTIFICATE-----):")
-		certPEM, err := readPEMBlock(sc, "CERTIFICATE")
+		certPath, keyPath, err = a.promptSingleDomainPEM(sc, domain)
 		if err != nil {
-			return err
-		}
-		fmt.Fprintln(out, "Paste Private Key PEM (ends with -----END ... PRIVATE KEY-----):")
-		keyPEM, err := readPEMBlock(sc, "PRIVATE KEY")
-		if err != nil {
-			return err
-		}
-		certPath, keyPath, err = sysops.SaveKeyPair(a.certDir(), domain, certPEM, keyPEM)
-		if err != nil {
+			if errors.Is(err, ErrCancelled) {
+				fmt.Fprintln(out, "Cancelled.")
+				return nil
+			}
 			return err
 		}
 	case "3":
@@ -154,13 +163,14 @@ func (a *App) menuAccessSingleDomain(ctx context.Context, sc *bufio.Scanner) err
 		return fmt.Errorf("invalid SSL method %q", sslChoice)
 	}
 
+	baseURL := formatHTTPSBaseURL(domain, port)
 	err = a.applyConfigChange(ctx, func(cfg *config.Config) error {
-		cfg.Listeners = upsertWSS443Listener(cfg.Listeners, certPath, keyPath)
+		cfg.Listeners = upsertWSSListener(cfg.Listeners, port, certPath, keyPath)
 		cfg.Portal.Enabled = true
 		cfg.Portal.ListenAddr = ensureLoopbackListenAddr(cfg.Portal.ListenAddr)
 		cfg.Portal.PublicHost = domain
-		cfg.Portal.PublicPort = 443
-		cfg.Portal.PublicBaseURL = "https://" + domain
+		cfg.Portal.PublicPort = port
+		cfg.Portal.PublicBaseURL = baseURL
 		cfg.Portal.ExposeViaIngress = true
 		return nil
 	})
@@ -170,10 +180,12 @@ func (a *App) menuAccessSingleDomain(ctx context.Context, sc *bufio.Scanner) err
 
 	fmt.Fprintln(out)
 	fmt.Fprintf(out, "Configured Single-Domain HTTPS mode for %s.\n", domain)
+	fmt.Fprintf(out, "  WSS Listener     : 0.0.0.0:%d\n", port)
 	fmt.Fprintf(out, "  Certificate      : %s\n", certPath)
 	fmt.Fprintf(out, "  Private Key      : %s\n", keyPath)
-	fmt.Fprintf(out, "  Sample Sub Link  : https://%s/sub/<token>\n", domain)
-	fmt.Fprintf(out, "  Stealth Routing  : / returns 404 to browsers while VPN clients connect cleanly to %s\n\n", domain)
+	fmt.Fprintf(out, "  Sample Sub Link  : %s/sub/<token>\n", baseURL)
+	fmt.Fprintf(out, "  Stealth Routing  : / returns 404 to browsers while VPN clients connect cleanly to %s\n", domain)
+	fmt.Fprintf(out, "  Firewall Action  : Run Option 14 -> 3 (Apply Firewall) and ensure TCP %d is open in your cloud provider's security list/firewall.\n\n", port)
 	return nil
 }
 
@@ -206,6 +218,13 @@ func (a *App) menuAccessCloudflareZT(ctx context.Context, sc *bufio.Scanner) err
 	if token != "" {
 		if err := sysops.ValidateCloudflaredToken(token); err != nil {
 			return err
+		}
+		installed, err := a.ensureCloudflaredInstalled(ctx, sc)
+		if err != nil {
+			return err
+		}
+		if !installed {
+			return nil
 		}
 		if err := sysops.InstallCloudflaredTunnel(ctx, a.runner(), token); err != nil {
 			return err
@@ -311,22 +330,5 @@ func (a *App) menuAccessIPOnly(ctx context.Context, sc *bufio.Scanner) error {
 
 	fmt.Fprintln(out, "  Hint: For temporary HTTPS without a domain, run: cloudflared tunnel --url http://127.0.0.1:8088")
 	fmt.Fprintln(out)
-	return nil
-}
-
-func (a *App) applyConfigChange(ctx context.Context, mutate func(*config.Config) error) error {
-	cfgPath := strings.TrimSpace(a.ConfigPath)
-	if cfgPath == "" {
-		cfgPath = sysops.DefaultConfigFile
-	}
-	restart := a.Runner != nil || runtime.GOOS == "linux"
-	if err := sysops.ApplyConfigWithRollback(ctx, a.runner(), cfgPath, mutate, restart); err != nil {
-		return err
-	}
-	reloaded, err := config.Load(cfgPath)
-	if err != nil {
-		return fmt.Errorf("reload updated config %q: %w", cfgPath, err)
-	}
-	a.Config = reloaded
 	return nil
 }

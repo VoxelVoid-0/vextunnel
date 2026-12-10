@@ -15,9 +15,10 @@ import (
 )
 
 const (
-	exitOK     = 0
-	exitFailed = 1
-	exitUsage  = 2
+	exitOK          = 0
+	exitFailed      = 1
+	exitUsage       = 2
+	exitInterrupted = 130
 
 	fallbackConfigPath = "/etc/vextunnel/config.json"
 )
@@ -35,9 +36,27 @@ func defaultConfigPath() string {
 var version = "v2.0.0-dev"
 
 func main() {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	os.Exit(runWithIO(ctx, os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
+	args := os.Args[1:]
+	if shouldTrapGracefulShutdown(args) {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		os.Exit(runWithIO(ctx, args, os.Stdin, os.Stdout, os.Stderr))
+	}
+
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
+	go func() {
+		<-sigCh
+		_, _ = fmt.Fprintln(os.Stderr)
+		os.Exit(exitInterrupted)
+	}()
+	defer signal.Stop(sigCh)
+
+	os.Exit(runWithIO(context.Background(), args, os.Stdin, os.Stdout, os.Stderr))
+}
+
+func shouldTrapGracefulShutdown(args []string) bool {
+	return len(args) > 0 && args[0] == "serve"
 }
 
 func run(args []string, stdout, stderr io.Writer) int {

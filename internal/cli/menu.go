@@ -3,6 +3,7 @@ package cli
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"runtime"
 	"strconv"
@@ -97,7 +98,7 @@ func (a *App) RunMenu(ctx context.Context) error {
 			}
 			continue
 		}
-		if err != nil {
+		if err != nil && !errors.Is(err, ErrCancelled) {
 			fmt.Fprintf(a.out(), "Error: %v\n", err)
 		}
 		if interactive && !a.pauseForReturn(scanner, st) {

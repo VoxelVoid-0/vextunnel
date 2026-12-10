@@ -14,11 +14,13 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/VoxelVoid-0/vextunnel/internal/adminapi"
+	"github.com/VoxelVoid-0/vextunnel/internal/config"
 	"github.com/VoxelVoid-0/vextunnel/internal/store"
 	"github.com/VoxelVoid-0/vextunnel/internal/sysops"
 )
@@ -227,5 +229,75 @@ func TestRunDoctorAllGreenAndFailures(t *testing.T) {
 	WriteDoctorReport(&rendered, badReport)
 	if !strings.Contains(rendered.String(), "[FAIL]") || !strings.Contains(rendered.String(), "Summary:") {
 		t.Fatalf("unexpected rendered report:\n%s", rendered.String())
+	}
+}
+
+func TestDoctorTLSKeyPermissions(t *testing.T) {
+	t.Parallel()
+	tmp := t.TempDir()
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	certPath, keyPath := writeTestCertPair(t, tmp, "perm", now.Add(-24*time.Hour), now.Add(60*24*time.Hour))
+
+	listeners := []config.ListenerConfig{
+		{
+			Addr:        "0.0.0.0:443",
+			Mode:        config.ModeWSS,
+			Enabled:     true,
+			TLSCertFile: certPath,
+			TLSKeyFile:  keyPath,
+		},
+	}
+
+	cases := []struct {
+		mode os.FileMode
+		want CheckStatus
+	}{
+		{mode: 0o600, want: StatusPASS},
+		{mode: 0o640, want: StatusPASS},
+		{mode: 0o644, want: StatusWARN},
+		{mode: 0o660, want: StatusWARN},
+		{mode: 0o604, want: StatusWARN},
+	}
+
+	for _, tc := range cases {
+		tc := tc
+		t.Run(fmt.Sprintf("%04o", tc.mode), func(t *testing.T) {
+			if gotAllowed := isAllowedTLSKeyPerm(tc.mode); gotAllowed != (tc.want == StatusPASS) {
+				t.Fatalf("isAllowedTLSKeyPerm(%04o) = %v, want %v", tc.mode, gotAllowed, tc.want == StatusPASS)
+			}
+
+			var report DoctorReport
+			simPermCheck := func(path string, maxPerm os.FileMode) (bool, os.FileMode, bool, error) {
+				if path != keyPath {
+					return false, 0, false, fmt.Errorf("unexpected key path %q", path)
+				}
+				return tc.mode&^maxPerm == 0, tc.mode, false, nil
+			}
+			checkWSSListenersWithPerm(&report, listeners, now, simPermCheck)
+			if len(report.Checks) != 1 {
+				t.Fatalf("expected 1 check, got %d (%+v)", len(report.Checks), report.Checks)
+			}
+			chk := report.Checks[0]
+			if chk.Status != tc.want {
+				t.Fatalf("mode %04o: got status %s (%s), want %s", tc.mode, chk.Status, chk.Summary, tc.want)
+			}
+			if tc.want == StatusWARN {
+				wantMode := fmt.Sprintf("%04o", tc.mode)
+				if !strings.Contains(chk.Summary, wantMode) || !strings.Contains(chk.Summary, "0640") {
+					t.Fatalf("warn summary %q missing %q or %q", chk.Summary, wantMode, "0640")
+				}
+			}
+
+			if runtime.GOOS == "linux" {
+				if err := os.Chmod(keyPath, tc.mode); err != nil {
+					t.Fatalf("chmod %04o: %v", tc.mode, err)
+				}
+				var realReport DoctorReport
+				checkWSSListeners(&realReport, listeners, now)
+				if len(realReport.Checks) != 1 || realReport.Checks[0].Status != tc.want {
+					t.Fatalf("linux checkWSSListeners(%04o) = %+v, want %s", tc.mode, realReport.Checks, tc.want)
+				}
+			}
+		})
 	}
 }

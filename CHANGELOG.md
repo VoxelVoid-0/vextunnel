@@ -4,6 +4,22 @@ All notable changes to VexTunnel are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.1.1] - 2026-12-10
+
+### Added & Fixed
+
+- **Bulletproof PEM Reader & Clean Interactive `Ctrl+C` Exit (`cmd/vextunnel`, `internal/cli`):**
+  - Updated `readPEMBlock` to document `cancel` / `q` / `0` abort commands in prompts, return cleanly on `cancel`/`q`/`0`/EOF (`ErrCancelled`), cap pasted PEM input at 64 KiB / 1024 lines, and fail immediately with an actionable message when a `PRIVATE KEY` block is pasted at a `CERTIFICATE` prompt (or vice versa).
+  - Scoped `signal.NotifyContext` graceful shutdown trapping strictly to `serve` mode so `Ctrl+C` during interactive `vex` / `sudo vex` stdin prompts exits immediately and cleanly instead of echoing `^C`.
+- **On-Demand Official Tool Installers (`internal/sysops`, `internal/cli`):**
+  - Extended `ExecRunner` allowlist with `apt-get` (`DEBIAN_FRONTEND=noninteractive`) and `dnf` using a `180s` timeout.
+  - Added strict allowlisted `InstallSystemPackage` (`certbot`, `fail2ban`, enabling `fail2ban` via `systemctl enable --now`) and pure-Go ELF-verified `InstallCloudflaredBinary` (`amd64`/`arm64` from official Cloudflare GitHub releases).
+  - Wired `[y/N]` auto-install prompts into `sudo vex` Option `15` (Let's Encrypt `certbot` and Cloudflare Zero Trust `cloudflared`) and Option `14` Action `4` (`fail2ban`).
+- **Doctor TLS Key `0640` Service-Group Check (`internal/cli`):**
+  - Updated `vextunnel doctor` TLS private key permission audit to accept `0640` (group-readable by the `vextunnel` daemon group with no group-write or world bits) as `[PASS]` while continuing to `[WARN]` on `0644`/`0660`/`0604`.
+- **Custom Cloudflare CDN HTTPS Port in Single-Domain Mode (`internal/cli`):**
+  - Added an optional WSS/HTTPS port prompt (default `443`, supporting CF CDN ports such as `2053`, `2083`, `2087`, `2096`, `8443`) to Option `15` -> Mode `1`, cleanly replacing existing `wss` listeners on `0.0.0.0:<port>`, formatting `portal.public_base_url` with `:port` only when non-443, and printing a post-setup firewall reminder (`Option 14 -> 3` + cloud TCP `<port>`).
+
 ## [2.1.0] - 2026-12-10
 
 ### Added

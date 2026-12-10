@@ -29,6 +29,7 @@ const (
 	StatusFAIL CheckStatus = "FAIL"
 
 	certWarnWindow = 14 * 24 * time.Hour
+	maxTLSKeyPerm  os.FileMode = 0o640
 )
 
 // CheckResult records one diagnostic audit item.
@@ -170,7 +171,21 @@ func checkHostKeyDir(report *DoctorReport, dir string) {
 	report.add("hostkey_dir", StatusPASS, fmt.Sprintf("exists (%s, mode=%04o)", dir, perm))
 }
 
+func isAllowedTLSKeyPerm(mode os.FileMode) bool {
+	perm := mode.Perm()
+	return perm&0o027 == 0 && perm&^maxTLSKeyPerm == 0
+}
+
 func checkWSSListeners(report *DoctorReport, listeners []config.ListenerConfig, now time.Time) {
+	checkWSSListenersWithPerm(report, listeners, now, sysops.PermissionCheck)
+}
+
+func checkWSSListenersWithPerm(
+	report *DoctorReport,
+	listeners []config.ListenerConfig,
+	now time.Time,
+	permCheck func(path string, maxPerm os.FileMode) (bool, os.FileMode, bool, error),
+) {
 	checked := 0
 	for i, ln := range listeners {
 		if !ln.Enabled || ln.Mode != config.ModeWSS {
@@ -192,13 +207,13 @@ func checkWSSListeners(report *DoctorReport, listeners []config.ListenerConfig, 
 			continue
 		}
 		// Never read private key contents; verify existence and mode only.
-		keyOK, keyPerm, keySkipped, keyErr := sysops.PermissionCheck(ln.TLSKeyFile, 0o600)
+		keyOK, keyPerm, keySkipped, keyErr := permCheck(ln.TLSKeyFile, maxTLSKeyPerm)
 		if keyErr != nil {
 			report.add(name, StatusFAIL, fmt.Sprintf("tls_key_file %s: %v", ln.TLSKeyFile, keyErr))
 			continue
 		}
-		if !keyOK {
-			report.add(name, StatusWARN, fmt.Sprintf("tls_key_file %s permissions %04o exceed 0600", ln.TLSKeyFile, keyPerm))
+		if !keySkipped && (!keyOK || !isAllowedTLSKeyPerm(keyPerm)) {
+			report.add(name, StatusWARN, fmt.Sprintf("tls_key_file %s permissions %04o exceed 0640", ln.TLSKeyFile, keyPerm))
 			continue
 		}
 		remaining := cert.NotAfter.Sub(now)

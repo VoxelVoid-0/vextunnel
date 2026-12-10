@@ -20,18 +20,21 @@ var ErrUsage = errors.New("cli: invalid usage")
 
 // App coordinates interactive menu sessions and scriptable admin commands.
 type App struct {
-	Config     config.Config
-	ConfigPath string
-	CertDir    string
-	Version    string
-	Client     *adminapi.Client
-	Runner     sysops.Runner
-	Detector   sysops.Detector
-	UpdateOpts *sysops.UpdateOptions
-	In         io.Reader
-	Out        io.Writer
-	Err        io.Writer
-	Now        func() time.Time
+	Config                 config.Config
+	ConfigPath             string
+	CertDir                string
+	Fail2banDir            string
+	Version                string
+	Client                 *adminapi.Client
+	Runner                 sysops.Runner
+	Detector               sysops.Detector
+	UpdateOpts             *sysops.UpdateOptions
+	LetsEncryptOpts        *sysops.LetsEncryptOptions
+	CloudflaredInstallOpts *sysops.CloudflaredInstallOptions
+	In                     io.Reader
+	Out                    io.Writer
+	Err                    io.Writer
+	Now                    func() time.Time
 }
 
 // NewClientFromConfig constructs an adminapi.Client using AdminAPI config fields.

@@ -17,6 +17,7 @@ import (
 const (
 	defaultCommandTimeout = 5 * time.Second
 	longCommandTimeout    = 90 * time.Second
+	pkgCommandTimeout     = 180 * time.Second
 )
 
 var (
@@ -40,6 +41,8 @@ var (
 		"ss":              {},
 		"certbot":         {},
 		"cloudflared":     {},
+		"apt-get":         {},
+		"dnf":             {},
 	}
 
 	ifaceRe     = regexp.MustCompile(`^[A-Za-z0-9_.:-]{1,15}$`)
@@ -74,7 +77,10 @@ func (r ExecRunner) Run(ctx context.Context, name string, args ...string) ([]byt
 		runCtx, cancel = context.WithTimeout(ctx, r.Timeout)
 	} else if _, hasDeadline := ctx.Deadline(); !hasDeadline {
 		timeout := defaultCommandTimeout
-		if name == "certbot" || name == "cloudflared" {
+		switch name {
+		case "apt-get", "dnf":
+			timeout = pkgCommandTimeout
+		case "certbot", "cloudflared":
 			timeout = longCommandTimeout
 		}
 		runCtx, cancel = context.WithTimeout(ctx, timeout)
@@ -84,6 +90,9 @@ func (r ExecRunner) Run(ctx context.Context, name string, args ...string) ([]byt
 	}
 
 	cmd := exec.CommandContext(runCtx, name, args...)
+	if name == "apt-get" {
+		cmd.Env = append(os.Environ(), "DEBIAN_FRONTEND=noninteractive")
+	}
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		if errors.Is(err, exec.ErrNotFound) {
