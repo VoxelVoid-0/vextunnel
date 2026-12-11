@@ -139,14 +139,14 @@ func (a *App) menuAccessManage(ctx context.Context, sc *bufio.Scanner) error {
 	fmt.Fprintln(out, st.rule(dashboardBoxWidth(termWidth(out))))
 	fmt.Fprintln(out)
 	fmt.Fprintln(out, "   1. Update VPN Host / Sub Link URL Only")
-	fmt.Fprintln(out, "   2. Update / Rotate WSS TLS Certificate")
+	fmt.Fprintln(out, "   2. Enable or Rotate WSS (TLS) Listener & Certificate")
 	fmt.Fprintln(out, "   3. Replace or Uninstall cloudflared Tunnel")
 	fmt.Fprintln(out, "   0. Back")
 	fmt.Fprintln(out)
 
-	choice, ok := a.promptLine(sc, "Select management action [0-3]: ")
-	if !ok || choice == "0" {
-		return nil
+	choice, err := a.promptRequired(sc, "Select management action [0-3]: ")
+	if err != nil {
+		return err
 	}
 	switch choice {
 	case "1":
@@ -219,7 +219,7 @@ func validateVPNHostInput(raw string) (string, error) {
 
 func (a *App) menuAccessManageRotateCert(ctx context.Context, sc *bufio.Scanner) error {
 	out := a.out()
-	writeSectionHeader(out, "Update / Rotate WSS TLS Certificate")
+	writeSectionHeader(out, "Enable or Rotate WSS (TLS) Listener & Certificate")
 
 	defPort := defaultWSSPort(a.Config)
 	portPrompt := fmt.Sprintf("WSS / HTTPS Port [%d] (CF CDN: 443, 2053, 2083, 2087, 2096, 8443): ", defPort)
@@ -248,6 +248,7 @@ func (a *App) menuAccessManageRotateCert(ctx context.Context, sc *bufio.Scanner)
 
 	err = a.applyConfigChange(ctx, func(cfg *config.Config) error {
 		cfg.Listeners = upsertWSSListener(cfg.Listeners, port, certPath, keyPath)
+		syncPortalPublicPort(cfg)
 		return nil
 	})
 	if err != nil {
@@ -260,8 +261,7 @@ func (a *App) menuAccessManageRotateCert(ctx context.Context, sc *bufio.Scanner)
 	fmt.Fprintf(out, "  Certificate      : %s\n", certPath)
 	fmt.Fprintf(out, "  Private Key      : %s\n", keyPath)
 	warnWSSCertHostnameMismatch(out, a.Config)
-	fmt.Fprintf(out, "  Firewall Action  : Ensure TCP %d is open in Option 14 -> 3 and your cloud firewall.\n\n", port)
-	return nil
+	return a.promptApplyFirewallNow(ctx, sc, port)
 }
 
 func (a *App) menuAccessManageTunnel(ctx context.Context, sc *bufio.Scanner) error {

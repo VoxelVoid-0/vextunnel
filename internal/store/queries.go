@@ -40,6 +40,7 @@ type DBStats struct {
 	TotalUsers     int   `json:"total_users"`
 	ActiveUsers    int   `json:"active_users"`
 	LockedUsers    int   `json:"locked_users"`
+	ExpiredUsers   int   `json:"expired_users"`
 	ExhaustedUsers int   `json:"exhausted_users"`
 	TotalUpBytes   int64 `json:"total_up_bytes"`
 	TotalDownBytes int64 `json:"total_down_bytes"`
@@ -281,22 +282,28 @@ func (s *Store) Stats(ctx context.Context) (DBStats, error) {
 	if s == nil {
 		return DBStats{}, fmt.Errorf("%w: nil store", ErrInvalidInput)
 	}
+	nowUnix := time.Now().UTC().Unix()
 	var st DBStats
 	err := s.readDB.QueryRowContext(ctx, `
 		SELECT
 			COUNT(*),
-			COALESCE(SUM(CASE WHEN locked = 0 AND status = ? THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN locked = 0 AND status != ? AND (expires_at = 0 OR expires_at > ?) AND (quota_bytes = 0 OR used_bytes < quota_bytes) THEN 1 ELSE 0 END), 0),
 			COALESCE(SUM(CASE WHEN locked = 1 OR status = ? THEN 1 ELSE 0 END), 0),
-			COALESCE(SUM(CASE WHEN status = ? THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN locked = 0 AND status != ? AND expires_at > 0 AND expires_at <= ? THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN locked = 0 AND status != ? AND (expires_at = 0 OR expires_at > ?) AND (status = ? OR (quota_bytes > 0 AND used_bytes >= quota_bytes)) THEN 1 ELSE 0 END), 0),
 			COALESCE(SUM(used_up_bytes), 0),
 			COALESCE(SUM(used_down_bytes), 0),
 			COALESCE(SUM(used_bytes), 0)
 		FROM users`,
-		StatusActive, StatusLocked, StatusExhausted,
+		StatusLocked, nowUnix,
+		StatusLocked,
+		StatusLocked, nowUnix,
+		StatusLocked, nowUnix, StatusExhausted,
 	).Scan(
 		&st.TotalUsers,
 		&st.ActiveUsers,
 		&st.LockedUsers,
+		&st.ExpiredUsers,
 		&st.ExhaustedUsers,
 		&st.TotalUpBytes,
 		&st.TotalDownBytes,

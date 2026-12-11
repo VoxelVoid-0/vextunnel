@@ -133,3 +133,13 @@ func (s *Store) UpdateUserAtomic(ctx context.Context, username string, upd UserU
 	}
 	return &u, nil
 }
+
+func computeUnlockedStatus(expiresAt time.Time, quotaBytes, usedBytes int64, now time.Time) string {
+	if !expiresAt.IsZero() && !now.Before(expiresAt) {
+		return StatusExpired
+	}
+	if quotaBytes > 0 && usedBytes >= quotaBytes {
+		return StatusExhausted
+	}
+	return StatusActive
+}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"math/big"
+	"net"
 	"sort"
 	"strconv"
 	"strings"
@@ -135,8 +136,8 @@ func WriteHealth(w io.Writer, h *adminapi.HealthResponse) {
 	fmt.Fprintf(tw, "Uptime:\t%s\n", FormatDuration(h.UptimeSec))
 	fmt.Fprintf(tw, "Active Sessions:\t%d\n", h.ActiveSessions)
 	fmt.Fprintf(tw, "Pending RAM (Up/Down):\t%s / %s\n", FormatBytes(h.PendingUpBytes), FormatBytes(h.PendingDownBytes))
-	fmt.Fprintf(tw, "Users (Total/Active/Locked/Exhausted):\t%d / %d / %d / %d\n",
-		h.DB.TotalUsers, h.DB.ActiveUsers, h.DB.LockedUsers, h.DB.ExhaustedUsers)
+	fmt.Fprintf(tw, "Users (Total/Active/Locked/Expired/Exhausted):\t%d / %d / %d / %d / %d\n",
+		h.DB.TotalUsers, h.DB.ActiveUsers, h.DB.LockedUsers, h.DB.ExpiredUsers, h.DB.ExhaustedUsers)
 	fmt.Fprintf(tw, "Persisted Total Traffic:\t%s (Up: %s, Down: %s)\n",
 		FormatBytes(h.DB.TotalUsedBytes), FormatBytes(h.DB.TotalUpBytes), FormatBytes(h.DB.TotalDownBytes))
 	_ = tw.Flush()
@@ -188,7 +189,7 @@ func WriteUserDetail(w io.Writer, cfg config.Config, u *adminapi.UserResponse, n
 	}
 	for _, ln := range cfg.Listeners {
 		if ln.Enabled {
-			endpoints = append(endpoints, fmt.Sprintf("%s%s (%s)", host, ln.Addr, ln.Mode))
+			endpoints = append(endpoints, fmt.Sprintf("%s (%s)", formatClientEndpoint(host, ln.Addr), ln.Mode))
 		}
 	}
 	udpgwStr := "disabled"
@@ -303,6 +304,13 @@ func writeJSONIndented(w io.Writer, v any) error {
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
 	return enc.Encode(v)
+}
+
+func formatClientEndpoint(host, addr string) string {
+	if _, port, err := net.SplitHostPort(strings.TrimSpace(addr)); err == nil && port != "" {
+		return net.JoinHostPort(host, port)
+	}
+	return host + strings.TrimSpace(addr)
 }
 
 func fallbackDash(s string) string {

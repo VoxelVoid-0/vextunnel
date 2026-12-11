@@ -101,7 +101,10 @@ func (a *App) RunMenu(ctx context.Context) error {
 			}
 			continue
 		}
-		if err != nil && !errors.Is(err, ErrCancelled) {
+		if errors.Is(err, ErrCancelled) {
+			continue
+		}
+		if err != nil {
 			fmt.Fprintf(a.out(), "Error: %v\n", formatMenuError(err))
 		}
 		if interactive && !a.pauseForReturn(scanner, st) {
@@ -186,39 +189,42 @@ func (a *App) menuListUsers(ctx context.Context) error {
 }
 
 func (a *App) menuCreateUser(ctx context.Context, sc *bufio.Scanner) error {
-	username, ok := a.promptLine(sc, "Username: ")
-	if !ok || username == "" {
-		return fmt.Errorf("username is required")
+	a.printFormCancelHint()
+	username, err := a.promptRequired(sc, "Username: ")
+	if err != nil {
+		return err
 	}
-	pass, ok := a.promptLine(sc, "Password (leave empty to auto-generate): ")
-	if !ok {
-		return nil
+	if err := validateCLIUsername(username); err != nil {
+		return err
+	}
+	pass, err := a.promptOptional(sc, "Password (leave empty to auto-generate): ")
+	if err != nil {
+		return err
 	}
 	generated := false
 	if pass == "" {
-		var err error
 		pass, err = GeneratePassword(16)
 		if err != nil {
 			return err
 		}
 		generated = true
 	}
-	quotaStr, ok := a.promptLine(sc, "Quota GB [0 = unlimited]: ")
-	if !ok {
-		return nil
+	quotaStr, err := a.promptOptionalAllowZero(sc, "Quota GB [0 = unlimited]: ")
+	if err != nil {
+		return err
 	}
 	quotaBytes, err := ParseQuotaGB(quotaStr)
 	if err != nil {
 		return err
 	}
-	daysStr, ok := a.promptLine(sc, "Expiry days [0 = never]: ")
-	if !ok {
-		return nil
+	daysStr, err := a.promptOptionalAllowZero(sc, "Expiry days [0 = never]: ")
+	if err != nil {
+		return err
 	}
 	var exp *time.Time
 	if daysStr != "" && daysStr != "0" {
-		days, err := strconv.Atoi(daysStr)
-		if err != nil || days < 0 {
+		days, convErr := strconv.Atoi(daysStr)
+		if convErr != nil || days < 0 {
 			return fmt.Errorf("invalid expiry days %q", daysStr)
 		}
 		if days > 0 {
@@ -226,21 +232,21 @@ func (a *App) menuCreateUser(ctx context.Context, sc *bufio.Scanner) error {
 			exp = &t
 		}
 	}
-	maxDevStr, ok := a.promptLine(sc, "Max devices [1]: ")
-	if !ok {
-		return nil
+	maxDevStr, err := a.promptOptional(sc, "Max devices [1]: ")
+	if err != nil {
+		return err
 	}
 	maxDev := 1
 	if maxDevStr != "" {
-		v, err := strconv.Atoi(maxDevStr)
-		if err != nil || v < 1 {
+		v, convErr := strconv.Atoi(maxDevStr)
+		if convErr != nil || v < 1 {
 			return fmt.Errorf("invalid max devices %q", maxDevStr)
 		}
 		maxDev = v
 	}
-	note, ok := a.promptLine(sc, "Note (optional): ")
-	if !ok {
-		return nil
+	note, err := a.promptOptional(sc, "Note (optional): ")
+	if err != nil {
+		return err
 	}
 
 	client, err := a.requireClient()
@@ -258,19 +264,22 @@ func (a *App) menuCreateUser(ctx context.Context, sc *bufio.Scanner) error {
 	if err != nil {
 		return err
 	}
+	now := a.now()
 	fmt.Fprintln(a.out())
-	WriteUserDetail(a.out(), a.Config, created, a.now())
+	WriteUserDetail(a.out(), a.Config, created, now)
 	if generated {
 		fmt.Fprintf(a.out(), "Generated Password (save now, not stored in plaintext): %s\n", pass)
 	}
+	fmt.Fprintln(a.out())
+	WriteClientCopyBlock(a.out(), a.Config, created, pass, now)
 	fmt.Fprintln(a.out())
 	return nil
 }
 
 func (a *App) menuUserDetail(ctx context.Context, sc *bufio.Scanner) error {
-	username, ok := a.promptLine(sc, "Username: ")
-	if !ok || username == "" {
-		return fmt.Errorf("username is required")
+	username, err := a.promptRequired(sc, "Username (0/q to cancel): ")
+	if err != nil {
+		return err
 	}
 	client, err := a.requireClient()
 	if err != nil {

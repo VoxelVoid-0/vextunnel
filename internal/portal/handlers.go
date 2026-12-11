@@ -22,57 +22,65 @@ type dailyView struct {
 }
 
 type subJSONResponse struct {
-	Username          string      `json:"username"`
-	Status            string      `json:"status"`
-	StatusLabel       string      `json:"status_label"`
-	HasQuota          bool        `json:"has_quota"`
-	QuotaBytes        int64       `json:"quota_bytes"`
-	UsedUpBytes       int64       `json:"used_up_bytes"`
-	UsedDownBytes     int64       `json:"used_down_bytes"`
-	UsedBytes         int64       `json:"used_bytes"`
-	RemainingBytes    int64       `json:"remaining_bytes"`
-	UsagePercent      int         `json:"usage_percent"`
-	UsagePercentExact float64     `json:"usage_percent_exact"`
-	UsedHuman         string      `json:"used_human"`
-	QuotaHuman        string      `json:"quota_human"`
-	UpHuman           string      `json:"up_human"`
-	DownHuman         string      `json:"down_human"`
-	RemainingHuman    string      `json:"remaining_human"`
-	ActiveSessions    int         `json:"active_sessions"`
-	MaxDevices        int         `json:"max_devices"`
-	ExpiresAt         *time.Time  `json:"expires_at,omitempty"`
-	ExpiresText       string      `json:"expires_text"`
-	DaysLeftText      string      `json:"days_left_text"`
-	Daily             []dailyView `json:"daily_usage"`
+	Username          string         `json:"username"`
+	Status            string         `json:"status"`
+	StatusLabel       string         `json:"status_label"`
+	HasQuota          bool           `json:"has_quota"`
+	QuotaBytes        int64          `json:"quota_bytes"`
+	UsedUpBytes       int64          `json:"used_up_bytes"`
+	UsedDownBytes     int64          `json:"used_down_bytes"`
+	UsedBytes         int64          `json:"used_bytes"`
+	RemainingBytes    int64          `json:"remaining_bytes"`
+	UsagePercent      int            `json:"usage_percent"`
+	UsagePercentExact float64        `json:"usage_percent_exact"`
+	UsedHuman         string         `json:"used_human"`
+	QuotaHuman        string         `json:"quota_human"`
+	UpHuman           string         `json:"up_human"`
+	DownHuman         string         `json:"down_human"`
+	RemainingHuman    string         `json:"remaining_human"`
+	ActiveSessions    int            `json:"active_sessions"`
+	MaxDevices        int            `json:"max_devices"`
+	ExpiresAt         *time.Time     `json:"expires_at,omitempty"`
+	ExpiresText       string         `json:"expires_text"`
+	DaysLeftText      string         `json:"days_left_text"`
+	Endpoints         []endpointView `json:"endpoints,omitempty"`
+	Daily             []dailyView    `json:"daily_usage"`
 }
 
 type pageView struct {
-	Nonce            string
-	Title            string
-	Username         string
-	Status           string
-	StatusLabel      string
-	RingClass        string
-	HasQuota         bool
-	UsagePercent     float64
-	UsagePercentText string
-	UsedHuman        string
-	QuotaHuman       string
-	UpHuman          string
-	DownHuman        string
-	RemainingText    string
-	ActiveSessions   int
-	MaxDevices       int
-	ExpiresText      string
-	DaysLeftText     string
-	Note             string
-	PublicHost       string
-	PublicPort       int
-	UDPGWEnabled     bool
-	UDPGWPort        int
-	SubPath          string
-	PayloadSnippet   string
-	Daily            []dailyView
+	Nonce                string
+	Title                string
+	Username             string
+	Status               string
+	StatusLabel          string
+	ShowAlert            bool
+	AlertClass           string
+	AlertTitle           string
+	AlertBody            string
+	RingClass            string
+	HasQuota             bool
+	UsagePercent         float64
+	UsagePercentText     string
+	UsedHuman            string
+	QuotaHuman           string
+	UpHuman              string
+	DownHuman            string
+	RemainingText        string
+	ActiveSessions       int
+	MaxDevices           int
+	ExpiresText          string
+	DaysLeftText         string
+	Note                 string
+	PublicHost           string
+	PublicPort           int
+	Endpoints            []endpointView
+	ActiveEndpoint       endpointView
+	HasMultipleEndpoints bool
+	UDPGWEnabled         bool
+	UDPGWPort            int
+	SubPath              string
+	PayloadSnippet       string
+	Daily                []dailyView
 }
 
 type usageSummary struct {
@@ -126,9 +134,13 @@ func (s *Server) handleSub(w http.ResponseWriter, r *http.Request) {
 	totalDown := u.UsedDownBytes + pendDown
 	totalUsed := u.UsedBytes + pendUp + pendDown
 
+	now := s.opts.Now()
 	usage := computeUsage(u.QuotaBytes, totalUp, totalDown, totalUsed)
-	statusKey, statusLabel := formatStatusLabel(u.Status)
-	expText, daysLeftText := formatExpiry(u.ExpiresAt, s.opts.Now())
+	effectiveStatus := u.EffectiveStatus(now, pendUp+pendDown)
+	statusKey, statusLabel := formatStatusLabel(effectiveStatus)
+	expText, daysLeftText := formatExpiry(u.ExpiresAt, now)
+	endpoints := resolvePortalEndpoints(s.opts)
+	activeEp := endpoints[0]
 
 	dailyRows, err := s.opts.Store.ListDailyUsage(r.Context(), u.Username, 14)
 	if err != nil {
@@ -166,6 +178,7 @@ func (s *Server) handleSub(w http.ResponseWriter, r *http.Request) {
 			ExpiresAt:         exp,
 			ExpiresText:       expText,
 			DaysLeftText:      daysLeftText,
+			Endpoints:         endpoints,
 			Daily:             dailyViews,
 		})
 		return
@@ -175,34 +188,41 @@ func (s *Server) handleSub(w http.ResponseWriter, r *http.Request) {
 	if udpgwPort <= 0 {
 		udpgwPort = 7300
 	}
-	payload := fmt.Sprintf("GET / HTTP/1.1[crlf]Host: %s[crlf]Upgrade: websocket[crlf]Connection: Upgrade[crlf][crlf]", s.opts.PublicHost)
+	showAlert, alertClass, alertTitle, alertBody := buildStatusBanner(statusKey, usage)
 	s.renderHTML(w, r, pageView{
-		Nonce:            nonceFromContext(r.Context()),
-		Title:            s.opts.Title,
-		Username:         u.Username,
-		Status:           statusKey,
-		StatusLabel:      statusLabel,
-		RingClass:        usage.ringClass,
-		HasQuota:         usage.hasQuota,
-		UsagePercent:     usage.pctFloat,
-		UsagePercentText: usage.pctText,
-		UsedHuman:        usage.usedHuman,
-		QuotaHuman:       usage.quotaHuman,
-		UpHuman:          usage.upHuman,
-		DownHuman:        usage.downHuman,
-		RemainingText:    usage.remainingHuman,
-		ActiveSessions:   activeSess,
-		MaxDevices:       u.MaxDevices,
-		ExpiresText:      expText,
-		DaysLeftText:     daysLeftText,
-		Note:             u.Note,
-		PublicHost:       s.opts.PublicHost,
-		PublicPort:       s.opts.PublicPort,
-		UDPGWEnabled:     !s.opts.UDPGWDisabled,
-		UDPGWPort:        udpgwPort,
-		SubPath:          "/sub/" + token,
-		PayloadSnippet:   payload,
-		Daily:            dailyViews,
+		Nonce:                nonceFromContext(r.Context()),
+		Title:                s.opts.Title,
+		Username:             u.Username,
+		Status:               statusKey,
+		StatusLabel:          statusLabel,
+		ShowAlert:            showAlert,
+		AlertClass:           alertClass,
+		AlertTitle:           alertTitle,
+		AlertBody:            alertBody,
+		RingClass:            usage.ringClass,
+		HasQuota:             usage.hasQuota,
+		UsagePercent:         usage.pctFloat,
+		UsagePercentText:     usage.pctText,
+		UsedHuman:            usage.usedHuman,
+		QuotaHuman:           usage.quotaHuman,
+		UpHuman:              usage.upHuman,
+		DownHuman:            usage.downHuman,
+		RemainingText:        usage.remainingHuman,
+		ActiveSessions:       activeSess,
+		MaxDevices:           u.MaxDevices,
+		ExpiresText:          expText,
+		DaysLeftText:         daysLeftText,
+		Note:                 u.Note,
+		PublicHost:           s.opts.PublicHost,
+		PublicPort:           activeEp.Port,
+		Endpoints:            endpoints,
+		ActiveEndpoint:       activeEp,
+		HasMultipleEndpoints: len(endpoints) > 1,
+		UDPGWEnabled:         !s.opts.UDPGWDisabled,
+		UDPGWPort:            udpgwPort,
+		SubPath:              "/sub/" + token,
+		PayloadSnippet:       activeEp.Payload,
+		Daily:                dailyViews,
 	})
 }
 
@@ -263,76 +283,4 @@ func computeUsage(quotaBytes, totalUp, totalDown, totalUsed int64) usageSummary 
 		summary.ringClass = "ring-ok"
 	}
 	return summary
-}
-
-func formatStatusLabel(raw string) (string, string) {
-	key := strings.ToLower(strings.TrimSpace(raw))
-	if key == "" {
-		return "unknown", "Unknown"
-	}
-	return key, strings.ToUpper(key[:1]) + key[1:]
-}
-
-func formatExpiry(expiresAt, now time.Time) (string, string) {
-	if expiresAt.IsZero() {
-		return "Never", "Never expires"
-	}
-	expUTC := expiresAt.UTC()
-	expText := expUTC.Format("2006-01-02 15:04")
-	rem := expUTC.Sub(now.UTC())
-	switch {
-	case rem <= 0:
-		return expText, "Expired"
-	case rem < 24*time.Hour:
-		return expText, "< 1 day"
-	case rem < 48*time.Hour:
-		return expText, "1 day"
-	default:
-		return expText, fmt.Sprintf("%d days", int(rem/(24*time.Hour)))
-	}
-}
-
-func buildDailyViews(rows []store.DailyUsage) []dailyView {
-	if len(rows) == 0 {
-		return []dailyView{}
-	}
-	var maxTotal int64
-	for _, row := range rows {
-		if t := row.UpBytes + row.DownBytes; t > maxTotal {
-			maxTotal = t
-		}
-	}
-	out := make([]dailyView, 0, len(rows))
-	for _, row := range rows {
-		tot := row.UpBytes + row.DownBytes
-		pct := 0
-		if maxTotal > 0 {
-			pct = int((tot * 100) / maxTotal)
-		}
-		out = append(out, dailyView{
-			DayUTC:     row.DayUTC,
-			UpBytes:    row.UpBytes,
-			DownBytes:  row.DownBytes,
-			TotalHuman: formatBytes(tot),
-			Percent:    pct,
-		})
-	}
-	return out
-}
-
-func formatBytes(n int64) string {
-	if n < 0 {
-		n = 0
-	}
-	const unit = 1024
-	if n < unit {
-		return fmt.Sprintf("%d B", n)
-	}
-	div, exp := int64(unit), 0
-	for v := n / unit; v >= unit && exp < 4; v /= unit {
-		div *= unit
-		exp++
-	}
-	suffixes := []string{"KiB", "MiB", "GiB", "TiB", "PiB"}
-	return fmt.Sprintf("%.2f %s", float64(n)/float64(div), suffixes[exp])
 }

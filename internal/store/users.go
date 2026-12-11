@@ -77,6 +77,23 @@ func (u User) IsQuotaExceeded(pendingBytes int64) bool {
 	return pendingBytes >= u.QuotaBytes-u.UsedBytes
 }
 
+// EffectiveStatus computes the live account status from lock, expiry, and quota state.
+func (u *User) EffectiveStatus(now time.Time, pendingBytes int64) string {
+	if u == nil {
+		return ""
+	}
+	if u.IsLocked() {
+		return StatusLocked
+	}
+	if u.IsExpired(now) {
+		return StatusExpired
+	}
+	if u.IsQuotaExceeded(pendingBytes) {
+		return StatusExhausted
+	}
+	return StatusActive
+}
+
 // HashPassword hashes password using the v1-compatible PBKDF2-SHA256 format.
 func HashPassword(password string) (string, error) {
 	return security.HashPasswordPBKDF2(password)
@@ -251,16 +268,6 @@ func (s *Store) SetLocked(ctx context.Context, username string, locked bool) err
 		return fmt.Errorf("store: set locked for %q: %w", username, err)
 	}
 	return ensureOneRowAffected(res, username)
-}
-
-func computeUnlockedStatus(expiresAt time.Time, quotaBytes, usedBytes int64, now time.Time) string {
-	if !expiresAt.IsZero() && !now.Before(expiresAt) {
-		return StatusExpired
-	}
-	if quotaBytes > 0 && usedBytes >= quotaBytes {
-		return StatusExhausted
-	}
-	return StatusActive
 }
 
 // UpdatePassword updates a user's stored password hash.

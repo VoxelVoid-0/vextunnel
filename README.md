@@ -158,7 +158,11 @@ For IP-only deployments, Option 15 can enable Direct HTTP Sub Links on port 80 (
 
 ```caddyfile
 sub.example.com {
-    reverse_proxy 127.0.0.1:8088
+    reverse_proxy 127.0.0.1:8088 {
+        # Required when NOT behind Cloudflare so untrusted clients cannot spoof
+        # CF-Connecting-IP or collide into a single 127.0.0.1 rate-limit bucket:
+        header_up CF-Connecting-IP {remote_host}
+    }
 }
 ```
 
@@ -176,6 +180,9 @@ server {
         proxy_pass http://127.0.0.1:8088;
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-Proto $scheme;
+        # Required when NOT behind Cloudflare so untrusted clients cannot spoof
+        # CF-Connecting-IP or collide into a single 127.0.0.1 rate-limit bucket:
+        proxy_set_header CF-Connecting-IP $remote_addr;
     }
 }
 ```

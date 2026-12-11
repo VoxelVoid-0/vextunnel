@@ -22,9 +22,9 @@ func (a *App) menuAccessSetup(ctx context.Context, sc *bufio.Scanner) error {
 	fmt.Fprintln(out, "   0. Back")
 	fmt.Fprintln(out)
 
-	choice, ok := a.promptLine(sc, "Select access mode [0-4]: ")
-	if !ok || choice == "0" {
-		return nil
+	choice, err := a.promptRequired(sc, "Select access mode [0-4]: ")
+	if err != nil {
+		return err
 	}
 
 	switch choice {
@@ -145,8 +145,7 @@ func (a *App) menuAccessSingleDomain(ctx context.Context, sc *bufio.Scanner) err
 	fmt.Fprintf(out, "  Private Key      : %s\n", keyPath)
 	fmt.Fprintf(out, "  Sample Sub Link  : %s/sub/<token>\n", baseURL)
 	fmt.Fprintf(out, "  Stealth Routing  : / returns 404 to browsers while VPN clients connect cleanly to %s\n", domain)
-	fmt.Fprintf(out, "  Firewall Action  : Run Option 14 -> 3 (Apply Firewall) and ensure TCP %d is open in your cloud provider's security list/firewall.\n\n", port)
-	return nil
+	return a.promptApplyFirewallNow(ctx, sc, port)
 }
 
 func (a *App) menuAccessCloudflareZT(ctx context.Context, sc *bufio.Scanner) error {
@@ -204,6 +203,7 @@ func (a *App) menuAccessCloudflareZT(ctx context.Context, sc *bufio.Scanner) err
 		cfg.Portal.PublicHost = vpnHost
 		cfg.Portal.PublicBaseURL = subBaseURL
 		cfg.Portal.ExposeViaIngress = false
+		syncPortalPublicPort(cfg)
 		return nil
 	})
 	if err != nil {
@@ -215,7 +215,15 @@ func (a *App) menuAccessCloudflareZT(ctx context.Context, sc *bufio.Scanner) err
 	fmt.Fprintf(out, "  VPN Host                 : %s\n", vpnHost)
 	fmt.Fprintf(out, "  Sub Link Base            : %s\n", subBaseURL)
 	fmt.Fprintf(out, "  Zero Trust Route Mapping : %s -> http://%s\n\n", subHost, portalAddr)
-	return nil
+
+	enableWSS, confirmErr := a.promptConfirm(sc, "Enable HTTPS/WSS VPN listener (port 443/8443) as well? [y/N]: ", false)
+	if confirmErr != nil {
+		return nil
+	}
+	if enableWSS {
+		return a.menuAccessManageRotateCert(ctx, sc)
+	}
+	return a.promptApplyFirewallNow(ctx, sc, 0)
 }
 
 func (a *App) menuAccessIPOnly(ctx context.Context, sc *bufio.Scanner) error {
@@ -283,6 +291,7 @@ func (a *App) menuAccessIPOnly(ctx context.Context, sc *bufio.Scanner) error {
 			cfg.Portal.PublicHost = ipStr
 			cfg.Portal.PublicBaseURL = ""
 			cfg.Portal.ExposeViaIngress = false
+			syncPortalPublicPort(cfg)
 			return nil
 		})
 		if err != nil {

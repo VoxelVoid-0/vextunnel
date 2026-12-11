@@ -13,14 +13,31 @@ import (
 )
 
 func (a *App) menuUpdateUser(ctx context.Context, sc *bufio.Scanner) error {
-	username, ok := a.promptLine(sc, "Username to update: ")
-	if !ok || username == "" {
-		return fmt.Errorf("username is required")
+	a.printFormCancelHint()
+	username, err := a.promptRequired(sc, "Username to update: ")
+	if err != nil {
+		return err
 	}
+	client, err := a.requireClient()
+	if err != nil {
+		return err
+	}
+	current, err := client.GetUser(ctx, username)
+	if err != nil {
+		return err
+	}
+
+	now := a.now()
+	curQuota := "unlimited"
+	if current.QuotaBytes > 0 {
+		curQuota = FormatBytes(current.QuotaBytes)
+	}
+	curExp := FormatExpiry(current.ExpiresAt, now)
+
 	var req adminapi.UpdateUserRequest
-	quotaStr, ok := a.promptLine(sc, "New Quota GB (blank = keep): ")
-	if !ok {
-		return nil
+	quotaStr, err := a.promptOptionalAllowZero(sc, fmt.Sprintf("New Quota GB [current: %s] (blank = keep, 0 = unlimited): ", curQuota))
+	if err != nil {
+		return err
 	}
 	if quotaStr != "" {
 		qb, err := ParseQuotaGB(quotaStr)
@@ -29,25 +46,21 @@ func (a *App) menuUpdateUser(ctx context.Context, sc *bufio.Scanner) error {
 		}
 		req.QuotaBytes = &qb
 	}
-	daysStr, ok := a.promptLine(sc, "New Expiry days from now (blank = keep, 0 = clear): ")
-	if !ok {
-		return nil
+	daysStr, err := a.promptOptionalAllowZero(sc, fmt.Sprintf("New Expiry days [current: %s] (+N extends, N from now, 0 = never, blank = keep): ", curExp))
+	if err != nil {
+		return err
 	}
 	if daysStr != "" {
-		days, err := strconv.Atoi(daysStr)
-		if err != nil || days < 0 {
-			return fmt.Errorf("invalid expiry days %q", daysStr)
+		expAt, clearExp, err := parseUpdateExpiryInput(daysStr, current.ExpiresAt, now)
+		if err != nil {
+			return err
 		}
-		if days == 0 {
-			req.ClearExpiry = true
-		} else {
-			t := a.now().Add(time.Duration(days) * 24 * time.Hour)
-			req.ExpiresAt = &t
-		}
+		req.ExpiresAt = expAt
+		req.ClearExpiry = clearExp
 	}
-	devStr, ok := a.promptLine(sc, "New Max Devices (blank = keep): ")
-	if !ok {
-		return nil
+	devStr, err := a.promptOptional(sc, fmt.Sprintf("New Max Devices [current: %d] (blank = keep): ", current.MaxDevices))
+	if err != nil {
+		return err
 	}
 	if devStr != "" {
 		d, err := strconv.Atoi(devStr)
@@ -56,16 +69,16 @@ func (a *App) menuUpdateUser(ctx context.Context, sc *bufio.Scanner) error {
 		}
 		req.MaxDevices = &d
 	}
-	pass, ok := a.promptLine(sc, "New Password (blank = keep): ")
-	if !ok {
-		return nil
+	pass, err := a.promptOptional(sc, "New Password (blank = keep): ")
+	if err != nil {
+		return err
 	}
 	if pass != "" {
 		req.Password = &pass
 	}
-	note, ok := a.promptLine(sc, "New Note (blank = keep): ")
-	if !ok {
-		return nil
+	note, err := a.promptOptional(sc, "New Note (blank = keep): ")
+	if err != nil {
+		return err
 	}
 	if note != "" {
 		req.Note = &note
@@ -78,28 +91,29 @@ func (a *App) menuUpdateUser(ctx context.Context, sc *bufio.Scanner) error {
 		return nil
 	}
 
-	client, err := a.requireClient()
-	if err != nil {
-		return err
-	}
 	updated, err := client.UpdateUser(ctx, username, req)
 	if err != nil {
 		return err
 	}
 	fmt.Fprintln(a.out())
 	WriteUserDetail(a.out(), a.Config, updated, a.now())
+	if req.Password != nil {
+		fmt.Fprintln(a.out())
+		WriteClientCopyBlock(a.out(), a.Config, updated, *req.Password, a.now())
+	}
 	fmt.Fprintln(a.out())
 	return nil
 }
 
 func (a *App) menuLockUnlock(ctx context.Context, sc *bufio.Scanner) error {
-	username, ok := a.promptLine(sc, "Username: ")
-	if !ok || username == "" {
-		return fmt.Errorf("username is required")
+	a.printFormCancelHint()
+	username, err := a.promptRequired(sc, "Username: ")
+	if err != nil {
+		return err
 	}
-	action, ok := a.promptLine(sc, "Action [lock/unlock]: ")
-	if !ok {
-		return nil
+	action, err := a.promptRequired(sc, "Action [lock/unlock]: ")
+	if err != nil {
+		return err
 	}
 	var locked bool
 	switch strings.ToLower(action) {
@@ -123,9 +137,18 @@ func (a *App) menuLockUnlock(ctx context.Context, sc *bufio.Scanner) error {
 }
 
 func (a *App) menuResetQuota(ctx context.Context, sc *bufio.Scanner) error {
-	username, ok := a.promptLine(sc, "Username: ")
-	if !ok || username == "" {
-		return fmt.Errorf("username is required")
+	username, err := a.promptRequired(sc, "Username (0/q to cancel): ")
+	if err != nil {
+		return err
+	}
+	confirmed, err := a.promptConfirm(sc, fmt.Sprintf("Confirm reset quota for %q to 0? [y/N]: ", username), false)
+	if err != nil {
+		return err
+	}
+	if !confirmed {
+		fmt.Fprintln(a.out(), "Reset quota cancelled.")
+		fmt.Fprintln(a.out())
+		return nil
 	}
 	client, err := a.requireClient()
 	if err != nil {
@@ -140,9 +163,18 @@ func (a *App) menuResetQuota(ctx context.Context, sc *bufio.Scanner) error {
 }
 
 func (a *App) menuKickUser(ctx context.Context, sc *bufio.Scanner) error {
-	username, ok := a.promptLine(sc, "Username: ")
-	if !ok || username == "" {
-		return fmt.Errorf("username is required")
+	username, err := a.promptRequired(sc, "Username (0/q to cancel): ")
+	if err != nil {
+		return err
+	}
+	confirmed, err := a.promptConfirm(sc, fmt.Sprintf("Confirm kick all active sessions for %q? [y/N]: ", username), false)
+	if err != nil {
+		return err
+	}
+	if !confirmed {
+		fmt.Fprintln(a.out(), "Kick cancelled.")
+		fmt.Fprintln(a.out())
+		return nil
 	}
 	client, err := a.requireClient()
 	if err != nil {
@@ -157,12 +189,15 @@ func (a *App) menuKickUser(ctx context.Context, sc *bufio.Scanner) error {
 }
 
 func (a *App) menuDeleteUser(ctx context.Context, sc *bufio.Scanner) error {
-	username, ok := a.promptLine(sc, "Username to DELETE: ")
-	if !ok || username == "" {
-		return fmt.Errorf("username is required")
+	username, err := a.promptRequired(sc, "Username to DELETE (0/q to cancel): ")
+	if err != nil {
+		return err
 	}
-	confirm, ok := a.promptLine(sc, fmt.Sprintf("Confirm delete %q? [y/N]: ", username))
-	if !ok || !strings.EqualFold(confirm, "y") {
+	confirmed, err := a.promptConfirm(sc, fmt.Sprintf("Confirm delete %q? [y/N]: ", username), false)
+	if err != nil {
+		return err
+	}
+	if !confirmed {
 		fmt.Fprintln(a.out(), "Delete cancelled.")
 		fmt.Fprintln(a.out())
 		return nil
@@ -180,9 +215,9 @@ func (a *App) menuDeleteUser(ctx context.Context, sc *bufio.Scanner) error {
 }
 
 func (a *App) menuUsageAndAudit(ctx context.Context, sc *bufio.Scanner) error {
-	username, ok := a.promptLine(sc, "Filter username (blank = all): ")
-	if !ok {
-		return nil
+	username, err := a.promptOptional(sc, "Filter username (blank = all, 0/q to cancel): ")
+	if err != nil {
+		return err
 	}
 	client, err := a.requireClient()
 	if err != nil {
@@ -211,15 +246,15 @@ func (a *App) menuBackup(ctx context.Context, sc *bufio.Scanner) error {
 	fmt.Fprintln(out, "   0) Back")
 	fmt.Fprintln(out)
 
-	choice, ok := a.promptLine(sc, "Select backup action [0-2]: ")
-	if !ok || choice == "0" {
-		return nil
+	choice, err := a.promptRequired(sc, "Select backup action [0-2]: ")
+	if err != nil {
+		return err
 	}
 	switch choice {
 	case "1":
-		filename, ok := a.promptLine(sc, "Backup filename (blank = auto timestamp): ")
-		if !ok {
-			return nil
+		filename, err := a.promptOptional(sc, "Backup filename (blank = auto timestamp): ")
+		if err != nil {
+			return err
 		}
 		client, err := a.requireClient()
 		if err != nil {
@@ -275,9 +310,9 @@ func (a *App) menuServiceControl(ctx context.Context, sc *bufio.Scanner) error {
 	fmt.Fprintln(a.out(), "   8. Rollback to Previous Version")
 	fmt.Fprintln(a.out(), "   0. Back")
 
-	choice, ok := a.promptLine(sc, "Select service action [0-8]: ")
-	if !ok || choice == "0" {
-		return nil
+	choice, err := a.promptRequired(sc, "Select service action [0-8]: ")
+	if err != nil {
+		return err
 	}
 
 	var action string

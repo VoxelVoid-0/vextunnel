@@ -164,6 +164,7 @@ func TestMenuAccessManageRotateWSSCertPreservesZeroTrust(t *testing.T) {
 			"2",
 			wildCert,
 			wildKey,
+			"n",
 			"0",
 		}, "\n") + "\n"),
 		Out: &out,

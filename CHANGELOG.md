@@ -4,6 +4,23 @@ All notable changes to VexTunnel are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.1.3] - 2026-12-11
+
+### Fixed & Improved
+
+- **Wave 1 — Core VPN, Ingress & Accounting Hardening (`internal/ingress`, `internal/sshserver`, `internal/accounting`, `internal/udpgw`, `internal/config`):**
+  - Hardened ingress admission limits, listener lifecycle, and clean shutdown ordering across TCP4/WS/WSS/Direct SSH connections.
+  - Hardened exact live accounting flush ordering, hard-cap quota cutoffs, expiry enforcement, and embedded UDPGW safety checks.
+- **Wave 2 — Reboot-Safe SysOps, Security & Restore (`internal/sysops`, `internal/cli`, `scripts/`):**
+  - Added persistent systemd unit installation for firewall rules (`vextunnel-firewall.service`) and CAKE qdisc tuning (`vextunnel-qdisc.service`) with clean rollback on `rollback-fq`.
+  - Added `restore-db` CLI command and interactive Option `12 -> 2` SQLite restore flow, SSL Method 3 managed keypair import with automatic Fail2ban port sync, self-update same-version guard (`-force`), offline daemon friendly menu errors, and Wave 2 `doctor` audits (pre-first-start DB `[WARN]`, TLS SAN hostname mismatch, and Zero Trust `cloudflared` health).
+- **Wave 3 — Portal TLS/HTTP Compatibility, Live Status & TUI UX Polish (`internal/store`, `internal/adminapi`, `internal/portal`, `internal/cli`, `cmd/vextunnel`, `README.md`, `docs/ACCESS_GUIDE.md`):**
+  - Added live `User.EffectiveStatus(now, pendingBytes)` (`locked` > `expired` > `exhausted` > `active`) across Admin API, Subscription Portal, and TUI user table, plus accurate `DBStats.ActiveUsers` and `DBStats.ExpiredUsers`.
+  - Upgraded the Subscription Portal with multi-endpoint selector pills (`WSS :443 · TLS/SNI`, `WS :80 · HTTP`, `SSH`), dynamic TLS/SNI client guides, top status/near-quota callout banner, muted Password tile, `"Copy All"` summary button, plain-HTTP synchronous mobile clipboard fallback (`window.isSecureContext` gating), and `--danger` error toast styling.
+  - Documented direct Nginx (`proxy_set_header CF-Connecting-IP $remote_addr;`) and Caddy (`header_up CF-Connecting-IP {remote_host}`) rate-limit hardening when fronting `127.0.0.1:8088` without Cloudflare.
+  - Lowered the TUI dashboard 2-column threshold to `>= 72` columns (fitting cleanly in `80x24`), added compact `<= 78`-column user tables, fixed `WriteUserDetail` endpoint formatting via `net.SplitHostPort`/`net.JoinHostPort`, and removed redundant `ListUsers` calls from telemetry collection.
+  - Added universal `0`/`q`/`cancel` form cancellation (`ErrCancelled` returns immediately to dashboard), upfront username validation and `GetUser` lookup, `+N` relative expiry extension, `[y/N]` confirmations for Reset Quota and Kick Sessions, bordered **Client Copy Block** on create/password-reset, First-Time Setup banner, Option `15 -> 1` optional WSS + direct firewall apply chaining, synced `portal.public_port`, and explicit Option `14 -> 1` BBR+FQ vs BBR+CAKE profile choices.
+
 ## [2.1.2] - 2026-12-10
 
 ### Added & Changed

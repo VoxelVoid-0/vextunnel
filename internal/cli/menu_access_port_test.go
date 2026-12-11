@@ -47,6 +47,7 @@ func TestMenuAccessSingleDomainCustomPort8443(t *testing.T) {
 		"2",
 		certPEM,
 		keyPEM,
+		"n",
 		"0",
 	}, "\n") + "\n"
 

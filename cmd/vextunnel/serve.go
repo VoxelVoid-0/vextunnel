@@ -194,6 +194,8 @@ func runServeWithContext(ctx context.Context, args []string, stderr io.Writer) i
 			Title:           cfg.Portal.Title,
 			PublicHost:      cfg.Portal.PublicHost,
 			PublicPort:      cfg.Portal.PublicPort,
+			PublicBaseURL:   cfg.Portal.PublicBaseURL,
+			Listeners:       cfg.Listeners,
 			UDPGWDisabled:   !cfg.UDPGWEnabled,
 			UDPGWPort:       cfg.UDPGWPort,
 			RateLimitPerMin: cfg.Portal.RateLimitPerMin,

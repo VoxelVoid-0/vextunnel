@@ -210,7 +210,8 @@ body {
 
 .icon-btn:focus-visible,
 .tab-btn:focus-visible,
-.copy-btn:focus-visible {
+.copy-btn:focus-visible,
+.endpoint-pill:focus-visible {
   outline: 2px solid var(--accent-bright);
   outline-offset: 2px;
 }
@@ -239,6 +240,127 @@ body {
 
 .icon-btn.is-loading .refresh-svg {
   animation: spin-slow 0.8s linear infinite;
+}
+
+/* Status Callout Banner */
+.status-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: 1px solid var(--danger-border);
+  background: var(--danger-soft);
+  color: var(--ink);
+}
+
+.status-banner.alert-warn {
+  border-color: var(--warn-border);
+  background: var(--warn-soft);
+}
+
+.status-banner.is-hidden {
+  display: none;
+}
+
+.banner-icon {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--danger);
+}
+
+.status-banner.alert-warn .banner-icon {
+  color: var(--warn);
+}
+
+.banner-body {
+  min-width: 0;
+}
+
+.banner-title {
+  font-size: 0.875rem;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.banner-msg {
+  font-size: 0.8125rem;
+  color: var(--ink-secondary);
+  margin-top: 2px;
+}
+
+/* Endpoint Selector Pills */
+.endpoint-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.endpoint-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-well);
+  color: var(--ink-secondary);
+  font-family: var(--mono);
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+}
+
+.endpoint-pill:hover {
+  border-color: var(--border-strong);
+  color: var(--ink);
+}
+
+.endpoint-pill.is-active {
+  background: var(--accent-soft);
+  border-color: rgba(34, 211, 238, 0.42);
+  color: var(--accent-bright);
+}
+
+.section-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.detail-val.is-muted {
+  font-family: var(--sans);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.tls-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 6px;
+  font-family: var(--mono);
+  font-size: 0.7rem;
+  font-weight: 700;
+  margin-right: 6px;
+  background: var(--ok-soft);
+  color: var(--ok);
+  border: 1px solid var(--ok-border);
+  vertical-align: middle;
+}
+
+.tls-badge.is-plain {
+  background: var(--surface);
+  color: var(--muted);
+  border-color: var(--border);
+}
+
+.is-hidden {
+  display: none;
 }
 
 /* Cards */
@@ -745,6 +867,7 @@ body {
   left: -9999px;
   width: 1px;
   height: 1px;
+  font-size: 16px;
   opacity: 0;
   pointer-events: none;
 }
@@ -776,9 +899,29 @@ body {
   transform: translateY(0);
 }
 
+.toast.is-error {
+  border-color: var(--danger);
+}
+
 .toast-icon {
   color: var(--ok);
   flex-shrink: 0;
+}
+
+.toast.is-error .toast-icon {
+  color: var(--danger);
+}
+
+.toast .toast-icon-err {
+  display: none;
+}
+
+.toast.is-error .toast-icon-ok {
+  display: none;
+}
+
+.toast.is-error .toast-icon-err {
+  display: block;
 }
 
 @media (max-width: 680px) {
@@ -885,6 +1028,16 @@ body {
     </div>
   </header>
 
+  <div id="status-banner" class="status-banner {{if .ShowAlert}}{{.AlertClass}}{{else}}is-hidden{{end}}" role="alert">
+    <svg class="banner-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path d="M12 9v4M12 17h.01M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>
+    <div class="banner-body">
+      <div id="banner-title" class="banner-title">{{.AlertTitle}}</div>
+      <div id="banner-msg" class="banner-msg">{{.AlertBody}}</div>
+    </div>
+  </div>
+
   <section class="card" aria-label="Bandwidth and account summary">
     <div class="hero-grid">
       <div class="ring-wrap">
@@ -947,12 +1100,32 @@ body {
       <button id="tab-btn-daily" type="button" class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-daily" data-tab="daily">Daily</button>
     </div>
 
-    <div id="panel-configs" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-configs">
+    <div id="panel-configs" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-configs"
+      data-active-mode="{{.ActiveEndpoint.Mode}}"
+      data-active-port="{{.ActiveEndpoint.Port}}"
+      data-active-tls="{{if .ActiveEndpoint.TLS}}1{{else}}0{{end}}">
       <div class="section-block">
         <div class="section-head">
-          <h2 class="section-title">Server Details</h2>
-          <span class="section-desc">SSH-2 over WebSocket</span>
+          <div>
+            <h2 class="section-title">Server Details</h2>
+            <span id="cfg-proto" class="section-desc">{{.ActiveEndpoint.Protocol}}</span>
+          </div>
+          <div class="section-actions">
+            <button id="copy-all-btn" type="button" class="copy-btn is-primary">Copy All</button>
+          </div>
         </div>
+        {{if .HasMultipleEndpoints}}
+        <div class="endpoint-bar" role="group" aria-label="Connection endpoints">
+          {{range $i, $ep := .Endpoints}}
+          <button type="button" class="endpoint-pill{{if eq $i 0}} is-active{{end}}"
+            data-ep-mode="{{$ep.Mode}}"
+            data-ep-port="{{$ep.Port}}"
+            data-ep-tls="{{if $ep.TLS}}1{{else}}0{{end}}"
+            data-ep-label="{{$ep.Label}}"
+            data-ep-protocol="{{$ep.Protocol}}">{{$ep.Label}}</button>
+          {{end}}
+        </div>
+        {{end}}
         <div class="details-grid">
           <div class="detail-item">
             <div class="detail-info">
@@ -964,9 +1137,19 @@ body {
           <div class="detail-item">
             <div class="detail-info">
               <div class="detail-label">Port</div>
-              <div id="cfg-port" class="detail-val">{{.PublicPort}}</div>
+              <div id="cfg-port" class="detail-val">{{.ActiveEndpoint.Port}}</div>
             </div>
             <button type="button" class="copy-btn" data-copy-target="cfg-port">Copy</button>
+          </div>
+          <div class="detail-item">
+            <div class="detail-info">
+              <div class="detail-label">TLS / SNI</div>
+              <div class="detail-val">
+                <span id="cfg-tls-badge" class="tls-badge{{if not .ActiveEndpoint.TLS}} is-plain{{end}}">{{if .ActiveEndpoint.TLS}}SSL/TLS{{else}}None{{end}}</span>
+                <span id="cfg-sni">{{if .ActiveEndpoint.TLS}}{{.ActiveEndpoint.SNI}}{{else}}Plain HTTP / Direct{{end}}</span>
+              </div>
+            </div>
+            <button id="copy-sni-btn" type="button" class="copy-btn{{if not .ActiveEndpoint.TLS}} is-hidden{{end}}" data-copy-target="cfg-sni">Copy SNI</button>
           </div>
           <div class="detail-item">
             <div class="detail-info">
@@ -974,6 +1157,12 @@ body {
               <div id="cfg-user" class="detail-val">{{.Username}}</div>
             </div>
             <button type="button" class="copy-btn" data-copy-target="cfg-user">Copy</button>
+          </div>
+          <div class="detail-item">
+            <div class="detail-info">
+              <div class="detail-label">Password</div>
+              <div class="detail-val is-muted">Provided separately by your admin</div>
+            </div>
           </div>
           {{if .UDPGWEnabled}}
           <div class="detail-item">
@@ -987,7 +1176,7 @@ body {
         </div>
       </div>
 
-      <div class="section-block">
+      <div id="payload-section" class="section-block{{if not .PayloadSnippet}} is-hidden{{end}}">
         <div class="section-head">
           <h2 class="section-title">WebSocket Payload</h2>
           <button type="button" class="copy-btn is-primary" data-copy-target="payload-box">Copy Payload</button>
@@ -1009,7 +1198,7 @@ body {
     <div id="panel-apps" class="tab-panel is-hidden" role="tabpanel" aria-labelledby="tab-btn-apps">
       <div class="section-head">
         <h2 class="section-title">Client Setup Guides</h2>
-        <span class="section-desc">Use your SSH password provided separately</span>
+        <span id="apps-active-ep" class="section-desc">Active endpoint: {{.ActiveEndpoint.Label}} · Use your SSH password provided separately</span>
       </div>
       <div class="apps-grid">
         <article class="app-card">
@@ -1018,8 +1207,8 @@ body {
             <span class="app-clients">HTTP Custom / Injector / NetMod</span>
           </div>
           <ol class="app-steps">
-            <li>Set SSH host to <code>{{.PublicHost}}</code>, port <code>{{.PublicPort}}</code>, and username <code>{{.Username}}</code>.</li>
-            <li>Paste the WebSocket payload from the Configs tab into custom payload settings.</li>
+            <li>Set SSH host to <code>{{.PublicHost}}</code>, port <code class="app-port">{{.ActiveEndpoint.Port}}</code>, and username <code>{{.Username}}</code>.</li>
+            <li id="app-step-android">{{if .ActiveEndpoint.TLS}}Enable <strong>SSL/TLS (WSS)</strong>, set <strong>SNI = <code>{{.ActiveEndpoint.SNI}}</code></strong>, and paste the WebSocket payload from Configs.{{else if eq .ActiveEndpoint.Mode "ssh"}}Select Direct SSH mode (no custom HTTP/WebSocket payload needed).{{else}}Paste the WebSocket payload from the Configs tab into custom payload settings (Plain HTTP).{{end}}</li>
             <li>{{if .UDPGWEnabled}}Enable UDP forwarding with UDPGW <code>127.0.0.1:{{.UDPGWPort}}</code>, then connect.{{else}}Enable SSH tunnel mode and connect.{{end}}</li>
           </ol>
         </article>
@@ -1030,8 +1219,8 @@ body {
             <span class="app-clients">NetMod / SSH</span>
           </div>
           <ol class="app-steps">
-            <li>Create an SSH-WS profile pointing to <code>{{.PublicHost}}:{{.PublicPort}}</code>.</li>
-            <li>Enter username <code>{{.Username}}</code> and attach the WebSocket upgrade payload.</li>
+            <li>Create an SSH profile pointing to <code>{{.PublicHost}}:<span class="app-port">{{.ActiveEndpoint.Port}}</span></code> with username <code>{{.Username}}</code>.</li>
+            <li id="app-step-windows">{{if .ActiveEndpoint.TLS}}Enable <strong>SSL/TLS (WSS)</strong> with <strong>SNI = <code>{{.ActiveEndpoint.SNI}}</code></strong> and attach the WebSocket upgrade payload.{{else if eq .ActiveEndpoint.Mode "ssh"}}Connect using Direct SSH-2 (no WebSocket payload required).{{else}}Attach the HTTP WebSocket upgrade payload from the Configs tab.{{end}}</li>
             <li>{{if .UDPGWEnabled}}Route UDP traffic via BadVPN UDPGW port <code>{{.UDPGWPort}}</code> and start the tunnel.{{else}}Start the local SOCKS5 tunnel and route system traffic.{{end}}</li>
           </ol>
         </article>
@@ -1042,8 +1231,8 @@ body {
             <span class="app-clients">NapsternetV</span>
           </div>
           <ol class="app-steps">
-            <li>Add a new SSH WebSocket configuration for host <code>{{.PublicHost}}</code> on port <code>{{.PublicPort}}</code>.</li>
-            <li>Fill in username <code>{{.Username}}</code> and the HTTP Upgrade payload from Configs.</li>
+            <li>Add a new SSH configuration for host <code>{{.PublicHost}}</code> on port <code class="app-port">{{.ActiveEndpoint.Port}}</code> with username <code>{{.Username}}</code>.</li>
+            <li id="app-step-ios">{{if .ActiveEndpoint.TLS}}Turn on <strong>SSL/TLS (WSS)</strong>, set <strong>SNI = <code>{{.ActiveEndpoint.SNI}}</code></strong>, and paste the HTTP Upgrade payload from Configs.{{else if eq .ActiveEndpoint.Mode "ssh"}}Leave TLS and WebSocket disabled for Direct SSH-2.{{else}}Fill in the HTTP Upgrade payload from the Configs tab (Plain HTTP).{{end}}</li>
             <li>{{if .UDPGWEnabled}}Set UDPGW to <code>127.0.0.1:{{.UDPGWPort}}</code> if needed and toggle VPN on.{{else}}Save the profile and toggle the VPN connection on.{{end}}</li>
           </ol>
         </article>
@@ -1082,8 +1271,11 @@ body {
 </div>
 
 <div id="toast" class="toast" role="status" aria-live="polite">
-  <svg class="toast-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+  <svg class="toast-icon toast-icon-ok" width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
     <path d="M20 6L9 17l-5-5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+  </svg>
+  <svg class="toast-icon toast-icon-err" width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <path d="M12 9v4M12 17h.01M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
   </svg>
   <span id="toast-msg">Copied to clipboard</span>
 </div>
@@ -1100,20 +1292,58 @@ body {
     }
   }
 
-  function showToast(msg) {
+  function showToast(msg, isError) {
     var toast = document.getElementById('toast');
     var label = document.getElementById('toast-msg');
     if (!toast || !label) {
       return;
     }
     label.textContent = msg;
+    toast.classList.toggle('is-error', Boolean(isError));
     toast.classList.add('is-visible');
     if (toastTimer) {
       clearTimeout(toastTimer);
     }
     toastTimer = setTimeout(function () {
       toast.classList.remove('is-visible');
-    }, 2200);
+    }, 2400);
+  }
+
+  function updateStatusBanner(status, hasQuota, pct, remainingHuman) {
+    var banner = document.getElementById('status-banner');
+    if (!banner) {
+      return;
+    }
+    var st = String(status || '').toLowerCase();
+    var show = false;
+    var warn = false;
+    var title = '';
+    var msg = '';
+    if (st === 'locked') {
+      show = true;
+      title = 'Account Locked';
+      msg = 'Your VPN account has been locked by your administrator. Please contact support to restore access.';
+    } else if (st === 'expired') {
+      show = true;
+      title = 'Subscription Expired';
+      msg = 'Your subscription period has ended. Please renew with your administrator to reconnect.';
+    } else if (st === 'exhausted') {
+      show = true;
+      title = 'Data Quota Exhausted';
+      msg = 'You have used 100% of your data allowance. Contact your administrator to reset or upgrade your quota.';
+    } else if (hasQuota && pct >= 90) {
+      show = true;
+      warn = true;
+      title = 'Data Quota Almost Full';
+      msg = 'You have used ' + pct.toFixed(1) + '% of your data allowance (' + (remainingHuman || '0 B') + ' remaining).';
+    }
+    banner.classList.toggle('is-hidden', !show);
+    banner.classList.toggle('alert-warn', warn);
+    banner.classList.toggle('alert-danger', show && !warn);
+    if (show) {
+      setText('banner-title', title);
+      setText('banner-msg', msg);
+    }
   }
 
   function applyRing(pct, hasQuota) {
@@ -1199,7 +1429,15 @@ body {
     area.value = text;
     area.setAttribute('readonly', '');
     document.body.appendChild(area);
+    try {
+      area.focus({ preventScroll: true });
+    } catch (e) {
+      area.focus();
+    }
     area.select();
+    try {
+      area.setSelectionRange(0, area.value.length);
+    } catch (e) {}
     var ok = false;
     try {
       ok = document.execCommand('copy');
@@ -1210,31 +1448,169 @@ body {
     return ok;
   }
 
+  function copyText(text, okMsg) {
+    if (!text) {
+      return;
+    }
+    var successLabel = okMsg || 'Copied to clipboard';
+    if (window.isSecureContext && navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function () {
+        showToast(successLabel, false);
+      }, function () {
+        if (fallbackCopy(text)) {
+          showToast(successLabel, false);
+        } else {
+          showToast('Copy failed — copy manually', true);
+        }
+      });
+    } else if (fallbackCopy(text)) {
+      showToast(successLabel, false);
+    } else {
+      showToast('Copy failed — copy manually', true);
+    }
+  }
+
+  function setAppStepWithSNI(id, prefix, sni, suffix) {
+    var el = document.getElementById(id);
+    if (!el) {
+      return;
+    }
+    while (el.firstChild) {
+      el.removeChild(el.firstChild);
+    }
+    el.appendChild(document.createTextNode(prefix));
+    var strongTLS = document.createElement('strong');
+    strongTLS.textContent = 'SSL/TLS (WSS)';
+    el.appendChild(strongTLS);
+    el.appendChild(document.createTextNode(' and set '));
+    var strongSNI = document.createElement('strong');
+    strongSNI.textContent = 'SNI = ';
+    var code = document.createElement('code');
+    code.textContent = sni;
+    strongSNI.appendChild(code);
+    el.appendChild(strongSNI);
+    el.appendChild(document.createTextNode(suffix));
+  }
+
+  function getText(id) {
+    var el = document.getElementById(id);
+    return el ? (el.textContent || '') : '';
+  }
+
+  function applyEndpointSelection(btn) {
+    var panel = document.getElementById('panel-configs');
+    if (!panel || !btn) {
+      return;
+    }
+    var host = getText('cfg-host');
+    var mode = btn.getAttribute('data-ep-mode') || 'ws';
+    var port = btn.getAttribute('data-ep-port') || '80';
+    var isTLS = btn.getAttribute('data-ep-tls') === '1';
+    var sni = isTLS ? host : '';
+    var label = btn.getAttribute('data-ep-label') || '';
+    var protocol = btn.getAttribute('data-ep-protocol') || '';
+    var payload = (mode === 'ssh')
+      ? ''
+      : ('GET / HTTP/1.1[crlf]Host: ' + host + '[crlf]Upgrade: websocket[crlf]Connection: Upgrade[crlf][crlf]');
+
+    panel.setAttribute('data-active-mode', mode);
+    panel.setAttribute('data-active-port', port);
+    panel.setAttribute('data-active-tls', isTLS ? '1' : '0');
+
+    setText('cfg-port', port);
+    setText('cfg-proto', protocol);
+    var tlsBadge = document.getElementById('cfg-tls-badge');
+    if (tlsBadge) {
+      tlsBadge.textContent = isTLS ? 'SSL/TLS' : 'None';
+      tlsBadge.classList.toggle('is-plain', !isTLS);
+    }
+    setText('cfg-sni', isTLS ? sni : (mode === 'ssh' ? 'Direct SSH-2' : 'Plain HTTP / Direct'));
+    var copySNIBtn = document.getElementById('copy-sni-btn');
+    if (copySNIBtn) {
+      copySNIBtn.classList.toggle('is-hidden', !isTLS);
+    }
+
+    var payloadSec = document.getElementById('payload-section');
+    setText('payload-box', payload);
+    if (payloadSec) {
+      payloadSec.classList.toggle('is-hidden', !payload);
+    }
+
+    var portNodes = document.querySelectorAll('.app-port');
+    for (var i = 0; i < portNodes.length; i++) {
+      portNodes[i].textContent = port;
+    }
+    setText('apps-active-ep', 'Active endpoint: ' + label + ' \u00b7 Use your SSH password provided separately');
+
+    if (isTLS) {
+      setAppStepWithSNI('app-step-android', 'Enable ', sni, ', then paste the WebSocket payload from Configs.');
+      setAppStepWithSNI('app-step-windows', 'Enable ', sni, ', then attach the WebSocket upgrade payload.');
+      setAppStepWithSNI('app-step-ios', 'Turn on ', sni, ', then paste the HTTP Upgrade payload from Configs.');
+    } else if (mode === 'ssh') {
+      setText('app-step-android', 'Select Direct SSH mode (no custom HTTP/WebSocket payload needed).');
+      setText('app-step-windows', 'Connect using Direct SSH-2 (no WebSocket payload required).');
+      setText('app-step-ios', 'Leave TLS and WebSocket disabled for Direct SSH-2.');
+    } else {
+      setText('app-step-android', 'Paste the WebSocket payload from the Configs tab into custom payload settings (Plain HTTP).');
+      setText('app-step-windows', 'Attach the HTTP WebSocket upgrade payload from the Configs tab.');
+      setText('app-step-ios', 'Fill in the HTTP Upgrade payload from the Configs tab (Plain HTTP).');
+    }
+  }
+
+  function initEndpoints() {
+    var pills = document.querySelectorAll('.endpoint-pill');
+    for (var i = 0; i < pills.length; i++) {
+      pills[i].addEventListener('click', function () {
+        for (var j = 0; j < pills.length; j++) {
+          pills[j].classList.toggle('is-active', pills[j] === this);
+        }
+        applyEndpointSelection(this);
+      });
+    }
+  }
+
+  function buildCopyAllSummary() {
+    var panel = document.getElementById('panel-configs');
+    if (!panel) {
+      return '';
+    }
+    var host = getText('cfg-host');
+    var port = panel.getAttribute('data-active-port') || getText('cfg-port');
+    var isTLS = panel.getAttribute('data-active-tls') === '1';
+    var sni = isTLS ? host : '';
+    var user = getText('cfg-user');
+    var udpgw = getText('cfg-udpgw');
+    var payload = getText('payload-box');
+
+    var lines = [
+      'Host: ' + host,
+      'Port: ' + port,
+      'TLS/SNI: ' + (isTLS ? ('SSL/TLS (WSS) · SNI: ' + sni) : 'Disabled (Plain HTTP / Direct)'),
+      'Username: ' + user
+    ];
+    if (udpgw) {
+      lines.push('UDPGW: ' + udpgw);
+    }
+    if (payload) {
+      lines.push('Payload: ' + payload);
+    }
+    return lines.join('\n');
+  }
+
   function initCopyButtons() {
-    var copyBtns = document.querySelectorAll('.copy-btn');
+    var copyBtns = document.querySelectorAll('.copy-btn[data-copy-target]');
     for (var i = 0; i < copyBtns.length; i++) {
       copyBtns[i].addEventListener('click', function () {
         var targetId = this.getAttribute('data-copy-target');
         var src = targetId ? document.getElementById(targetId) : null;
         var text = src ? (src.textContent || '') : '';
-        if (!text) {
-          return;
-        }
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-          navigator.clipboard.writeText(text).then(function () {
-            showToast('Copied to clipboard');
-          }, function () {
-            if (fallbackCopy(text)) {
-              showToast('Copied to clipboard');
-            } else {
-              showToast('Copy failed');
-            }
-          });
-        } else if (fallbackCopy(text)) {
-          showToast('Copied to clipboard');
-        } else {
-          showToast('Copy not supported');
-        }
+        copyText(text, 'Copied to clipboard');
+      });
+    }
+    var copyAllBtn = document.getElementById('copy-all-btn');
+    if (copyAllBtn) {
+      copyAllBtn.addEventListener('click', function () {
+        copyText(buildCopyAllSummary(), 'Copied connection summary');
       });
     }
   }
@@ -1351,6 +1727,7 @@ body {
             pill.className = 'status-pill ' + String(data.status).toLowerCase();
           }
           setText('status-text', data.status_label || data.status || '');
+          updateStatusBanner(data.status, hasQuota, exactPct, data.remaining_human);
           applyRing(exactPct, hasQuota);
           if (Array.isArray(data.daily_usage)) {
             renderDaily(data.daily_usage);
@@ -1375,6 +1752,7 @@ body {
   initSubLink();
   initThemeToggle();
   initTabs();
+  initEndpoints();
   initCopyButtons();
   initRefresh();
 

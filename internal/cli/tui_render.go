@@ -42,9 +42,23 @@ func renderDashboard(w io.Writer, st termStyle, width int, version string, snap 
 
 	renderHeaderBox(w, st, boxW, version)
 	renderTelemetryStrip(w, st, width, snap)
+	renderFirstTimeBanner(w, st, width, snap)
 	fmt.Fprintln(w)
 	renderMenuGrid(w, st, width)
 	renderMenuFooter(w, st, width, boxW)
+}
+
+func renderFirstTimeBanner(w io.Writer, st termStyle, width int, snap hostTelemetry) {
+	if snap.UsersTotal != 0 || !strings.EqualFold(strings.TrimSpace(snap.AccessMode), "Localhost Only") {
+		return
+	}
+	if width < 72 {
+		fmt.Fprintf(w, "  %s Run %s (Access) then %s (SysOps).\n",
+			st.amber("[ FIRST-TIME SETUP ]"), st.cyan("15"), st.cyan("14"))
+		return
+	}
+	fmt.Fprintf(w, "  %s Localhost-only portal & 0 users detected.\n", st.amber("[ FIRST-TIME SETUP ]"))
+	fmt.Fprintf(w, "  Run %s (Domain/SSL/Zero Trust) then %s (BBR/Firewall/Fail2ban).\n", st.cyan("15"), st.cyan("14"))
 }
 
 func dashboardBoxWidth(width int) int {
@@ -168,8 +182,11 @@ func formatDaemonStatus(state, autostart string, st termStyle) string {
 }
 
 func renderMenuGrid(w io.Writer, st termStyle, width int) {
-	if width >= 82 {
-		const leftColW = 38
+	if width >= 72 {
+		leftColW := 38
+		if width < 76 {
+			leftColW = 34
+		}
 		fmt.Fprintf(w, "%s%s\n",
 			padRight("  "+st.boldCyan("[ USERS ]"), leftColW),
 			st.boldCyan("[ MONITOR & OPERATIONS ]"),

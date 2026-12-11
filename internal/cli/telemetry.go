@@ -28,6 +28,7 @@ type hostTelemetry struct {
 	Uptime         string
 	DaemonState    string
 	Autostart      string
+	AccessMode     string
 	UsersTotal     int
 	OnlineSessions int
 	APIAvailable   bool
@@ -39,8 +40,9 @@ func (a *App) collectTelemetry(ctx context.Context, showSystemd bool) hostTeleme
 	}
 
 	snap := hostTelemetry{
-		Host: strings.TrimSpace(a.Config.Portal.PublicHost),
-		Arch: runtime.GOARCH,
+		Host:       strings.TrimSpace(a.Config.Portal.PublicHost),
+		Arch:       runtime.GOARCH,
+		AccessMode: detectAccessMode(a.Config),
 	}
 	if snap.Host == "" {
 		if h, err := os.Hostname(); err == nil && strings.TrimSpace(h) != "" {
@@ -68,9 +70,6 @@ func (a *App) collectTelemetry(ctx context.Context, showSystemd bool) hostTeleme
 			snap.APIAvailable = true
 			snap.OnlineSessions = h.ActiveSessions
 			snap.UsersTotal = h.DB.TotalUsers
-			if users, err := client.ListUsers(apiCtx); err == nil {
-				snap.UsersTotal = len(users)
-			}
 			if snap.DaemonState == "" || snap.DaemonState == "unknown" || snap.DaemonState == "offline" {
 				snap.DaemonState = "active"
 			}

@@ -69,3 +69,12 @@ Use `sudo vex` → **15** → **4 (`Manage / Update Current Access`)** to update
 - **Single-Domain / IP-Only → Zero Trust (`Option 15 -> 1`):**
   1. Run `sudo vex` → **15** → **1** and enter your VPN host, Sub Link URL, and Tunnel Token.
   2. VexTunnel sets `portal.expose_via_ingress: false` automatically so the portal is reachable only via your Cloudflare Tunnel (`127.0.0.1:8088`).
+
+---
+
+## 5. Direct Reverse Proxy Rate-Limit Hardening (Nginx / Caddy without Cloudflare)
+
+Because the Subscription Portal trusts `CF-Connecting-IP` on loopback connections from `cloudflared`, any direct reverse proxy on the same host (Nginx or Caddy **not** fronted by Cloudflare) MUST overwrite `CF-Connecting-IP` with the verified peer IP so untrusted clients cannot spoof the header or collide in a single `127.0.0.1` rate-limit bucket:
+
+- **Nginx:** `proxy_set_header CF-Connecting-IP $remote_addr;`
+- **Caddy:** `header_up CF-Connecting-IP {remote_host}`

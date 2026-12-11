@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
 	"text/tabwriter"
 
@@ -259,33 +258,13 @@ func (a *App) menuSysops(ctx context.Context, sc *bufio.Scanner) error {
 	writeHostInfo(a.out(), info)
 	fmt.Fprintln(a.out())
 	fmt.Fprintln(a.out(), "SysOps Actions: 1=Recommend/Apply Tuning  2=Rollback FQ  3=Apply Firewall  4=Install Fail2ban  0=Back")
-	choice, ok := a.promptLine(sc, "Select sysops action [0-4]: ")
-	if !ok || choice == "0" {
-		return nil
+	choice, err := a.promptRequired(sc, "Select sysops action [0-4]: ")
+	if err != nil {
+		return err
 	}
 	switch choice {
 	case "1":
-		mbpsStr, ok := a.promptLine(sc, "Declared port speed Mbps [0 = unshaped bbr+fq]: ")
-		if !ok {
-			return nil
-		}
-		mbps := 0
-		if mbpsStr != "" {
-			v, err := strconv.Atoi(mbpsStr)
-			if err != nil || v < 0 {
-				return fmt.Errorf("invalid port speed %q", mbpsStr)
-			}
-			mbps = v
-		}
-		rec := sysops.RecommendProfile(info, mbps)
-		fmt.Fprintf(a.out(), "Profile: %s (%s)\n", rec.Profile, rec.Reason)
-		confirm, ok := a.promptLine(sc, "Apply sysctl/qdisc changes now? [y/N]: ")
-		if !ok || !strings.EqualFold(confirm, "y") {
-			fmt.Fprintln(a.out(), "Tuning cancelled.")
-			return nil
-		}
-		args := []string{"-port-mbps", strconv.Itoa(mbps), "-apply"}
-		return a.cmdSysopsTune(ctx, args)
+		return a.menuSysopsTune(ctx, sc, info)
 	case "2":
 		return a.cmdSysopsRollbackFQ(ctx, nil)
 	case "3":

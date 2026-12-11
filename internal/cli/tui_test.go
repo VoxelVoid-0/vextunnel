@@ -67,7 +67,7 @@ func TestDashboardResponsiveLayoutAndBoxAlignment(t *testing.T) {
 					w0, w1, w2, wantBoxW, strings.Join(lines[:3], "\n"))
 			}
 
-			if tc.width >= 82 {
+			if tc.width >= 72 {
 				// 2-column mode puts [ USERS ] and [ MONITOR & OPERATIONS ] on the same line.
 				foundTwoColHeader := false
 				for _, line := range lines {
@@ -297,11 +297,17 @@ func TestWriteUsersTableTUI(t *testing.T) {
 		"○ Locked",
 		"✕ Expired",
 		"! Exhausted",
-		"[███░░░]  45%",
+		"[██░░░] 45%",
 		"Unlimited",
 	} {
 		if !strings.Contains(got, want) {
-			t.Fatalf("WriteUsersTableTUI missing %q\nOutput:\n%s", want, got)
+			t.Fatalf("WriteUsersTableTUI (compact 80-col) missing %q\nOutput:\n%s", want, got)
 		}
+	}
+
+	var wideBuf bytes.Buffer
+	WriteUsersTableTUIWithWidth(&wideBuf, config.Default(), users, now, 110)
+	if !strings.Contains(wideBuf.String(), "[███░░░]  45%") {
+		t.Fatalf("WriteUsersTableTUIWithWidth(110) missing 6-block bar:\n%s", wideBuf.String())
 	}
 }

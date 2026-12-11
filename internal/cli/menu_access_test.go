@@ -75,6 +75,7 @@ func TestMenuAccessSetupSingleDomainPEM(t *testing.T) {
 		"2",
 		certPEM,
 		keyPEM,
+		"n",
 		"0",
 	}, "\n") + "\n"
 
@@ -156,6 +157,8 @@ func TestMenuAccessSetupCloudflareZeroTrustAndIPOnly(t *testing.T) {
 			"vpn.example.com",
 			"https://sub.example.com/",
 			"",
+			"n",
+			"n",
 			"0",
 		}, "\n") + "\n"),
 		Out: &out,

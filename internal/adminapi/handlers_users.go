@@ -71,11 +71,13 @@ func (s *Server) toUserResponse(u *store.User) UserResponse {
 		t := u.ExpiresAt.UTC()
 		exp = &t
 	}
+	pendingTotal := pendUp + pendDown
+	effectiveStatus := u.EffectiveStatus(time.Now().UTC(), pendingTotal)
 	return UserResponse{
 		Username:       u.Username,
 		SubToken:       u.SubToken,
 		SubURL:         s.opts.Portal.SubURL(u.SubToken),
-		Status:         u.Status,
+		Status:         effectiveStatus,
 		Locked:         u.IsLocked(),
 		MaxDevices:     u.MaxDevices,
 		QuotaBytes:     u.QuotaBytes,
@@ -84,7 +86,7 @@ func (s *Server) toUserResponse(u *store.User) UserResponse {
 		UsedBytes:      u.UsedBytes,
 		PendingUpBytes: pendUp,
 		PendingDnBytes: pendDown,
-		LiveUsedBytes:  u.UsedBytes + pendUp + pendDown,
+		LiveUsedBytes:  u.UsedBytes + pendingTotal,
 		ActiveSessions: activeSess,
 		ExpiresAt:      exp,
 		Note:           u.Note,

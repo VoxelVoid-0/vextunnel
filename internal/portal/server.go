@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/VoxelVoid-0/vextunnel/internal/accounting"
+	"github.com/VoxelVoid-0/vextunnel/internal/config"
 	"github.com/VoxelVoid-0/vextunnel/internal/security"
 	"github.com/VoxelVoid-0/vextunnel/internal/store"
 )
@@ -34,6 +35,8 @@ type Options struct {
 	Title           string
 	PublicHost      string
 	PublicPort      int
+	PublicBaseURL   string
+	Listeners       []config.ListenerConfig
 	UDPGWDisabled   bool
 	UDPGWPort       int
 	RateLimitPerMin int
