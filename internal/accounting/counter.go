@@ -9,19 +9,23 @@ import (
 	"time"
 )
 
+const speedWindowSamples = 3
+
 var (
 	// ErrQuotaExceeded indicates a user has reached or exceeded their byte quota.
 	ErrQuotaExceeded = errors.New("accounting: quota exceeded")
 	// ErrMaxDevicesReached indicates a user has reached their concurrent login cap.
 	ErrMaxDevicesReached = errors.New("accounting: max devices limit reached")
+	// ErrMaxStreamsReached indicates a user has reached their concurrent VLESS stream cap.
+	ErrMaxStreamsReached = errors.New("accounting: max streams per user reached")
 	// ErrUserExpired indicates the user account expiration timestamp has passed.
 	ErrUserExpired = errors.New("accounting: user account expired")
 	// ErrUserLocked indicates the user account is locked.
 	ErrUserLocked = errors.New("accounting: user account locked")
 )
 
-// UserState holds lock-free atomic quota, pending delta, and expiry state for
-// an active or recently active VPN user.
+// UserState holds lock-free atomic quota, pending delta, live speed, and expiry
+// state for an active or recently active VPN user.
 type UserState struct {
 	Username       string
 	QuotaBytes     atomic.Int64
@@ -31,6 +35,19 @@ type UserState struct {
 	ExpiresAtUnix  atomic.Int64
 	MaxDevices     atomic.Int32
 	CutTriggered   atomic.Bool
+
+	WindowUpBytes   atomic.Int64
+	WindowDownBytes atomic.Int64
+	LiveUpBPS       atomic.Int64
+	LiveDownBPS     atomic.Int64
+	ActiveUDP       atomic.Int32
+	LastTouchUnix   atomic.Int64
+
+	// Protected by Manager.mu.
+	lastDisconnectFlushUnix int64
+	upSamples               [speedWindowSamples]int64
+	downSamples             [speedWindowSamples]int64
+	sampleIdx               int
 }
 
 // PendingTotal returns the sum of unflushed upload and download bytes.
@@ -181,19 +198,31 @@ func (c *CountingRWC) CloseWrite() error {
 	return nil
 }
 
-// AddBytes atomically increments upload/download counters for the session and
-// its owning UserState, asynchronously triggering disconnect on quota/expiry breach.
+// AddBytes atomically increments upload/download counters and live speed windows
+// for the session and its owning UserState, asynchronously triggering disconnect
+// on quota/expiry breach.
 func (s *Session) AddBytes(upBytes, downBytes int64) error {
 	if s == nil {
 		return nil
 	}
+	var now time.Time
+	if s.mgr != nil {
+		now = s.mgr.now()
+	} else {
+		now = time.Now()
+	}
 	if upBytes > 0 {
 		s.UpBytes.Add(upBytes)
 		s.user.PendingUp.Add(upBytes)
+		s.user.WindowUpBytes.Add(upBytes)
 	}
 	if downBytes > 0 {
 		s.DownBytes.Add(downBytes)
 		s.user.PendingDown.Add(downBytes)
+		s.user.WindowDownBytes.Add(downBytes)
+	}
+	if upBytes > 0 || downBytes > 0 {
+		s.user.LastTouchUnix.Store(now.Unix())
 	}
 
 	if s.user.IsQuotaExceeded() {
@@ -202,7 +231,7 @@ func (s *Session) AddBytes(upBytes, downBytes int64) error {
 		}
 		return ErrQuotaExceeded
 	}
-	if s.mgr != nil && s.user.IsExpired(s.mgr.now()) {
+	if s.mgr != nil && s.user.IsExpired(now) {
 		if s.user.CutTriggered.CompareAndSwap(false, true) {
 			go s.mgr.HandleUserExpired(s.Username)
 		}

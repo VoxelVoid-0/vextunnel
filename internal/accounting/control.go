@@ -2,6 +2,9 @@ package accounting
 
 import (
 	"context"
+	"strconv"
+	"strings"
+	"time"
 
 	"github.com/VoxelVoid-0/vextunnel/internal/store"
 )
@@ -14,6 +17,9 @@ func (m *Manager) KickUser(username string) int {
 	m.mu.Lock()
 	toClose := append([]*Session(nil), m.sessions[username]...)
 	delete(m.sessions, username)
+	if len(toClose) > 0 {
+		m.activeTCPConns.Add(-int64(len(toClose)))
+	}
 	m.mu.Unlock()
 
 	for _, sess := range toClose {
@@ -29,6 +35,59 @@ func (m *Manager) KickUser(username string) int {
 	return len(toClose)
 }
 
+// KickSession disconnects a single active session or VLESS stream by decimal ID.
+func (m *Manager) KickSession(sessionID string) bool {
+	if m == nil {
+		return false
+	}
+	raw := strings.TrimPrefix(strings.TrimSpace(sessionID), "sess-")
+	id, err := strconv.ParseUint(raw, 10, 64)
+	if err != nil || id == 0 {
+		return false
+	}
+
+	var (
+		found       *Session
+		shouldFlush bool
+	)
+	m.mu.Lock()
+	for username, list := range m.sessions {
+		for i, s := range list {
+			if s.ID == id {
+				found = s
+				copy(list[i:], list[i+1:])
+				list[len(list)-1] = nil
+				list = list[:len(list)-1]
+				m.activeTCPConns.Add(-1)
+				if len(list) == 0 {
+					delete(m.sessions, username)
+					shouldFlush = m.shouldFlushOnIdleDisconnectLocked(username)
+				} else {
+					m.sessions[username] = list
+				}
+				break
+			}
+		}
+		if found != nil {
+			break
+		}
+	}
+	m.mu.Unlock()
+
+	if found == nil {
+		return false
+	}
+	found.close()
+	if shouldFlush && m.store != nil && !m.shuttingDown.Load() {
+		ctx, cancel := context.WithTimeout(context.Background(), disconnectFlushTimeout)
+		if err := m.FlushUser(ctx, found.Username); err != nil {
+			m.logger.Warn("accounting kick session flush failed", "username", found.Username, "err", err)
+		}
+		cancel()
+	}
+	return true
+}
+
 // KickAll disconnects every active session managed by m.
 func (m *Manager) KickAll() int {
 	if m == nil {
@@ -39,6 +98,9 @@ func (m *Manager) KickAll() int {
 	for username, list := range m.sessions {
 		toClose = append(toClose, list...)
 		delete(m.sessions, username)
+	}
+	if len(toClose) > 0 {
+		m.activeTCPConns.Add(-int64(len(toClose)))
 	}
 	m.mu.Unlock()
 
@@ -95,6 +157,33 @@ func (m *Manager) SyncUser(user *store.User) {
 
 	if shouldKick {
 		m.KickUser(user.Username)
+	}
+}
+
+// SyncUserExpiry updates a user's cached expiration timestamp (for example after
+// first-use expiry activation) and kicks active sessions if already expired.
+func (m *Manager) SyncUserExpiry(username string, expiresAt time.Time) {
+	if m == nil || username == "" {
+		return
+	}
+	var expUnix int64
+	if !expiresAt.IsZero() {
+		expUnix = expiresAt.UTC().Unix()
+	}
+
+	var shouldKick bool
+	m.mu.Lock()
+	if uState := m.users[username]; uState != nil {
+		uState.ExpiresAtUnix.Store(expUnix)
+		shouldKick = uState.IsExpired(m.now())
+		if !shouldKick && !uState.IsQuotaExceeded() {
+			uState.CutTriggered.Store(false)
+		}
+	}
+	m.mu.Unlock()
+
+	if shouldKick {
+		m.KickUser(username)
 	}
 }
 
@@ -223,6 +312,7 @@ func (m *Manager) ActiveSessions() []SessionInfo {
 				ID:          s.ID,
 				Username:    s.Username,
 				ClientIP:    s.ClientIP,
+				Proto:       s.Proto,
 				ConnectedAt: s.ConnectedAt,
 				UpBytes:     s.UpBytes.Load(),
 				DownBytes:   s.DownBytes.Load(),

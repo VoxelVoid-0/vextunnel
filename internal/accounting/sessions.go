@@ -12,9 +12,11 @@ import (
 )
 
 const (
-	defaultFlushInterval       = 15 * time.Second
-	defaultExpiryCheckInterval = time.Second
-	disconnectFlushTimeout     = 3 * time.Second
+	defaultFlushInterval        = 15 * time.Second
+	defaultExpiryCheckInterval  = time.Second
+	disconnectFlushTimeout      = 3 * time.Second
+	disconnectFlushCooldownSec  = 3
+	defaultMaxStreamsPerUserCap = 128
 )
 
 // UsageStore persists aggregated per-user RX/TX usage increments.
@@ -26,9 +28,9 @@ type UsageStore interface {
 type MultiLoginPolicy string
 
 const (
-	// PolicyStrictReject rejects new logins when active sessions >= max_devices.
+	// PolicyStrictReject rejects new logins when active devices >= max_devices.
 	PolicyStrictReject MultiLoginPolicy = "strict_reject"
-	// PolicyKickOldest evicts the oldest active session when at max_devices.
+	// PolicyKickOldest evicts the oldest active device slot when at max_devices.
 	PolicyKickOldest MultiLoginPolicy = "kick_oldest"
 	// PolicyUniqueIP rejects additional sessions from different client IPs when at max_devices.
 	PolicyUniqueIP MultiLoginPolicy = "unique_ip"
@@ -40,6 +42,7 @@ type Options struct {
 	FlushInterval       time.Duration
 	ExpiryCheckInterval time.Duration
 	MultiLoginPolicy    MultiLoginPolicy
+	MaxStreamsPerUser   int
 	Now                 func() time.Time
 	Logger              *slog.Logger
 	OnQuotaExceeded     func(username string)
@@ -47,11 +50,15 @@ type Options struct {
 	OnQuotaThreshold    func(username string, pct int, usedBytes, quotaBytes int64)
 }
 
-// Session represents an active authenticated VPN SSH session.
+// ManagerConfig is an alias for Options supporting Wave 1+ callers.
+type ManagerConfig = Options
+
+// Session represents an active authenticated VPN SSH session or VLESS stream.
 type Session struct {
 	ID          uint64
 	Username    string
 	ClientIP    netip.Addr
+	Proto       SessionProto
 	ConnectedAt time.Time
 	UpBytes     atomic.Int64
 	DownBytes   atomic.Int64
@@ -68,6 +75,7 @@ type SessionInfo struct {
 	ID          uint64
 	Username    string
 	ClientIP    netip.Addr
+	Proto       SessionProto
 	ConnectedAt time.Time
 	UpBytes     int64
 	DownBytes   int64
@@ -88,17 +96,18 @@ func (s *Session) close() {
 }
 
 // Manager tracks active VPN sessions, enforces multi-login/quota/expiry limits,
-// and flushes delta byte usage to SQLite.
+// maintains lock-free live speed telemetry, and flushes delta byte usage to SQLite.
 type Manager struct {
 	store               UsageStore
 	flushInterval       time.Duration
 	expiryCheckInterval time.Duration
 	policy              MultiLoginPolicy
-	now              func() time.Time
-	logger           *slog.Logger
-	onQuotaExceeded  func(username string)
-	onUserExpired    func(username string)
-	onQuotaThreshold func(username string, pct int, usedBytes, quotaBytes int64)
+	maxStreamsPerUser   int
+	now                 func() time.Time
+	logger              *slog.Logger
+	onQuotaExceeded     func(username string)
+	onUserExpired       func(username string)
+	onQuotaThreshold    func(username string, pct int, usedBytes, quotaBytes int64)
 
 	flushMu      sync.Mutex // lock ordering invariant: always acquire flushMu before mu
 	mu           sync.Mutex
@@ -106,6 +115,14 @@ type Manager struct {
 	users        map[string]*UserState
 	sessions     map[string][]*Session
 	shuttingDown atomic.Bool
+
+	activeTCPConns    atomic.Int64
+	activeUDPStreams  atomic.Int64
+	globalUpBPS       atomic.Int64
+	globalDownBPS     atomic.Int64
+	globalUpSamples   [speedWindowSamples]int64
+	globalDownSamples [speedWindowSamples]int64
+	globalSampleIdx   int
 
 	runMu     sync.Mutex
 	runCancel context.CancelFunc
@@ -126,6 +143,10 @@ func NewManager(opts Options) *Manager {
 	if policy == "" {
 		policy = PolicyStrictReject
 	}
+	maxStreams := opts.MaxStreamsPerUser
+	if maxStreams <= 0 {
+		maxStreams = defaultMaxStreamsPerUserCap
+	}
 	nowFn := opts.Now
 	if nowFn == nil {
 		nowFn = time.Now
@@ -139,6 +160,7 @@ func NewManager(opts Options) *Manager {
 		flushInterval:       flushInterval,
 		expiryCheckInterval: expiryInterval,
 		policy:              policy,
+		maxStreamsPerUser:   maxStreams,
 		now:                 nowFn,
 		logger:              logger,
 		onQuotaExceeded:     opts.OnQuotaExceeded,
@@ -149,9 +171,21 @@ func NewManager(opts Options) *Manager {
 	}
 }
 
-// RegisterSession enforces account status, expiry, quota, and max_devices,
-// then registers and returns a tracked Session.
+// RegisterSession registers a ProtoSSH session, preserving 100% backward compatibility.
 func (m *Manager) RegisterSession(user *store.User, clientIP netip.Addr, cancel context.CancelFunc, closeFn func()) (*Session, error) {
+	return m.registerSession(user, clientIP.Unmap(), ProtoSSH, cancel, closeFn)
+}
+
+// RegisterSessionWithProto enforces account status, expiry, quota, logical device
+// slots, and per-user VLESS stream caps before registering a tracked Session.
+func (m *Manager) RegisterSessionWithProto(user *store.User, clientIP string, proto SessionProto, cancel context.CancelFunc, closeFn func()) (*Session, error) {
+	if proto == "" {
+		proto = ProtoSSH
+	}
+	return m.registerSession(user, parseClientIP(clientIP), proto, cancel, closeFn)
+}
+
+func (m *Manager) registerSession(user *store.User, addr netip.Addr, proto SessionProto, cancel context.CancelFunc, closeFn func()) (*Session, error) {
 	if m == nil || user == nil {
 		return nil, ErrUserLocked
 	}
@@ -163,7 +197,6 @@ func (m *Manager) RegisterSession(user *store.User, clientIP netip.Addr, cancel 
 		return nil, ErrUserExpired
 	}
 
-	var evicted []*Session
 	m.mu.Lock()
 	uState := m.getOrCreateUserStateLocked(user)
 	if uState.IsExpired(now) {
@@ -179,37 +212,33 @@ func (m *Manager) RegisterSession(user *store.User, clientIP netip.Addr, cancel 
 	if maxDev <= 0 {
 		maxDev = 1
 	}
-	active := m.sessions[user.Username]
-	if len(active) >= maxDev {
-		switch m.policy {
-		case PolicyKickOldest:
-			for len(active) >= maxDev {
-				evicted = append(evicted, active[0])
-				active = active[1:]
-			}
-			m.sessions[user.Username] = active
-		case PolicyUniqueIP:
-			if !hasSameIP(active, clientIP.Unmap()) {
-				m.mu.Unlock()
-				return nil, ErrMaxDevicesReached
-			}
-		default:
-			m.mu.Unlock()
-			return nil, ErrMaxDevicesReached
-		}
+	remaining, evicted, err := admitDeviceSlot(
+		m.sessions[user.Username],
+		addr,
+		proto,
+		maxDev,
+		m.maxStreamsPerUser,
+		m.policy,
+	)
+	if err != nil {
+		m.mu.Unlock()
+		return nil, err
 	}
 
 	sess := &Session{
 		ID:          m.nextID.Add(1),
 		Username:    user.Username,
-		ClientIP:    clientIP.Unmap(),
+		ClientIP:    addr,
+		Proto:       proto,
 		ConnectedAt: now,
 		cancel:      cancel,
 		closeFn:     closeFn,
 		user:        uState,
 		mgr:         m,
 	}
-	m.sessions[user.Username] = append(m.sessions[user.Username], sess)
+	m.sessions[user.Username] = append(remaining, sess)
+	m.activeTCPConns.Add(int64(1 - len(evicted)))
+	uState.LastTouchUnix.Store(now.Unix())
 	m.mu.Unlock()
 
 	for _, old := range evicted {
@@ -218,33 +247,34 @@ func (m *Manager) RegisterSession(user *store.User, clientIP netip.Addr, cancel 
 	return sess, nil
 }
 
-// UnregisterSession removes sess from active tracking and flushes pending
-// usage for its user to the store.
+// UnregisterSession removes sess from active tracking and performs a throttled
+// immediate FlushUser when the user's last active session disconnects.
 func (m *Manager) UnregisterSession(sess *Session) {
 	if m == nil || sess == nil {
 		return
 	}
-	removed := false
+	shouldFlush := false
 
 	m.mu.Lock()
 	list := m.sessions[sess.Username]
 	for i, s := range list {
 		if s == sess {
-			list[i] = list[len(list)-1]
+			copy(list[i:], list[i+1:])
 			list[len(list)-1] = nil
 			list = list[:len(list)-1]
+			m.activeTCPConns.Add(-1)
 			if len(list) == 0 {
 				delete(m.sessions, sess.Username)
+				shouldFlush = m.shouldFlushOnIdleDisconnectLocked(sess.Username)
 			} else {
 				m.sessions[sess.Username] = list
 			}
-			removed = true
 			break
 		}
 	}
 	m.mu.Unlock()
 
-	if removed && m.store != nil && !m.shuttingDown.Load() {
+	if shouldFlush && m.store != nil && !m.shuttingDown.Load() {
 		ctx, cancel := context.WithTimeout(context.Background(), disconnectFlushTimeout)
 		if err := m.FlushUser(ctx, sess.Username); err != nil {
 			m.logger.Warn("accounting disconnect flush failed", "username", sess.Username, "err", err)
@@ -286,28 +316,4 @@ func (m *Manager) getOrCreateUserStateLocked(user *store.User) *UserState {
 		uState.CutTriggered.Store(false)
 	}
 	return uState
-}
-
-func updatePersistedMonotonic(dst *atomic.Int64, candidate int64) {
-	for {
-		cur := dst.Load()
-		if candidate <= cur {
-			return
-		}
-		if dst.CompareAndSwap(cur, candidate) {
-			return
-		}
-	}
-}
-
-func hasSameIP(list []*Session, ip netip.Addr) bool {
-	if !ip.IsValid() {
-		return false
-	}
-	for _, s := range list {
-		if s.ClientIP == ip {
-			return true
-		}
-	}
-	return false
 }

@@ -10,6 +10,7 @@ import (
 type migration struct {
 	version int
 	stmts   []string
+	postTx  func(ctx context.Context, tx *sql.Tx) error
 }
 
 var schemaMigrations = []migration{
@@ -55,6 +56,84 @@ var schemaMigrations = []migration{
 			`CREATE INDEX IF NOT EXISTS idx_audit_logs_username ON audit_logs(username);`,
 		},
 	},
+	{
+		version: 2,
+		stmts: []string{
+			`ALTER TABLE users ADD COLUMN uuid TEXT NOT NULL DEFAULT '';`,
+			`ALTER TABLE users ADD COLUMN protocols TEXT NOT NULL DEFAULT 'ssh';`,
+			`ALTER TABLE users ADD COLUMN group_name TEXT NOT NULL DEFAULT '';`,
+			`ALTER TABLE users ADD COLUMN start_after_first_use INTEGER NOT NULL DEFAULT 0;`,
+			`ALTER TABLE users ADD COLUMN expiry_days INTEGER NOT NULL DEFAULT 0;`,
+			`ALTER TABLE users ADD COLUMN last_connected_at INTEGER NOT NULL DEFAULT 0;`,
+			`ALTER TABLE users ADD COLUMN last_client_ip TEXT NOT NULL DEFAULT '';`,
+			`CREATE TABLE IF NOT EXISTS settings (
+				key        TEXT PRIMARY KEY,
+				value      TEXT NOT NULL,
+				updated_at INTEGER NOT NULL
+			);`,
+			`CREATE TABLE IF NOT EXISTS admin_sessions (
+				token_hash TEXT PRIMARY KEY,
+				created_at INTEGER NOT NULL,
+				expires_at INTEGER NOT NULL,
+				ip         TEXT NOT NULL DEFAULT '',
+				user_agent TEXT NOT NULL DEFAULT ''
+			);`,
+			`CREATE INDEX IF NOT EXISTS idx_admin_sessions_expires_at ON admin_sessions(expires_at);`,
+		},
+		postTx: backfillUserUUIDsV2,
+	},
+}
+
+func backfillUserUUIDsV2(ctx context.Context, tx *sql.Tx) error {
+	rows, err := tx.QueryContext(ctx, `SELECT id FROM users WHERE uuid = '' ORDER BY id ASC`)
+	if err != nil {
+		return fmt.Errorf("query users missing uuid: %w", err)
+	}
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			_ = rows.Close()
+			return fmt.Errorf("scan user id for uuid backfill: %w", err)
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Close(); err != nil {
+		return fmt.Errorf("close uuid backfill cursor: %w", err)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("iterate uuid backfill cursor: %w", err)
+	}
+
+	seen := make(map[string]struct{}, len(ids))
+	for _, id := range ids {
+		var uid string
+		for {
+			candidate, err := GenerateUUID()
+			if err != nil {
+				return err
+			}
+			if _, exists := seen[candidate]; !exists {
+				seen[candidate] = struct{}{}
+				uid = candidate
+				break
+			}
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE users SET uuid = ? WHERE id = ?`, uid, id); err != nil {
+			return fmt.Errorf("backfill uuid for user id %d: %w", id, err)
+		}
+	}
+
+	indexStmts := []string{
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_users_uuid ON users(uuid);`,
+		`CREATE INDEX IF NOT EXISTS idx_users_group_name ON users(group_name);`,
+	}
+	for _, stmt := range indexStmts {
+		if _, err := tx.ExecContext(ctx, stmt); err != nil {
+			return fmt.Errorf("create v2 user index: %w", err)
+		}
+	}
+	return nil
 }
 
 func runMigrations(ctx context.Context, db *sql.DB) error {
@@ -88,6 +167,12 @@ func runMigrations(ctx context.Context, db *sql.DB) error {
 			if _, err := tx.ExecContext(ctx, stmt); err != nil {
 				_ = tx.Rollback()
 				return fmt.Errorf("store: apply migration v%d: %w", m.version, err)
+			}
+		}
+		if m.postTx != nil {
+			if err := m.postTx(ctx, tx); err != nil {
+				_ = tx.Rollback()
+				return fmt.Errorf("store: post-tx migration v%d: %w", m.version, err)
 			}
 		}
 

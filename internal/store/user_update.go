@@ -11,18 +11,24 @@ import (
 
 // UserUpdate describes a partial multi-field update applied atomically in one transaction.
 type UserUpdate struct {
-	PasswordHash *string
-	MaxDevices   *int
-	QuotaBytes   *int64
-	ExpiresAt    *time.Time
-	ClearExpiry  bool
-	Locked       *bool
-	Note         *string
+	PasswordHash       *string
+	MaxDevices         *int
+	QuotaBytes         *int64
+	ExpiresAt          *time.Time
+	ClearExpiry        bool
+	Locked             *bool
+	Note               *string
+	Protocols          *string
+	GroupName          *string
+	StartAfterFirstUse *bool
+	ExpiryDays         *int
 }
 
 func (u UserUpdate) isEmpty() bool {
 	return u.PasswordHash == nil && u.MaxDevices == nil && u.QuotaBytes == nil &&
-		u.ExpiresAt == nil && !u.ClearExpiry && u.Locked == nil && u.Note == nil
+		u.ExpiresAt == nil && !u.ClearExpiry && u.Locked == nil && u.Note == nil &&
+		u.Protocols == nil && u.GroupName == nil && u.StartAfterFirstUse == nil &&
+		u.ExpiryDays == nil
 }
 
 // UpdateUserAtomic applies all requested user field changes and optionally inserts
@@ -43,6 +49,17 @@ func (s *Store) UpdateUserAtomic(ctx context.Context, username string, upd UserU
 	if upd.QuotaBytes != nil && *upd.QuotaBytes < 0 {
 		return nil, fmt.Errorf("%w: quota_bytes must be non-negative", ErrInvalidInput)
 	}
+	if upd.ExpiryDays != nil && *upd.ExpiryDays < 0 {
+		return nil, fmt.Errorf("%w: expiry_days must be non-negative", ErrInvalidInput)
+	}
+	var normalizedProtos string
+	if upd.Protocols != nil {
+		norm, err := NormalizeProtocols(SplitProtocols(*upd.Protocols))
+		if err != nil {
+			return nil, err
+		}
+		normalizedProtos = norm
+	}
 
 	tx, err := s.writeDB.BeginTx(ctx, nil)
 	if err != nil {
@@ -52,11 +69,7 @@ func (s *Store) UpdateUserAtomic(ctx context.Context, username string, upd UserU
 		_ = tx.Rollback()
 	}()
 
-	row := tx.QueryRowContext(ctx, `
-		SELECT id, username, password_hash, sub_token, status, locked,
-		       max_devices, quota_bytes, used_up_bytes, used_down_bytes, used_bytes,
-		       alert_flags, expires_at, note, created_at, updated_at
-		FROM users WHERE username = ?`, username)
+	row := tx.QueryRowContext(ctx, `SELECT `+userSelectColumns+` FROM users WHERE username = ?`, username)
 
 	u, err := scanUser(row)
 	if err != nil {
@@ -90,6 +103,18 @@ func (s *Store) UpdateUserAtomic(ctx context.Context, username string, upd UserU
 	if upd.Note != nil {
 		u.Note = *upd.Note
 	}
+	if upd.Protocols != nil {
+		u.Protocols = normalizedProtos
+	}
+	if upd.GroupName != nil {
+		u.GroupName = strings.TrimSpace(*upd.GroupName)
+	}
+	if upd.StartAfterFirstUse != nil {
+		u.StartAfterFirstUse = *upd.StartAfterFirstUse
+	}
+	if upd.ExpiryDays != nil {
+		u.ExpiryDays = *upd.ExpiryDays
+	}
 
 	now := time.Now().UTC().Truncate(time.Second)
 	if u.Locked {
@@ -105,11 +130,13 @@ func (s *Store) UpdateUserAtomic(ctx context.Context, username string, upd UserU
 	}
 	res, err := tx.ExecContext(ctx, `
 		UPDATE users
-		SET password_hash = ?, status = ?, locked = ?, max_devices = ?,
-		    quota_bytes = ?, expires_at = ?, note = ?, updated_at = ?
+		SET password_hash = ?, protocols = ?, group_name = ?, status = ?, locked = ?,
+		    max_devices = ?, quota_bytes = ?, expires_at = ?, start_after_first_use = ?,
+		    expiry_days = ?, note = ?, updated_at = ?
 		WHERE username = ?`,
-		u.PasswordHash, u.Status, boolToInt(u.Locked), u.MaxDevices,
-		u.QuotaBytes, expUnix, u.Note, u.UpdatedAt.Unix(), username,
+		u.PasswordHash, u.Protocols, u.GroupName, u.Status, boolToInt(u.Locked),
+		u.MaxDevices, u.QuotaBytes, expUnix, boolToInt(u.StartAfterFirstUse),
+		u.ExpiryDays, u.Note, u.UpdatedAt.Unix(), username,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("store: update user %q: %w", username, err)
@@ -132,6 +159,102 @@ func (s *Store) UpdateUserAtomic(ctx context.Context, username string, upd UserU
 		return nil, fmt.Errorf("store: commit atomic update for %q: %w", username, err)
 	}
 	return &u, nil
+}
+
+// SetLocked locks or unlocks a user account and recomputes its effective status
+// from expiry and quota state when unlocking.
+func (s *Store) SetLocked(ctx context.Context, username string, locked bool) error {
+	if s == nil {
+		return fmt.Errorf("%w: nil store", ErrInvalidInput)
+	}
+	nowUnix := time.Now().UTC().Unix()
+	var (
+		res sql.Result
+		err error
+	)
+	if locked {
+		res, err = s.writeDB.ExecContext(ctx, `
+			UPDATE users SET locked = 1, status = ?, updated_at = ?
+			WHERE username = ?`,
+			StatusLocked, nowUnix, username,
+		)
+	} else {
+		res, err = s.writeDB.ExecContext(ctx, `
+			UPDATE users
+			SET locked = 0,
+			    status = CASE
+			        WHEN expires_at > 0 AND expires_at <= ? THEN ?
+			        WHEN quota_bytes > 0 AND used_bytes >= quota_bytes THEN ?
+			        ELSE ?
+			    END,
+			    updated_at = ?
+			WHERE username = ?`,
+			nowUnix, StatusExpired, StatusExhausted, StatusActive, nowUnix, username,
+		)
+	}
+	if err != nil {
+		return fmt.Errorf("store: set locked for %q: %w", username, err)
+	}
+	return ensureOneRowAffected(res, username)
+}
+
+// UpdatePassword updates a user's stored password hash.
+func (s *Store) UpdatePassword(ctx context.Context, username, passwordHash string) error {
+	if s == nil || strings.TrimSpace(passwordHash) == "" {
+		return fmt.Errorf("%w: password_hash must not be empty", ErrInvalidInput)
+	}
+	res, err := s.writeDB.ExecContext(ctx, `
+		UPDATE users SET password_hash = ?, updated_at = ?
+		WHERE username = ?`,
+		passwordHash, time.Now().UTC().Unix(), username,
+	)
+	if err != nil {
+		return fmt.Errorf("store: update password for %q: %w", username, err)
+	}
+	return ensureOneRowAffected(res, username)
+}
+
+// UpdateQuota updates a user's byte quota limit (0 means unlimited).
+func (s *Store) UpdateQuota(ctx context.Context, username string, quotaBytes int64) error {
+	if s == nil || quotaBytes < 0 {
+		return fmt.Errorf("%w: quota_bytes must be non-negative", ErrInvalidInput)
+	}
+	res, err := s.writeDB.ExecContext(ctx, `
+		UPDATE users
+		SET quota_bytes = ?,
+		    status = CASE
+		        WHEN locked = 0 AND status = ? AND (? = 0 OR used_bytes < ?) THEN ?
+		        ELSE status
+		    END,
+		    updated_at = ?
+		WHERE username = ?`,
+		quotaBytes, StatusExhausted, quotaBytes, quotaBytes, StatusActive,
+		time.Now().UTC().Unix(), username,
+	)
+	if err != nil {
+		return fmt.Errorf("store: update quota for %q: %w", username, err)
+	}
+	return ensureOneRowAffected(res, username)
+}
+
+// UpdateExpiry updates a user's expiration timestamp (zero clears expiration).
+func (s *Store) UpdateExpiry(ctx context.Context, username string, expiresAt time.Time) error {
+	if s == nil {
+		return fmt.Errorf("%w: nil store", ErrInvalidInput)
+	}
+	var expUnix int64
+	if !expiresAt.IsZero() {
+		expUnix = expiresAt.UTC().Unix()
+	}
+	res, err := s.writeDB.ExecContext(ctx, `
+		UPDATE users SET expires_at = ?, updated_at = ?
+		WHERE username = ?`,
+		expUnix, time.Now().UTC().Unix(), username,
+	)
+	if err != nil {
+		return fmt.Errorf("store: update expiry for %q: %w", username, err)
+	}
+	return ensureOneRowAffected(res, username)
 }
 
 func computeUnlockedStatus(expiresAt time.Time, quotaBytes, usedBytes int64, now time.Time) string {

@@ -56,6 +56,7 @@ func (m *Manager) backgroundLoop(ctx context.Context) {
 			cancel()
 		case <-expiryTicker.C:
 			m.sweepExpired()
+			m.sampleSpeeds()
 		}
 	}
 }
@@ -218,7 +219,13 @@ func (m *Manager) Shutdown(ctx context.Context) error {
 func (m *Manager) pruneIdleUsers() {
 	m.mu.Lock()
 	for username, uState := range m.users {
-		if len(m.sessions[username]) == 0 && uState.PendingTotal() == 0 {
+		if len(m.sessions[username]) == 0 &&
+			uState.PendingTotal() == 0 &&
+			uState.ActiveUDP.Load() == 0 &&
+			uState.WindowUpBytes.Load() == 0 &&
+			uState.WindowDownBytes.Load() == 0 &&
+			uState.LiveUpBPS.Load() == 0 &&
+			uState.LiveDownBPS.Load() == 0 {
 			delete(m.users, username)
 		}
 	}

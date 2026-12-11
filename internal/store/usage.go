@@ -9,6 +9,12 @@ import (
 	"time"
 )
 
+const userSelectColumns = `
+	id, username, password_hash, sub_token, uuid, protocols, group_name,
+	status, locked, max_devices, quota_bytes, used_up_bytes, used_down_bytes, used_bytes,
+	alert_flags, expires_at, start_after_first_use, expiry_days,
+	last_connected_at, last_client_ip, note, created_at, updated_at`
+
 // AddUsageBytes atomically increments a user's RX/TX usage and daily stats.
 func (s *Store) AddUsageBytes(ctx context.Context, username string, upBytes, downBytes int64) error {
 	return s.AddUsageBatch(ctx, []UsageDelta{{
@@ -126,23 +132,30 @@ type rowScanner interface {
 
 func scanUser(sc rowScanner) (User, error) {
 	var (
-		u          User
-		lockedInt  int
-		expUnix    int64
-		createUnix int64
-		updateUnix int64
+		u             User
+		lockedInt     int
+		expUnix       int64
+		startFirstInt int
+		lastConnUnix  int64
+		createUnix    int64
+		updateUnix    int64
 	)
 	err := sc.Scan(
-		&u.ID, &u.Username, &u.PasswordHash, &u.SubToken, &u.Status, &lockedInt,
-		&u.MaxDevices, &u.QuotaBytes, &u.UsedUpBytes, &u.UsedDownBytes, &u.UsedBytes,
-		&u.AlertFlags, &expUnix, &u.Note, &createUnix, &updateUnix,
+		&u.ID, &u.Username, &u.PasswordHash, &u.SubToken, &u.UUID, &u.Protocols, &u.GroupName,
+		&u.Status, &lockedInt, &u.MaxDevices, &u.QuotaBytes, &u.UsedUpBytes, &u.UsedDownBytes, &u.UsedBytes,
+		&u.AlertFlags, &expUnix, &startFirstInt, &u.ExpiryDays,
+		&lastConnUnix, &u.LastClientIP, &u.Note, &createUnix, &updateUnix,
 	)
 	if err != nil {
 		return User{}, err
 	}
 	u.Locked = lockedInt != 0
+	u.StartAfterFirstUse = startFirstInt != 0
 	if expUnix > 0 {
 		u.ExpiresAt = time.Unix(expUnix, 0).UTC()
+	}
+	if lastConnUnix > 0 {
+		u.LastConnectedAt = time.Unix(lastConnUnix, 0).UTC()
 	}
 	u.CreatedAt = time.Unix(createUnix, 0).UTC()
 	u.UpdatedAt = time.Unix(updateUnix, 0).UTC()

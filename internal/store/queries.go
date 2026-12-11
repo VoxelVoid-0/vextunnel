@@ -42,6 +42,7 @@ type DBStats struct {
 	LockedUsers    int   `json:"locked_users"`
 	ExpiredUsers   int   `json:"expired_users"`
 	ExhaustedUsers int   `json:"exhausted_users"`
+	DepletingUsers int   `json:"depleting_users"`
 	TotalUpBytes   int64 `json:"total_up_bytes"`
 	TotalDownBytes int64 `json:"total_down_bytes"`
 	TotalUsedBytes int64 `json:"total_used_bytes"`
@@ -56,11 +57,7 @@ func (s *Store) GetUserBySubToken(ctx context.Context, subToken string) (*User, 
 	if subToken == "" {
 		return nil, fmt.Errorf("%w: sub_token must not be empty", ErrInvalidInput)
 	}
-	row := s.readDB.QueryRowContext(ctx, `
-		SELECT id, username, password_hash, sub_token, status, locked,
-		       max_devices, quota_bytes, used_up_bytes, used_down_bytes, used_bytes,
-		       alert_flags, expires_at, note, created_at, updated_at
-		FROM users WHERE sub_token = ?`, subToken)
+	row := s.readDB.QueryRowContext(ctx, `SELECT `+userSelectColumns+` FROM users WHERE sub_token = ?`, subToken)
 
 	u, err := scanUser(row)
 	if err != nil {
@@ -283,6 +280,7 @@ func (s *Store) Stats(ctx context.Context) (DBStats, error) {
 		return DBStats{}, fmt.Errorf("%w: nil store", ErrInvalidInput)
 	}
 	nowUnix := time.Now().UTC().Unix()
+	soonUnix := nowUnix + int64((72 * time.Hour).Seconds())
 	var st DBStats
 	err := s.readDB.QueryRowContext(ctx, `
 		SELECT
@@ -291,6 +289,7 @@ func (s *Store) Stats(ctx context.Context) (DBStats, error) {
 			COALESCE(SUM(CASE WHEN locked = 1 OR status = ? THEN 1 ELSE 0 END), 0),
 			COALESCE(SUM(CASE WHEN locked = 0 AND status != ? AND expires_at > 0 AND expires_at <= ? THEN 1 ELSE 0 END), 0),
 			COALESCE(SUM(CASE WHEN locked = 0 AND status != ? AND (expires_at = 0 OR expires_at > ?) AND (status = ? OR (quota_bytes > 0 AND used_bytes >= quota_bytes)) THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN locked = 0 AND status != ? AND status != ? AND (expires_at = 0 OR expires_at > ?) AND (quota_bytes = 0 OR used_bytes < quota_bytes) AND ((quota_bytes > 0 AND used_bytes * 100 >= quota_bytes * 80) OR (expires_at > ? AND expires_at <= ?)) THEN 1 ELSE 0 END), 0),
 			COALESCE(SUM(used_up_bytes), 0),
 			COALESCE(SUM(used_down_bytes), 0),
 			COALESCE(SUM(used_bytes), 0)
@@ -299,12 +298,14 @@ func (s *Store) Stats(ctx context.Context) (DBStats, error) {
 		StatusLocked,
 		StatusLocked, nowUnix,
 		StatusLocked, nowUnix, StatusExhausted,
+		StatusLocked, StatusExhausted, nowUnix, nowUnix, soonUnix,
 	).Scan(
 		&st.TotalUsers,
 		&st.ActiveUsers,
 		&st.LockedUsers,
 		&st.ExpiredUsers,
 		&st.ExhaustedUsers,
+		&st.DepletingUsers,
 		&st.TotalUpBytes,
 		&st.TotalDownBytes,
 		&st.TotalUsedBytes,

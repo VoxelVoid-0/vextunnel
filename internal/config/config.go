@@ -51,11 +51,13 @@ var (
 
 // ListenerConfig describes a single ingress TCP4 listener endpoint.
 type ListenerConfig struct {
-	Addr        string `json:"addr"`
-	Mode        string `json:"mode"`
-	Enabled     bool   `json:"enabled"`
-	TLSCertFile string `json:"tls_cert_file,omitempty"`
-	TLSKeyFile  string `json:"tls_key_file,omitempty"`
+	Addr        string   `json:"addr"`
+	Mode        string   `json:"mode"`
+	Enabled     bool     `json:"enabled"`
+	Label       string   `json:"label,omitempty"`
+	Protocols   []string `json:"protocols,omitempty"`
+	TLSCertFile string   `json:"tls_cert_file,omitempty"`
+	TLSKeyFile  string   `json:"tls_key_file,omitempty"`
 }
 
 // Config holds the runtime configuration for VexTunnel v2.
@@ -82,6 +84,7 @@ type Config struct {
 	AdminAPI               AdminAPIConfig    `json:"admin_api"`
 	Portal                 PortalConfig      `json:"portal"`
 	Notify                 NotifyConfig      `json:"notify"`
+	VLESS                  VLESSConfig       `json:"vless"`
 }
 
 // Default returns sane defaults for VexTunnel v2.
@@ -115,6 +118,7 @@ func Default() Config {
 		AdminAPI:               defaultAdminAPIConfig(),
 		Portal:                 defaultPortalConfig(),
 		Notify:                 defaultNotifyConfig(),
+		VLESS:                  defaultVLESSConfig(),
 	}
 }
 
@@ -188,6 +192,9 @@ func (c Config) Validate() error {
 		return err
 	}
 	if err := c.validatePhase4(); err != nil {
+		return err
+	}
+	if err := c.validateVLESS(); err != nil {
 		return err
 	}
 	return nil
