@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -13,6 +14,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"golang.org/x/crypto/ssh"
 
 	"github.com/VoxelVoid-0/vextunnel/internal/notify"
 	"github.com/VoxelVoid-0/vextunnel/internal/security"
@@ -228,5 +231,118 @@ func TestRunServePortalExposedViaIngress(t *testing.T) {
 	cancel()
 	if code := <-exitCh; code != exitOK {
 		t.Fatalf("serve exit code = %d, want %d", code, exitOK)
+	}
+}
+
+func TestRunServeMultiLoginPolicyAndFastShutdown(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name           string
+		policyJSON     string
+		wantSecondPass bool
+	}{
+		{name: "default_kick_oldest", policyJSON: "", wantSecondPass: true},
+		{name: "strict_reject", policyJSON: `"multi_login_policy": "strict_reject",`, wantSecondPass: false},
+	} {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+
+			tmp := t.TempDir()
+			hostKeyDir := filepath.ToSlash(filepath.Join(tmp, "hostkeys"))
+			dbPath := filepath.ToSlash(filepath.Join(tmp, "vextunnel.db"))
+			st, err := store.Open(ctx, dbPath)
+			if err != nil {
+				t.Fatalf("store.Open: %v", err)
+			}
+			hash, _ := security.HashPasswordArgon2id("pw123")
+			if _, err := st.CreateUser(ctx, store.User{Username: "alice", PasswordHash: hash, MaxDevices: 1}); err != nil {
+				t.Fatalf("CreateUser: %v", err)
+			}
+			_ = st.Close()
+
+			cfgPath := filepath.Join(tmp, "config.json")
+			cfgJSON := fmt.Sprintf(`{
+				"listeners": [{"addr": "127.0.0.1:0", "mode": "direct_ssh", "enabled": true}],
+				"hostkey_dir": %q,
+				%s
+				"db_path": %q
+			}`, hostKeyDir, tc.policyJSON, dbPath)
+			if err := os.WriteFile(cfgPath, []byte(cfgJSON), 0o600); err != nil {
+				t.Fatalf("write config: %v", err)
+			}
+
+			var stdout, stderr syncBuffer
+			exitCh := make(chan int, 1)
+			go func() {
+				exitCh <- runWithContext(ctx, []string{"serve", "-config", cfgPath}, &stdout, &stderr)
+			}()
+
+			var sshAddr string
+			deadline := time.Now().Add(5 * time.Second)
+			for time.Now().Before(deadline) {
+				for _, line := range strings.Split(stderr.String(), "\n") {
+					if strings.Contains(line, "vextunnel ingress listening") {
+						if _, after, ok := strings.Cut(line, "addr="); ok {
+							sshAddr = strings.TrimSpace(strings.Fields(after)[0])
+						}
+					}
+				}
+				if sshAddr != "" {
+					break
+				}
+				time.Sleep(25 * time.Millisecond)
+			}
+			if sshAddr == "" {
+				cancel()
+				<-exitCh
+				t.Fatalf("missing ingress address in logs:\n%s", stderr.String())
+			}
+
+			sshCfg := &ssh.ClientConfig{
+				User:            "alice",
+				Auth:            []ssh.AuthMethod{ssh.Password("pw123")},
+				HostKeyCallback: ssh.InsecureIgnoreHostKey(),
+				Timeout:         3 * time.Second,
+			}
+			c1, err := ssh.Dial("tcp4", sshAddr, sshCfg)
+			if err != nil {
+				cancel()
+				<-exitCh
+				t.Fatalf("first ssh.Dial: %v", err)
+			}
+			defer c1.Close()
+
+			c2, err := ssh.Dial("tcp4", sshAddr, sshCfg)
+			if tc.wantSecondPass && err != nil {
+				t.Fatalf("expected 2nd login to succeed under kick_oldest, got %v", err)
+			}
+			if !tc.wantSecondPass && err == nil {
+				_ = c2.Close()
+				t.Fatal("expected 2nd login to fail under strict_reject")
+			}
+			if c2 != nil {
+				_ = c2.Close()
+			}
+
+			stalled, err := net.DialTimeout("tcp4", sshAddr, 2*time.Second)
+			if err != nil {
+				t.Fatalf("dial stalled: %v", err)
+			}
+			defer stalled.Close()
+
+			start := time.Now()
+			cancel()
+			if code := <-exitCh; code != exitOK {
+				t.Fatalf("serve exit code = %d, want %d", code, exitOK)
+			}
+			if elapsed := time.Since(start); elapsed > 2*time.Second {
+				t.Fatalf("serve shutdown took %v, want < 2s", elapsed)
+			}
+		})
 	}
 }

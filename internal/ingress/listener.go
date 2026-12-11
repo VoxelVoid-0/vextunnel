@@ -233,7 +233,8 @@ func (s *Server) acceptLoop(ctx context.Context, al activeListener, connWG *sync
 		}
 
 		peerIP := security.PeerIP(rawConn.RemoteAddr())
-		if ok, reason, shouldLog, suppressed := s.limiter.acquire(peerIP); !ok {
+		cfPeer := s.opts.CFMatcher != nil && s.opts.CFMatcher.Contains(peerIP)
+		if ok, reason, shouldLog, suppressed := s.limiter.acquireConn(peerIP, cfPeer); !ok {
 			_ = rawConn.Close()
 			if shouldLog {
 				s.opts.Logger.Warn("ingress connection rejected by admission limit",
@@ -246,23 +247,25 @@ func (s *Server) acceptLoop(ctx context.Context, al activeListener, connWG *sync
 		}
 
 		connWG.Add(1)
-		go func(c net.Conn, ip netip.Addr) {
+		go func(c net.Conn, ip netip.Addr, isCF bool) {
 			defer connWG.Done()
-			defer s.limiter.release(ip)
-			s.handleConn(ctx, al, c)
-		}(rawConn, peerIP)
+			defer s.limiter.releaseConn(ip, isCF)
+			s.handleConn(ctx, al, c, isCF)
+		}(rawConn, peerIP, cfPeer)
 	}
 }
 
-func (s *Server) handleConn(ctx context.Context, al activeListener, rawConn net.Conn) {
-	closed := false
+func (s *Server) handleConn(ctx context.Context, al activeListener, rawConn net.Conn, cfPeer bool) {
+	var closeOnce sync.Once
 	closeConn := func() {
-		if !closed {
-			closed = true
+		closeOnce.Do(func() {
 			_ = rawConn.Close()
-		}
+		})
 	}
 	defer closeConn()
+
+	stopClose := context.AfterFunc(ctx, closeConn)
+	defer stopClose()
 
 	if tc, ok := rawConn.(*net.TCPConn); ok {
 		_ = tc.SetKeepAlive(true)
@@ -280,17 +283,17 @@ func (s *Server) handleConn(ctx context.Context, al activeListener, rawConn net.
 	switch al.cfg.Mode {
 	case config.ModeDirectSSH:
 		baseMeta.StreamMode = StreamRawSSH
-		s.opts.Handler(ctx, rawConn, baseMeta)
+		s.serveWithCFAdmission(ctx, rawConn, baseMeta, cfPeer)
 		return
 	case config.ModeWSS:
-		s.handleWSS(ctx, al, rawConn, baseMeta)
+		s.handleWSS(ctx, al, rawConn, baseMeta, cfPeer)
 		return
 	default:
-		s.handleHTTPOrSSH(ctx, rawConn, baseMeta)
+		s.handleHTTPOrSSH(ctx, rawConn, baseMeta, cfPeer)
 	}
 }
 
-func (s *Server) handleWSS(ctx context.Context, al activeListener, rawConn net.Conn, meta ConnMeta) {
+func (s *Server) handleWSS(ctx context.Context, al activeListener, rawConn net.Conn, meta ConnMeta, cfPeer bool) {
 	tlsConn := tls.Server(rawConn, al.tlsCfg)
 	hsCtx, cancel := context.WithTimeout(ctx, s.opts.PreAuthTimeout)
 	err := tlsConn.HandshakeContext(hsCtx)
@@ -309,20 +312,20 @@ func (s *Server) handleWSS(ctx context.Context, al activeListener, rawConn net.C
 	if prefix, err := bc.Peek(4); err == nil && string(prefix) == "SSH-" {
 		_ = bc.SetReadDeadline(time.Time{})
 		meta.StreamMode = StreamRawSSH
-		s.opts.Handler(ctx, bc, meta)
+		s.serveWithCFAdmission(ctx, bc, meta, cfPeer)
 		return
 	} else if err != nil {
 		s.opts.Logger.Debug("ingress tls peek failed", "remote", meta.RemoteAddr.String(), "err", err)
 		return
 	}
 
-	s.dispatchHTTPOrUpgrade(ctx, bc, meta)
+	s.dispatchHTTPOrUpgrade(ctx, bc, meta, cfPeer)
 }
 
-func (s *Server) handleHTTPOrSSH(ctx context.Context, rawConn net.Conn, meta ConnMeta) {
+func (s *Server) handleHTTPOrSSH(ctx context.Context, rawConn net.Conn, meta ConnMeta, cfPeer bool) {
 	bc := NewBufferedConn(rawConn, DefaultMaxHeaderBytes)
 	if err := bc.SetReadDeadline(time.Now().Add(s.opts.PreAuthTimeout)); err != nil {
 		return
 	}
-	s.dispatchHTTPOrUpgrade(ctx, bc, meta)
+	s.dispatchHTTPOrUpgrade(ctx, bc, meta, cfPeer)
 }

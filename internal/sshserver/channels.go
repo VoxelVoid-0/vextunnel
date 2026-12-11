@@ -80,10 +80,21 @@ func rejectAllChannelRequests(reqs <-chan *ssh.Request) {
 }
 
 func (s *Server) isUDPGWTarget(host string, port uint32) bool {
-	if s.udpgwHandler == nil || s.udpgwPort == 0 || port != uint32(s.udpgwPort) {
+	if s.udpgwHandler == nil {
 		return false
 	}
-	return host == "127.0.0.1" || strings.EqualFold(host, "localhost")
+	if host != "127.0.0.1" && !strings.EqualFold(host, "localhost") {
+		return false
+	}
+	if s.udpgwPort != 0 && port == uint32(s.udpgwPort) {
+		return true
+	}
+	switch port {
+	case 7100, 7200, 7300:
+		return true
+	default:
+		return false
+	}
 }
 
 func (s *Server) handleUDPGWChannel(ctx context.Context, newCh ssh.NewChannel) {

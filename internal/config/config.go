@@ -16,6 +16,11 @@ const (
 	// ModeDirectSSH accepts raw SSH-2 connections directly on TCP4.
 	ModeDirectSSH = "direct_ssh"
 
+	// MultiLoginPolicyKickOldest evicts the oldest active session when max_devices is reached.
+	MultiLoginPolicyKickOldest = "kick_oldest"
+	// MultiLoginPolicyStrictReject rejects new logins when max_devices is reached.
+	MultiLoginPolicyStrictReject = "strict_reject"
+
 	defaultHostKeyDir = "/var/lib/vextunnel/hostkeys"
 	defaultDBPath     = "/var/lib/vextunnel/vextunnel.db"
 
@@ -65,6 +70,7 @@ type Config struct {
 	Users                  map[string]string `json:"users"`
 	DBPath                 string            `json:"db_path"`
 	AccountingFlushSec     int               `json:"accounting_flush_sec"`
+	MultiLoginPolicy       string            `json:"multi_login_policy,omitempty"`
 	AuthMaxFailures        int               `json:"auth_max_failures"`
 	AuthBanSec             int               `json:"auth_ban_sec"`
 	BlockTorrent           bool              `json:"block_torrent"`
@@ -97,6 +103,7 @@ func Default() Config {
 		Users:                  map[string]string{},
 		DBPath:                 defaultDBPath,
 		AccountingFlushSec:     defaultAccountingFlushSec,
+		MultiLoginPolicy:       MultiLoginPolicyKickOldest,
 		AuthMaxFailures:        defaultAuthMaxFailures,
 		AuthBanSec:             defaultAuthBanSec,
 		BlockTorrent:           true,
@@ -125,6 +132,9 @@ func Load(path string) (Config, error) {
 	}
 	if cfg.Users == nil {
 		cfg.Users = map[string]string{}
+	}
+	if cfg.MultiLoginPolicy == "" {
+		cfg.MultiLoginPolicy = MultiLoginPolicyKickOldest
 	}
 	if err := cfg.Validate(); err != nil {
 		return Config{}, err
@@ -199,6 +209,11 @@ func (c Config) validatePhase3() error {
 	}
 	if c.AccountingFlushSec < 1 || c.AccountingFlushSec > maxAccountingFlushSec {
 		return fmt.Errorf("%w: accounting_flush_sec %d must be between 1 and %d", ErrInvalidConfig, c.AccountingFlushSec, maxAccountingFlushSec)
+	}
+	switch c.MultiLoginPolicy {
+	case "", MultiLoginPolicyKickOldest, MultiLoginPolicyStrictReject:
+	default:
+		return fmt.Errorf("%w: unsupported multi_login_policy %q", ErrInvalidConfig, c.MultiLoginPolicy)
 	}
 	if c.AuthMaxFailures < 1 || c.AuthMaxFailures > maxAuthFailures {
 		return fmt.Errorf("%w: auth_max_failures %d must be between 1 and %d", ErrInvalidConfig, c.AuthMaxFailures, maxAuthFailures)

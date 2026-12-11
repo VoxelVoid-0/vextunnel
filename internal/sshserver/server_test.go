@@ -173,11 +173,15 @@ func TestEndToEndIngressToSSHDirectTCPIPAndRejections(t *testing.T) {
 		t.Fatalf("echoed = %q, want hello-vextunnel", string(echoed))
 	}
 
-	// Verify session (shell/exec/sftp) is rejected.
-	if sess, err := client.NewSession(); err == nil {
-		_ = sess.Close()
-		t.Fatal("expected NewSession to be rejected")
+	// Verify dummy session opens while exec is rejected.
+	sess, err := client.NewSession()
+	if err != nil {
+		t.Fatalf("NewSession: %v", err)
 	}
+	if err := sess.Run("id"); err == nil {
+		t.Fatal("expected exec on dummy session to be rejected")
+	}
+	_ = sess.Close()
 
 	// Verify tcpip-forward (-R) is rejected.
 	if ln, err := client.Listen("tcp", "127.0.0.1:0"); err == nil {

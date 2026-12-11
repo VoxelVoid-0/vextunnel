@@ -17,6 +17,7 @@ const (
 	BitTorrentProtocolHeader = "\x13BitTorrent protocol"
 	httpAnnounceMarker       = "/announce?info_hash="
 	maxHTTPInspectBytes      = 512
+	halfCloseGracePeriod     = 5 * time.Second
 )
 
 var httpGETPrefix = []byte("GET ")
@@ -34,10 +35,12 @@ func (r *Router) Relay(ctx context.Context, client io.ReadWriteCloser, target ne
 	defer stopClose()
 
 	uplinkErrCh := make(chan error, 1)
+	uplinkDone := make(chan struct{})
 	var wg sync.WaitGroup
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
+		defer close(uplinkDone)
 		err := r.copyUplinkStream(target, client)
 		if errors.Is(err, security.ErrBlockedTorrent) {
 			relayCancel()
@@ -50,8 +53,23 @@ func (r *Router) Relay(ctx context.Context, client io.ReadWriteCloser, target ne
 		uplinkErrCh <- err
 	}()
 
-	r.copyDownlinkStream(client, target)
-	closeWriteStream(client)
+	downErr := r.copyDownlinkStream(client, target)
+	if !errors.Is(downErr, io.EOF) {
+		relayCancel()
+		_ = client.Close()
+		_ = target.Close()
+	} else {
+		closeWriteStream(client)
+		timer := time.NewTimer(halfCloseGracePeriod)
+		select {
+		case <-uplinkDone:
+			timer.Stop()
+		case <-timer.C:
+			relayCancel()
+			_ = client.Close()
+			_ = target.Close()
+		}
+	}
 
 	wg.Wait()
 	_ = client.Close()
@@ -69,7 +87,7 @@ func (r *Router) copyUplinkStream(dst io.Writer, src io.Reader) error {
 	return copyUplink(dst, src, *bufPtr, r.policy.BlockTorrent)
 }
 
-func (r *Router) copyDownlinkStream(dst io.Writer, src net.Conn) {
+func (r *Router) copyDownlinkStream(dst io.Writer, src net.Conn) error {
 	bufPtr := r.bufPool.Get().(*[]byte)
 	defer r.bufPool.Put(bufPtr)
 	buf := *bufPtr
@@ -81,11 +99,11 @@ func (r *Router) copyDownlinkStream(dst io.Writer, src net.Conn) {
 		nr, rerr := src.Read(buf)
 		if nr > 0 {
 			if err := writeFull(dst, buf[:nr]); err != nil {
-				return
+				return err
 			}
 		}
 		if rerr != nil {
-			return
+			return rerr
 		}
 	}
 }

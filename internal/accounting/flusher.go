@@ -196,6 +196,7 @@ func (m *Manager) Shutdown(ctx context.Context) error {
 	if m == nil {
 		return nil
 	}
+	m.BeginShutdown()
 	if ctx == nil {
 		ctx = context.Background()
 	}

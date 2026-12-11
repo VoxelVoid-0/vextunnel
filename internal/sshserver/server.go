@@ -262,25 +262,40 @@ func (s *Server) HandleConn(ctx context.Context, conn net.Conn, clientIP netip.A
 	}
 
 	sem := make(chan struct{}, s.maxChannels)
+	sessionSem := make(chan struct{}, maxDummySessionsPerConn)
 	for newCh := range chans {
-		if newCh.ChannelType() != "direct-tcpip" {
-			_ = newCh.Reject(ssh.Prohibited, "channel type prohibited")
-			continue
-		}
+		switch newCh.ChannelType() {
+		case "direct-tcpip":
+			select {
+			case sem <- struct{}{}:
+			default:
+				_ = newCh.Reject(ssh.ResourceShortage, "channel limit reached")
+				continue
+			}
 
-		select {
-		case sem <- struct{}{}:
+			wg.Add(1)
+			go func(nc ssh.NewChannel) {
+				defer wg.Done()
+				defer func() { <-sem }()
+				s.handleDirectTCPIP(connCtx, nc)
+			}(newCh)
+		case "session":
+			select {
+			case sessionSem <- struct{}{}:
+			default:
+				_ = newCh.Reject(ssh.ResourceShortage, "session limit reached")
+				continue
+			}
+
+			wg.Add(1)
+			go func(nc ssh.NewChannel) {
+				defer wg.Done()
+				defer func() { <-sessionSem }()
+				s.handleNoopSession(connCtx, nc)
+			}(newCh)
 		default:
-			_ = newCh.Reject(ssh.ResourceShortage, "channel limit reached")
-			continue
+			_ = newCh.Reject(ssh.Prohibited, "channel type prohibited")
 		}
-
-		wg.Add(1)
-		go func(nc ssh.NewChannel) {
-			defer wg.Done()
-			defer func() { <-sem }()
-			s.handleDirectTCPIP(connCtx, nc)
-		}(newCh)
 	}
 
 	cancel()

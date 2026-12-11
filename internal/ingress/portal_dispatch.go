@@ -2,6 +2,7 @@ package ingress
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -24,6 +25,7 @@ type httpPrecheck struct {
 	hasUpgrade     bool
 	hasExpect100   bool
 	isBrowserProbe bool
+	cfConnectingIP string
 }
 
 type prefixConn struct {
@@ -47,21 +49,37 @@ func (p *prefixConn) CloseWrite() error {
 	return errors.ErrUnsupported
 }
 
-func (s *Server) dispatchHTTPOrUpgrade(ctx context.Context, bc *BufferedConn, meta ConnMeta) {
+func (s *Server) dispatchHTTPOrUpgrade(ctx context.Context, bc *BufferedConn, meta ConnMeta, cfPeer bool) {
 	pre, raw, err := inspectInitialHTTPHeader(bc, DefaultMaxHeaderBytes)
 	if err != nil {
 		s.opts.Logger.Debug("ingress payload rejected", "remote", meta.RemoteAddr.String(), "err", err)
 		return
 	}
 
+	if !pre.isHTTP && bytes.HasPrefix(raw, []byte("SSH-")) {
+		replayBC := NewBufferedConn(&prefixConn{Conn: bc, prefix: raw}, DefaultMaxHeaderBytes)
+		_ = replayBC.SetReadDeadline(time.Time{})
+		meta.StreamMode = StreamRawSSH
+		s.serveWithCFAdmission(ctx, replayBC, meta, cfPeer)
+		return
+	}
+
 	if !pre.isHTTP || pre.hasUpgrade || pre.hasExpect100 {
 		replayBC := NewBufferedConn(&prefixConn{Conn: bc, prefix: raw}, DefaultMaxHeaderBytes)
-		s.finishHTTPUpgrade(ctx, replayBC, meta)
+		s.finishHTTPUpgrade(ctx, replayBC, meta, cfPeer, pre.cfConnectingIP)
 		return
 	}
 
 	if strings.HasPrefix(pre.target, "/sub/") {
 		if s.opts.PortalHandler != nil && (pre.method == http.MethodGet || pre.method == http.MethodHead) && isPortalSubTarget(pre.target) {
+			if cfPeer {
+				realIP, _ := s.opts.CFMatcher.ExtractClientIP(meta.RemoteAddr, pre.cfConnectingIP)
+				releaseIP, ok := s.acquireRealIPSlot(realIP, meta.RemoteAddr)
+				if !ok {
+					return
+				}
+				defer releaseIP()
+			}
 			_ = bc.SetReadDeadline(time.Time{})
 			s.serveSinglePortalConn(ctx, &prefixConn{Conn: bc, prefix: raw})
 			return
@@ -77,14 +95,26 @@ func (s *Server) dispatchHTTPOrUpgrade(ctx context.Context, bc *BufferedConn, me
 
 	if pre.method == http.MethodConnect || pre.method == "GET-" || (pre.method == http.MethodGet && pre.target == "/" && !pre.isBrowserProbe) {
 		replayBC := NewBufferedConn(&prefixConn{Conn: bc, prefix: raw}, DefaultMaxHeaderBytes)
-		s.finishHTTPUpgrade(ctx, replayBC, meta)
+		s.finishHTTPUpgrade(ctx, replayBC, meta, cfPeer, pre.cfConnectingIP)
 		return
 	}
 
 	writeSilent404(bc, pre.method == http.MethodHead)
 }
 
-func (s *Server) finishHTTPUpgrade(ctx context.Context, bc *BufferedConn, meta ConnMeta) {
+func (s *Server) finishHTTPUpgrade(ctx context.Context, bc *BufferedConn, meta ConnMeta, cfPeer bool, preCFIP string) {
+	acquiredIP := false
+	if cfPeer && preCFIP != "" {
+		if realIP, trusted := s.opts.CFMatcher.ExtractClientIP(meta.RemoteAddr, preCFIP); trusted {
+			releaseIP, ok := s.acquireRealIPSlot(realIP, meta.RemoteAddr)
+			if !ok {
+				return
+			}
+			defer releaseIP()
+			acquiredIP = true
+		}
+	}
+
 	res, err := HandleHTTPPayload(bc, PayloadOptions{
 		AllowNonWSPayloads: s.opts.AllowNonWSPayloads,
 		Send100Continue:    s.opts.Send100Continue,
@@ -97,6 +127,13 @@ func (s *Server) finishHTTPUpgrade(ctx context.Context, bc *BufferedConn, meta C
 	realIP, trustedCF := s.opts.CFMatcher.ExtractClientIP(meta.RemoteAddr, res.CFConnectingIP)
 	meta.ClientIP = realIP
 	meta.TrustedCF = trustedCF
+	if cfPeer && !acquiredIP {
+		releaseIP, ok := s.acquireRealIPSlot(meta.ClientIP, meta.RemoteAddr)
+		if !ok {
+			return
+		}
+		defer releaseIP()
+	}
 
 	streamConn, mode, err := AutoDetect(bc, res, s.opts.AutoDetectTimeout)
 	if err != nil {
@@ -185,6 +222,8 @@ func applyPrecheckHeader(pre *httpPrecheck, key, val string) {
 		if strings.Contains(strings.ToLower(val), "text/html") {
 			pre.isBrowserProbe = true
 		}
+	case lowerKey == "cf-connecting-ip":
+		pre.cfConnectingIP = val
 	case strings.HasPrefix(lowerKey, "sec-fetch-"):
 		pre.isBrowserProbe = true
 	}

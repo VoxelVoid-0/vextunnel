@@ -183,25 +183,42 @@ func (s *Server) authenticateConn(
 		}
 	}
 	if err != nil {
-		if errors.Is(err, ErrAuthFailed) && s.rateLimiter != nil {
-			banned, failures := s.rateLimiter.RecordFailure(clientIP)
-			if banned {
-				s.logger.Warn("ssh client ip temporarily banned",
-					"event", "ssh_ip_banned",
-					"ip", clientIP.String(),
-					"failures", failures,
-				)
-				if s.onIPBanned != nil {
-					s.onIPBanned(clientIP, failures)
+		switch {
+		case errors.Is(err, ErrAuthFailed):
+			if s.rateLimiter != nil {
+				banned, failures := s.rateLimiter.RecordFailure(clientIP)
+				if banned {
+					s.logger.Warn("ssh client ip temporarily banned",
+						"event", "ssh_ip_banned",
+						"ip", clientIP.String(),
+						"failures", failures,
+					)
+					if s.onIPBanned != nil {
+						s.onIPBanned(clientIP, failures)
+					}
 				}
 			}
+			s.logger.Warn("ssh auth failed",
+				"event", "ssh_auth_failed",
+				"reason", err.Error(),
+				"ip", clientIP.String(),
+				"username", username,
+			)
+		case isSessionDeniedError(err):
+			s.logger.Warn("ssh session denied",
+				"event", "ssh_session_denied",
+				"reason", err.Error(),
+				"ip", clientIP.String(),
+				"username", username,
+			)
+		default:
+			s.logger.Warn("ssh auth error",
+				"event", "ssh_auth_error",
+				"reason", err.Error(),
+				"ip", clientIP.String(),
+				"username", username,
+			)
 		}
-		s.logger.Warn("ssh auth failed",
-			"event", "ssh_auth_failed",
-			"reason", err.Error(),
-			"ip", clientIP.String(),
-			"username", username,
-		)
 		return nil, ErrAuthFailed
 	}
 
@@ -212,8 +229,8 @@ func (s *Server) authenticateConn(
 	if s.accounting != nil {
 		sess, regErr := s.accounting.RegisterSession(user, clientIP, cancel, closeRaw)
 		if regErr != nil {
-			s.logger.Warn("ssh auth failed",
-				"event", "ssh_auth_failed",
+			s.logger.Warn("ssh session denied",
+				"event", "ssh_session_denied",
 				"reason", regErr.Error(),
 				"ip", clientIP.String(),
 				"username", username,
@@ -234,4 +251,11 @@ func (s *Server) authenticateConn(
 			"client_ip": clientIP.String(),
 		},
 	}, nil
+}
+
+func isSessionDeniedError(err error) bool {
+	return errors.Is(err, accounting.ErrQuotaExceeded) ||
+		errors.Is(err, accounting.ErrUserExpired) ||
+		errors.Is(err, accounting.ErrUserLocked) ||
+		errors.Is(err, accounting.ErrMaxDevicesReached)
 }

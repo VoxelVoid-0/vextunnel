@@ -19,6 +19,13 @@ func (m *Manager) KickUser(username string) int {
 	for _, sess := range toClose {
 		sess.close()
 	}
+	if m.store != nil && !m.shuttingDown.Load() {
+		ctx, cancel := context.WithTimeout(context.Background(), disconnectFlushTimeout)
+		if err := m.FlushUser(ctx, username); err != nil {
+			m.logger.Warn("accounting kick flush failed", "username", username, "err", err)
+		}
+		cancel()
+	}
 	return len(toClose)
 }
 
@@ -79,10 +86,12 @@ func (m *Manager) SyncUser(user *store.User) {
 	if m == nil || user == nil {
 		return
 	}
+	m.flushMu.Lock()
 	m.mu.Lock()
 	uState := m.getOrCreateUserStateLocked(user)
 	shouldKick := user.IsLocked() || uState.IsExpired(m.now()) || uState.IsQuotaExceeded()
 	m.mu.Unlock()
+	m.flushMu.Unlock()
 
 	if shouldKick {
 		m.KickUser(user.Username)

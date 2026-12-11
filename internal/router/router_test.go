@@ -248,3 +248,27 @@ func TestRelayFlushesShort0x13PrefixOnEOF(t *testing.T) {
 		t.Fatalf("Relay() error = %v", err)
 	}
 }
+
+func TestRelayUnblocksOnDownlinkIdleTimeoutWhileUplinkIdle(t *testing.T) {
+	t.Parallel()
+
+	r := New(Options{BlockTorrent: true, IdleTimeout: 80 * time.Millisecond})
+	clientApp, clientSide := net.Pipe()
+	targetSide, targetApp := net.Pipe()
+	defer clientApp.Close()
+	defer targetApp.Close()
+
+	relayErrCh := make(chan error, 1)
+	go func() {
+		relayErrCh <- r.Relay(context.Background(), clientSide, targetSide)
+	}()
+
+	select {
+	case err := <-relayErrCh:
+		if err != nil {
+			t.Fatalf("Relay() error = %v, want nil", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Relay() deadlocked when downlink timed out while uplink remained idle")
+	}
+}

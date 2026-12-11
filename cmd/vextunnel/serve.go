@@ -120,16 +120,22 @@ func runServeWithContext(ctx context.Context, args []string, stderr io.Writer) i
 			logger.Error("failed to open sqlite store", "db_path", cfg.DBPath, "err", err)
 			return exitFailed
 		}
+		multiLoginPolicy := accounting.PolicyKickOldest
+		if cfg.MultiLoginPolicy == config.MultiLoginPolicyStrictReject {
+			multiLoginPolicy = accounting.PolicyStrictReject
+		}
 		acctMgr = accounting.NewManager(accounting.Options{
 			Store:            st,
 			FlushInterval:    time.Duration(cfg.AccountingFlushSec) * time.Second,
-			MultiLoginPolicy: accounting.PolicyStrictReject,
+			MultiLoginPolicy: multiLoginPolicy,
 			Logger:           logger,
 			OnQuotaExceeded:  buildQuotaExceededHook(st, notifier, cfg.Notify.Events),
 			OnUserExpired:    buildUserExpiredHook(st, notifier, cfg.Notify.Events),
 			OnQuotaThreshold: buildQuotaThresholdHook(st, notifier, cfg.Notify.Events),
 		})
 		acctMgr.Start(ctx)
+		stopAcctShutdown := context.AfterFunc(ctx, acctMgr.BeginShutdown)
+		defer stopAcctShutdown()
 		auth = sshserver.NewSQLiteAuthenticator(st, acctMgr)
 		logger.Info("sqlite user store enabled", "db_path", cfg.DBPath, "flush_sec", cfg.AccountingFlushSec)
 	} else {

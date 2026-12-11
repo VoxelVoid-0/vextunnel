@@ -100,11 +100,12 @@ type Manager struct {
 	onUserExpired    func(username string)
 	onQuotaThreshold func(username string, pct int, usedBytes, quotaBytes int64)
 
-	flushMu  sync.Mutex // lock ordering invariant: always acquire flushMu before mu
-	mu       sync.Mutex
-	nextID   atomic.Uint64
-	users    map[string]*UserState
-	sessions map[string][]*Session
+	flushMu      sync.Mutex // lock ordering invariant: always acquire flushMu before mu
+	mu           sync.Mutex
+	nextID       atomic.Uint64
+	users        map[string]*UserState
+	sessions     map[string][]*Session
+	shuttingDown atomic.Bool
 
 	runMu     sync.Mutex
 	runCancel context.CancelFunc
@@ -243,7 +244,7 @@ func (m *Manager) UnregisterSession(sess *Session) {
 	}
 	m.mu.Unlock()
 
-	if removed && m.store != nil {
+	if removed && m.store != nil && !m.shuttingDown.Load() {
 		ctx, cancel := context.WithTimeout(context.Background(), disconnectFlushTimeout)
 		if err := m.FlushUser(ctx, sess.Username); err != nil {
 			m.logger.Warn("accounting disconnect flush failed", "username", sess.Username, "err", err)
@@ -252,14 +253,25 @@ func (m *Manager) UnregisterSession(sess *Session) {
 	}
 }
 
+// BeginShutdown marks the manager as shutting down so per-session disconnects
+// skip individual flushes in favor of the single batched Shutdown flush.
+func (m *Manager) BeginShutdown() {
+	if m == nil {
+		return
+	}
+	m.shuttingDown.Store(true)
+}
+
 func (m *Manager) getOrCreateUserStateLocked(user *store.User) *UserState {
 	uState, ok := m.users[user.Username]
 	if !ok {
 		uState = &UserState{Username: user.Username}
+		uState.PersistedBytes.Store(user.UsedBytes)
 		m.users[user.Username] = uState
+	} else {
+		updatePersistedMonotonic(&uState.PersistedBytes, user.UsedBytes)
 	}
 	uState.QuotaBytes.Store(user.QuotaBytes)
-	uState.PersistedBytes.Store(user.UsedBytes)
 	maxDev := user.MaxDevices
 	if maxDev <= 0 {
 		maxDev = 1
@@ -274,6 +286,18 @@ func (m *Manager) getOrCreateUserStateLocked(user *store.User) *UserState {
 		uState.CutTriggered.Store(false)
 	}
 	return uState
+}
+
+func updatePersistedMonotonic(dst *atomic.Int64, candidate int64) {
+	for {
+		cur := dst.Load()
+		if candidate <= cur {
+			return
+		}
+		if dst.CompareAndSwap(cur, candidate) {
+			return
+		}
+	}
 }
 
 func hasSameIP(list []*Session, ip netip.Addr) bool {
