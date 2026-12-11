@@ -27,7 +27,7 @@ var (
 		{9, "Server Health & Sessions"},
 		{10, "Recent Daemon Logs"},
 		{11, "Daily Usage & Audit Logs"},
-		{12, "SQLite Hot Backup"},
+		{12, "SQLite Backup & Restore"},
 		{13, "Service Control & Updates"},
 		{14, "System Ops (BBR / FW / F2B)"},
 		{15, "Domain, SSL & Access Setup"},

@@ -11,3 +11,7 @@ func statOwnership(_ string) (uid, gid int, ok bool) {
 }
 
 func restoreOwnership(_ string, _, _ int) {}
+
+func chownVexTunnelUserAndGroup(_ string) (bool, error) {
+	return false, nil
+}

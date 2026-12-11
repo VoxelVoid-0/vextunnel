@@ -296,7 +296,10 @@ if [[ -z "${RENEWED_LINEAGE:-}" ]] || [[ ! -d "${RENEWED_LINEAGE}" ]]; then
 fi
 
 DOMAIN="$(basename "${RENEWED_LINEAGE}")"
-if [[ -z "${DOMAIN}" ]]; then
+if [[ -z "${DOMAIN}" ]] || [[ "${DOMAIN}" == .* ]] || [[ "${DOMAIN}" == *..* ]]; then
+    exit 0
+fi
+if ! { [[ "${DOMAIN}" =~ ^[A-Za-z0-9.-]+$ ]] && [[ -f "${CERT_DIR}/${DOMAIN}.crt" ]]; }; then
     exit 0
 fi
 

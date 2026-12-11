@@ -4,10 +4,12 @@ import (
 	"context"
 	"fmt"
 	"net/netip"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 
+	"github.com/VoxelVoid-0/vextunnel/internal/config"
 	"github.com/VoxelVoid-0/vextunnel/internal/security"
 )
 
@@ -106,6 +108,72 @@ func InstallFail2ban(ctx context.Context, runner Runner, etcDir string, ports []
 		return filterPath, jailPath, err
 	}
 	return filterPath, jailPath, nil
+}
+
+// SyncFail2banIfInstalled checks whether /etc/fail2ban/jail.d/vextunnel.conf exists
+// and fail2ban-client is available; if so, it regenerates the jail with updated
+// listener ports from cfg and reloads Fail2ban.
+func SyncFail2banIfInstalled(ctx context.Context, runner Runner, cfg config.Config) error {
+	return SyncFail2banIfInstalledInDir(ctx, runner, DefaultFail2banDir, cfg)
+}
+
+// SyncFail2banIfInstalledInDir executes SyncFail2banIfInstalled against a custom fail2ban root.
+func SyncFail2banIfInstalledInDir(ctx context.Context, runner Runner, etcDir string, cfg config.Config) error {
+	if runner == nil {
+		return fmt.Errorf("%w: nil runner", ErrInvalidInput)
+	}
+	if strings.TrimSpace(etcDir) == "" {
+		etcDir = DefaultFail2banDir
+	}
+	jailPath := filepath.Join(etcDir, "jail.d", "vextunnel.conf")
+	info, err := os.Stat(jailPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return nil
+	}
+	if !CheckCommandAvailable(ctx, runner, "fail2ban-client") {
+		return nil
+	}
+	ports, err := ListenerPorts(cfg.Listeners)
+	if err != nil {
+		return err
+	}
+	extras := readExistingFail2banExtras(jailPath)
+	_, _, err = InstallFail2ban(ctx, runner, etcDir, ports, extras)
+	return err
+}
+
+func readExistingFail2banExtras(jailPath string) []string {
+	raw, err := readBoundedRegularFile(jailPath, 64<<10)
+	if err != nil {
+		return nil
+	}
+	defaults := make(map[string]struct{}, 1+len(security.DefaultCloudflareIPv4CIDRs()))
+	defaults["127.0.0.1/8"] = struct{}{}
+	for _, cidr := range security.DefaultCloudflareIPv4CIDRs() {
+		defaults[cidr] = struct{}{}
+	}
+	var extras []string
+	for _, line := range strings.Split(string(raw), "\n") {
+		k, v, ok := strings.Cut(line, "=")
+		if !ok || strings.TrimSpace(k) != "ignoreip" {
+			continue
+		}
+		for _, tok := range strings.Fields(v) {
+			if _, isDefault := defaults[tok]; isDefault {
+				continue
+			}
+			if valid, err := validateIgnoreEntries([]string{tok}); err == nil && len(valid) == 1 {
+				extras = append(extras, valid[0])
+			}
+		}
+	}
+	return extras
 }
 
 func validateIgnoreEntries(entries []string) ([]string, error) {

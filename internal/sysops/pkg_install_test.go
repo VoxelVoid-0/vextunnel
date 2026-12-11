@@ -3,6 +3,9 @@ package sysops
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -77,7 +80,7 @@ func TestInstallSystemPackageAllowlistAndManagers(t *testing.T) {
 		t.Fatalf("dnf certbot calls = %+v, want %+v", dnfRunner.calls, wantDnf)
 	}
 
-	// fail2ban also runs systemctl enable --now fail2ban.
+	// fail2ban on apt-get installs both fail2ban and python3-systemd, then enables service.
 	f2bRunner := &mockRunner{
 		fn: func(name string, _ ...string) ([]byte, error) {
 			if name == "apt-get" || name == "systemctl" {
@@ -89,9 +92,16 @@ func TestInstallSystemPackageAllowlistAndManagers(t *testing.T) {
 	if err := InstallSystemPackage(ctx, f2bRunner, "fail2ban"); err != nil {
 		t.Fatalf("InstallSystemPackage(fail2ban): %v", err)
 	}
-	last := f2bRunner.calls[len(f2bRunner.calls)-1]
-	if last.name != "systemctl" || !slices.Equal(last.args, []string{"enable", "--now", "fail2ban"}) {
-		t.Fatalf("expected systemctl enable --now fail2ban, got %+v", last)
+	wantF2B := []recordedCall{
+		{name: "apt-get", args: []string{"--version"}},
+		{name: "apt-get", args: []string{"update", "-qq"}},
+		{name: "apt-get", args: []string{"install", "-y", "-o", "Dpkg::Options::=--force-confold", "fail2ban", "python3-systemd"}},
+		{name: "systemctl", args: []string{"enable", "--now", "fail2ban"}},
+	}
+	if !slices.EqualFunc(f2bRunner.calls, wantF2B, func(a, b recordedCall) bool {
+		return a.name == b.name && slices.Equal(a.args, b.args)
+	}) {
+		t.Fatalf("apt-get fail2ban calls = %+v, want %+v", f2bRunner.calls, wantF2B)
 	}
 
 	// Missing package managers returns a clear error.
@@ -120,65 +130,158 @@ func TestInstallCloudflaredBinaryWithOptions(t *testing.T) {
 	}
 
 	validELF := append([]byte{0x7f, 'E', 'L', 'F', 2, 1, 1, 0}, bytes.Repeat([]byte("A"), 64)...)
+	tamperedELF := append([]byte{0x7f, 'E', 'L', 'F', 2, 1, 1, 0}, bytes.Repeat([]byte("B"), 64)...)
+	sum := sha256.Sum256(validELF)
+	validSHA := hex.EncodeToString(sum[:])
+
+	var srvURL string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/valid":
-			w.WriteHeader(http.StatusOK)
+		case "/api/digest":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"body": "release notes without inline checksums",
+				"assets": []map[string]any{
+					{
+						"name":                 "cloudflared-linux-amd64",
+						"browser_download_url": srvURL + "/dl/valid",
+						"digest":               "sha256:" + validSHA,
+					},
+				},
+			})
+		case "/api/body-fallback":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"body": "## Checksums\ncloudflared-linux-amd64.deb: " + strings.Repeat("f", 64) + "\ncloudflared-linux-arm64: " + validSHA + "\n",
+				"assets": []map[string]any{
+					{
+						"name":                 "cloudflared-linux-arm64",
+						"browser_download_url": srvURL + "/dl/valid",
+						"digest":               "",
+					},
+				},
+			})
+		case "/api/no-checksum":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"body": "no hashes published",
+				"assets": []map[string]any{
+					{
+						"name":                 "cloudflared-linux-amd64",
+						"browser_download_url": srvURL + "/dl/valid",
+					},
+				},
+			})
+		case "/api/mismatch":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"assets": []map[string]any{
+					{
+						"name":                 "cloudflared-linux-amd64",
+						"browser_download_url": srvURL + "/dl/tampered",
+						"digest":               "sha256:" + validSHA,
+					},
+				},
+			})
+		case "/api/html":
+			htmlPayload := []byte("<html>not an elf binary</html>")
+			hSum := sha256.Sum256(htmlPayload)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"assets": []map[string]any{
+					{
+						"name":                 "cloudflared-linux-amd64",
+						"browser_download_url": srvURL + "/dl/html",
+						"digest":               "sha256:" + hex.EncodeToString(hSum[:]),
+					},
+				},
+			})
+		case "/dl/valid":
 			_, _ = w.Write(validELF)
-		case "/html":
-			w.WriteHeader(http.StatusOK)
+		case "/dl/tampered":
+			_, _ = w.Write(tamperedELF)
+		case "/dl/html":
 			_, _ = w.Write([]byte("<html>not an elf binary</html>"))
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
 	}))
 	defer srv.Close()
+	srvURL = srv.URL
 
-	// Valid ELF payload installs atomically and verifies cloudflared --version.
+	// 1. Valid ELF + asset digest SHA-256 installs atomically and verifies cloudflared --version.
 	destValid := filepath.Join(t.TempDir(), "bin", "cloudflared")
 	okRunner := &mockRunner{}
 	err := InstallCloudflaredBinaryWithOptions(ctx, okRunner, CloudflaredInstallOptions{
-		DestPath:   destValid,
-		URL:        srv.URL + "/valid",
-		HTTPClient: srv.Client(),
+		DestPath:      destValid,
+		Arch:          "amd64",
+		ReleaseAPIURL: srv.URL + "/api/digest",
+		HTTPClient:    srv.Client(),
 	})
 	if err != nil {
-		t.Fatalf("InstallCloudflaredBinaryWithOptions(valid): %v", err)
+		t.Fatalf("InstallCloudflaredBinaryWithOptions(digest): %v", err)
 	}
-	gotBytes, err := os.ReadFile(destValid)
-	if err != nil {
-		t.Fatalf("read installed binary: %v", err)
-	}
-	if !bytes.Equal(gotBytes, validELF) {
-		t.Fatalf("installed binary content mismatch")
+	if gotBytes, readErr := os.ReadFile(destValid); readErr != nil || !bytes.Equal(gotBytes, validELF) {
+		t.Fatalf("installed binary mismatch: err=%v", readErr)
 	}
 	if len(okRunner.calls) != 1 || okRunner.calls[0].name != "cloudflared" || !slices.Equal(okRunner.calls[0].args, []string{"--version"}) {
 		t.Fatalf("expected cloudflared --version verification call, got %+v", okRunner.calls)
 	}
 
-	// Corrupt non-ELF payload is rejected without creating destPath.
+	// 2. Fallback to release body checksum when asset digest is empty.
+	destBody := filepath.Join(t.TempDir(), "bin", "cloudflared")
+	err = InstallCloudflaredBinaryWithOptions(ctx, &mockRunner{}, CloudflaredInstallOptions{
+		DestPath:      destBody,
+		Arch:          "arm64",
+		ReleaseAPIURL: srv.URL + "/api/body-fallback",
+		HTTPClient:    srv.Client(),
+	})
+	if err != nil {
+		t.Fatalf("InstallCloudflaredBinaryWithOptions(body fallback): %v", err)
+	}
+
+	// 3. Missing checksum fails closed without installing.
 	destBad := filepath.Join(t.TempDir(), "bin", "cloudflared")
 	badRunner := &mockRunner{}
 	err = InstallCloudflaredBinaryWithOptions(ctx, badRunner, CloudflaredInstallOptions{
-		DestPath:   destBad,
-		URL:        srv.URL + "/html",
-		HTTPClient: srv.Client(),
+		DestPath:      destBad,
+		Arch:          "amd64",
+		ReleaseAPIURL: srv.URL + "/api/no-checksum",
+		HTTPClient:    srv.Client(),
+	})
+	if !errors.Is(err, ErrInvalidInput) || !strings.Contains(err.Error(), "missing SHA-256") {
+		t.Fatalf("expected missing SHA-256 error, got %v", err)
+	}
+
+	// 4. SHA-256 mismatch fails closed without creating destPath or running binary.
+	err = InstallCloudflaredBinaryWithOptions(ctx, badRunner, CloudflaredInstallOptions{
+		DestPath:      destBad,
+		Arch:          "amd64",
+		ReleaseAPIURL: srv.URL + "/api/mismatch",
+		HTTPClient:    srv.Client(),
+	})
+	if !errors.Is(err, ErrInvalidInput) || !strings.Contains(err.Error(), "sha256 mismatch") {
+		t.Fatalf("expected sha256 mismatch error, got %v", err)
+	}
+	if _, statErr := os.Stat(destBad); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("mismatched binary must not create %q, stat err=%v", destBad, statErr)
+	}
+
+	// 5. Non-ELF payload rejected even if SHA matches.
+	err = InstallCloudflaredBinaryWithOptions(ctx, badRunner, CloudflaredInstallOptions{
+		DestPath:      destBad,
+		Arch:          "amd64",
+		ReleaseAPIURL: srv.URL + "/api/html",
+		HTTPClient:    srv.Client(),
 	})
 	if !errors.Is(err, ErrInvalidInput) {
 		t.Fatalf("expected ErrInvalidInput for non-ELF payload, got %v", err)
 	}
-	if _, statErr := os.Stat(destBad); !errors.Is(statErr, os.ErrNotExist) {
-		t.Fatalf("non-ELF payload must not create %q, stat err=%v", destBad, statErr)
-	}
 	if len(badRunner.calls) != 0 {
-		t.Fatalf("expected no runner calls after non-ELF rejection, got %+v", badRunner.calls)
+		t.Fatalf("expected zero runner calls after rejected downloads, got %+v", badRunner.calls)
 	}
 
-	// HTTP 404 fails cleanly.
+	// 6. HTTP 404 metadata endpoint fails cleanly.
 	err = InstallCloudflaredBinaryWithOptions(ctx, badRunner, CloudflaredInstallOptions{
-		DestPath:   destBad,
-		URL:        srv.URL + "/missing",
-		HTTPClient: srv.Client(),
+		DestPath:      destBad,
+		Arch:          "amd64",
+		ReleaseAPIURL: srv.URL + "/missing",
+		HTTPClient:    srv.Client(),
 	})
 	if err == nil || !strings.Contains(err.Error(), "HTTP 404") {
 		t.Fatalf("expected HTTP 404 error, got %v", err)

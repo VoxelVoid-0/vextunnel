@@ -45,6 +45,7 @@ type UpdateOptions struct {
 	BackupPath     string
 	TargetVersion  string
 	CurrentVersion string
+	Force          bool
 	Arch           string
 	HTTPClient     *http.Client
 	HealthWait     time.Duration
@@ -60,6 +61,7 @@ type UpdateResult struct {
 	BackupCreated   bool
 	ServiceActive   bool
 	RolledBack      bool
+	AlreadyUpToDate bool
 }
 
 // ValidateReleaseTag validates a semantic release tag (e.g., v2.0.1) against traversal.
@@ -97,6 +99,10 @@ func ApplyUpdate(ctx context.Context, r Runner, opts UpdateOptions) (UpdateResul
 		}
 	}
 	result.TargetVersion = targetTag
+	if !cfg.Force && sameNormalizedVersionTag(cfg.CurrentVersion, targetTag) {
+		result.AlreadyUpToDate = true
+		return result, nil
+	}
 
 	assetName := "vextunnel-linux-" + cfg.Arch
 	expectedSHA, err := fetchExpectedSHA256(ctx, cfg.HTTPClient, cfg.DownloadBase, cfg.Repo, targetTag, assetName)
@@ -278,4 +284,24 @@ func normalizeUpdateOptions(opts UpdateOptions) (UpdateOptions, error) {
 	}
 	opts.CurrentVersion = strings.TrimSpace(opts.CurrentVersion)
 	return opts, nil
+}
+
+func sameNormalizedVersionTag(current, target string) bool {
+	cur := normalizeVersionTag(current)
+	tgt := normalizeVersionTag(target)
+	return cur != "" && tgt != "" && cur == tgt
+}
+
+func normalizeVersionTag(v string) string {
+	trimmed := strings.TrimSpace(v)
+	if trimmed == "" {
+		return ""
+	}
+	if strings.HasPrefix(trimmed, "v") {
+		return trimmed
+	}
+	if strings.HasPrefix(trimmed, "V") {
+		return "v" + trimmed[1:]
+	}
+	return "v" + trimmed
 }

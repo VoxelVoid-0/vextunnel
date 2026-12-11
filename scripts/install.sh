@@ -4,6 +4,9 @@ set -euo pipefail
 readonly REPO="VoxelVoid-0/vextunnel"
 readonly INSTALL_BIN="/usr/local/bin/vextunnel"
 readonly INSTALL_LINK="/usr/local/bin/vex"
+readonly USR_BIN_DIR="/usr/bin"
+readonly USR_BIN_VEX="/usr/bin/vex"
+readonly USR_BIN_VEXTUNNEL="/usr/bin/vextunnel"
 readonly SERVICE_USER="vextunnel"
 readonly SERVICE_GROUP="vextunnel"
 readonly CONFIG_DIR="/etc/vextunnel"
@@ -201,11 +204,33 @@ backup_existing_binary() {
     fi
 }
 
+ensure_usr_bin_symlinks() {
+    if [[ ! -d "${USR_BIN_DIR}" ]] || [[ ! -w "${USR_BIN_DIR}" ]]; then
+        return 0
+    fi
+    local local_bin_dir local_real usr_real
+    local_bin_dir="$(dirname "${INSTALL_BIN}")"
+    if command -v realpath >/dev/null 2>&1; then
+        local_real="$(realpath "${local_bin_dir}" 2>/dev/null || printf '%s' "${local_bin_dir}")"
+        usr_real="$(realpath "${USR_BIN_DIR}" 2>/dev/null || printf '%s' "${USR_BIN_DIR}")"
+    else
+        local_real="$(readlink -f "${local_bin_dir}" 2>/dev/null || printf '%s' "${local_bin_dir}")"
+        usr_real="$(readlink -f "${USR_BIN_DIR}" 2>/dev/null || printf '%s' "${USR_BIN_DIR}")"
+    fi
+    if [[ "${local_real}" == "${usr_real}" ]]; then
+        return 0
+    fi
+    ln -sfn -- "${INSTALL_BIN}" "${USR_BIN_VEX}"
+    ln -sfn -- "${INSTALL_BIN}" "${USR_BIN_VEXTUNNEL}"
+    log_info "sudo secure_path symlinks ready: ${USR_BIN_VEX}, ${USR_BIN_VEXTUNNEL} -> ${INSTALL_BIN}"
+}
+
 install_binary() {
     backup_existing_binary
     log_step "Installing binary atomically to ${INSTALL_BIN}"
     atomic_install_file "${TMP_DIR}/vextunnel" "${INSTALL_BIN}" 0755 root root
     ln -sfn -- "${INSTALL_BIN}" "${INSTALL_LINK}"
+    ensure_usr_bin_symlinks
     log_info "Installed: $("${INSTALL_BIN}" version 2>/dev/null || printf '%s' "${INSTALL_BIN}")"
     log_info "Shortcut ready: ${INSTALL_LINK} -> ${INSTALL_BIN}"
 }
@@ -217,6 +242,7 @@ rollback_binary() {
     log_step "Restoring ${BACKUP_BIN} atomically to ${INSTALL_BIN}"
     atomic_install_file "${BACKUP_BIN}" "${INSTALL_BIN}" 0755 root root
     ln -sfn -- "${INSTALL_BIN}" "${INSTALL_LINK}"
+    ensure_usr_bin_symlinks
 
     if command -v systemctl >/dev/null 2>&1 && [[ -d /run/systemd/system ]]; then
         systemctl restart vextunnel.service \

@@ -46,3 +46,30 @@ func restoreOwnership(path string, uid, gid int) {
 	}
 	_ = os.Chown(path, uid, gid)
 }
+
+func chownVexTunnelUserAndGroup(path string) (bool, error) {
+	usr, err := user.Lookup(ServiceUserName)
+	if err != nil {
+		return false, nil
+	}
+	uid, err := strconv.Atoi(usr.Uid)
+	if err != nil {
+		return false, nil
+	}
+	gid, err := strconv.Atoi(usr.Gid)
+	if err != nil {
+		gid = -1
+	}
+	if grp, grpErr := user.LookupGroup(ServiceGroupName); grpErr == nil {
+		if parsedGID, convErr := strconv.Atoi(grp.Gid); convErr == nil {
+			gid = parsedGID
+		}
+	}
+	if err := os.Chown(path, uid, gid); err != nil {
+		if errors.Is(err, os.ErrPermission) {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
+}

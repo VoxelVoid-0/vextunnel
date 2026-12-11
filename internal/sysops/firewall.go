@@ -83,6 +83,11 @@ func ApplyFirewall(ctx context.Context, runner Runner, backend string, tcpPorts 
 				return err
 			}
 		}
+		if CheckCommandAvailable(ctx, runner, "iptables") {
+			if err := applyMetadataOutputChain(ctx, runner); err != nil {
+				return err
+			}
+		}
 		return nil
 	case FirewallIPTables:
 		return applyIPTables(ctx, runner, ports)
@@ -95,25 +100,32 @@ func applyIPTables(ctx context.Context, runner Runner, ports []int) error {
 	if err := ensureChain(ctx, runner, chainInput); err != nil {
 		return err
 	}
-	if err := ensureChain(ctx, runner, chainOutput); err != nil {
-		return err
-	}
 	if err := ensureJump(ctx, runner, "INPUT", chainInput); err != nil {
 		return err
 	}
-	if err := ensureJump(ctx, runner, "OUTPUT", chainOutput); err != nil {
+	if _, err := runner.Run(ctx, "iptables", "-F", chainInput); err != nil {
 		return err
 	}
 
 	for _, p := range ports {
 		portStr := strconv.Itoa(p)
-		if err := ensureRule(ctx, runner, chainInput,
+		if _, err := runner.Run(ctx, "iptables", "-A", chainInput,
 			"-p", "tcp", "--dport", portStr, "-j", "ACCEPT",
 		); err != nil {
 			return err
 		}
 	}
 
+	return applyMetadataOutputChain(ctx, runner)
+}
+
+func applyMetadataOutputChain(ctx context.Context, runner Runner) error {
+	if err := ensureChain(ctx, runner, chainOutput); err != nil {
+		return err
+	}
+	if err := ensureJump(ctx, runner, "OUTPUT", chainOutput); err != nil {
+		return err
+	}
 	// Defense-in-depth cloud metadata SSRF block for the unprivileged daemon user.
 	return ensureRule(ctx, runner, chainOutput,
 		"-m", "owner", "--uid-owner", "vextunnel", "-d", "169.254.0.0/16", "-j", "DROP",

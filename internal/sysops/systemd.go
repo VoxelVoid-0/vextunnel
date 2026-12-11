@@ -2,7 +2,10 @@ package sysops
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 )
 
@@ -11,10 +14,14 @@ const (
 	DefaultBinaryPath = "/usr/local/bin/vextunnel"
 	// DefaultConfigFile is the production FHS config path.
 	DefaultConfigFile = "/etc/vextunnel/config.json"
+	// DefaultSystemdDir is the standard Linux directory for local systemd unit files.
+	DefaultSystemdDir = "/etc/systemd/system"
 	// DefaultServiceName is the systemd unit name for the VexTunnel daemon.
 	DefaultServiceName = "vextunnel.service"
 	// DefaultQdiscServiceName is the systemd oneshot unit for tc qdisc persistence.
 	DefaultQdiscServiceName = "vextunnel-qdisc.service"
+	// DefaultFirewallServiceName is the systemd oneshot unit for reboot-persistent firewall rules.
+	DefaultFirewallServiceName = "vextunnel-firewall.service"
 )
 
 // ServiceUnitOptions parameterizes the hardened vextunnel.service template.
@@ -170,10 +177,14 @@ func ServiceAction(ctx context.Context, r Runner, action string) error {
 
 // CheckServiceEnabled queries systemctl is-enabled for vextunnel.service.
 func CheckServiceEnabled(ctx context.Context, r Runner) string {
+	return checkUnitEnabled(ctx, r, DefaultServiceName)
+}
+
+func checkUnitEnabled(ctx context.Context, r Runner, unit string) string {
 	if r == nil {
 		return "unknown"
 	}
-	out, _ := r.Run(ctx, "systemctl", "is-enabled", DefaultServiceName)
+	out, _ := r.Run(ctx, "systemctl", "is-enabled", unit)
 	switch strings.ToLower(strings.TrimSpace(string(out))) {
 	case "enabled", "enabled-runtime":
 		return "enabled"
@@ -182,4 +193,112 @@ func CheckServiceEnabled(ctx context.Context, r Runner) string {
 	default:
 		return "unknown"
 	}
+}
+
+// RenderFirewallService renders the persistent vextunnel-firewall.service oneshot unit.
+func RenderFirewallService(configPath string) string {
+	cfgPath := strings.TrimSpace(configPath)
+	if cfgPath == "" || strings.ContainsAny(cfgPath, "\r\n") {
+		cfgPath = DefaultConfigFile
+	}
+	return fmt.Sprintf(`[Unit]
+Description=VexTunnel v2 Persistent Firewall Rules
+After=network-online.target
+Wants=network-online.target
+Before=%s
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=%s cli -config %s sysops firewall-apply
+
+[Install]
+WantedBy=multi-user.target
+`, DefaultServiceName, DefaultBinaryPath, cfgPath)
+}
+
+// InstallQdiscService renders, atomically writes, reloads, and enables vextunnel-qdisc.service.
+func InstallQdiscService(ctx context.Context, runner Runner, systemdDir string, opts QdiscUnitOptions) (string, error) {
+	if runner == nil {
+		return "", fmt.Errorf("%w: nil runner", ErrInvalidInput)
+	}
+	unit, err := RenderQdiscService(opts)
+	if err != nil {
+		return "", err
+	}
+	dir := strings.TrimSpace(systemdDir)
+	if dir == "" {
+		dir = DefaultSystemdDir
+	}
+	unitPath := filepath.Join(dir, DefaultQdiscServiceName)
+	if err := writeFileAtomic(unitPath, []byte(unit), 0o644); err != nil {
+		return "", err
+	}
+	if _, err := runner.Run(ctx, "systemctl", "daemon-reload"); err != nil {
+		return unitPath, err
+	}
+	if _, err := runner.Run(ctx, "systemctl", "enable", DefaultQdiscServiceName); err != nil {
+		return unitPath, err
+	}
+	return unitPath, nil
+}
+
+// RemoveQdiscService disables and deletes vextunnel-qdisc.service, then reloads systemd.
+func RemoveQdiscService(ctx context.Context, runner Runner, systemdDir string) error {
+	if runner == nil {
+		return fmt.Errorf("%w: nil runner", ErrInvalidInput)
+	}
+	dir := strings.TrimSpace(systemdDir)
+	if dir == "" {
+		dir = DefaultSystemdDir
+	}
+	unitPath := filepath.Join(dir, DefaultQdiscServiceName)
+	_, statErr := os.Stat(unitPath)
+	existed := statErr == nil
+
+	_, disErr := runner.Run(ctx, "systemctl", "disable", DefaultQdiscServiceName)
+	if disErr != nil && existed {
+		return disErr
+	}
+	if rmErr := os.Remove(unitPath); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+		return fmt.Errorf("sysops: remove %q: %w", unitPath, rmErr)
+	}
+	if _, relErr := runner.Run(ctx, "systemctl", "daemon-reload"); relErr != nil && existed {
+		return relErr
+	}
+	return nil
+}
+
+// InstallFirewallService renders, atomically writes, reloads, and enables vextunnel-firewall.service.
+func InstallFirewallService(ctx context.Context, runner Runner, systemdDir, configPath string) (string, error) {
+	if runner == nil {
+		return "", fmt.Errorf("%w: nil runner", ErrInvalidInput)
+	}
+	dir := strings.TrimSpace(systemdDir)
+	if dir == "" {
+		dir = DefaultSystemdDir
+	}
+	unit := RenderFirewallService(configPath)
+	unitPath := filepath.Join(dir, DefaultFirewallServiceName)
+
+	if existing, err := os.ReadFile(unitPath); err == nil && string(existing) == unit {
+		if checkUnitEnabled(ctx, runner, DefaultFirewallServiceName) == "enabled" {
+			return unitPath, nil
+		}
+		if _, err := runner.Run(ctx, "systemctl", "enable", DefaultFirewallServiceName); err != nil {
+			return unitPath, err
+		}
+		return unitPath, nil
+	}
+
+	if err := writeFileAtomic(unitPath, []byte(unit), 0o644); err != nil {
+		return "", err
+	}
+	if _, err := runner.Run(ctx, "systemctl", "daemon-reload"); err != nil {
+		return unitPath, err
+	}
+	if _, err := runner.Run(ctx, "systemctl", "enable", DefaultFirewallServiceName); err != nil {
+		return unitPath, err
+	}
+	return unitPath, nil
 }

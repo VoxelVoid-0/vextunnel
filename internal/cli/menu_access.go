@@ -136,6 +136,7 @@ func (a *App) menuAccessSingleDomain(ctx context.Context, sc *bufio.Scanner) err
 	if err != nil {
 		return err
 	}
+	a.syncFail2banBestEffort(ctx)
 
 	fmt.Fprintln(out)
 	fmt.Fprintf(out, "Configured Single-Domain HTTPS mode for %s.\n", domain)
@@ -273,6 +274,7 @@ func (a *App) menuAccessIPOnly(ctx context.Context, sc *bufio.Scanner) error {
 		if err != nil {
 			return err
 		}
+		a.syncFail2banBestEffort(ctx)
 		fmt.Fprintf(out, "\nConfigured Direct HTTP mode: http://%s/sub/<token>\n", ipStr)
 	case "2":
 		err = a.applyConfigChange(ctx, func(cfg *config.Config) error {

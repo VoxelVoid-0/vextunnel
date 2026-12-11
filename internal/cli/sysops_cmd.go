@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"context"
 	"fmt"
+	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -13,7 +15,7 @@ import (
 
 func (a *App) runSysopsCommand(ctx context.Context, args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("%w: sysops requires an action (status|tune|rollback-fq|firewall-apply|fail2ban-install|render-service|update|rollback)", ErrUsage)
+		return fmt.Errorf("%w: sysops requires an action (status|tune|rollback-fq|firewall-apply|fail2ban-install|render-service|restore-db|update|rollback)", ErrUsage)
 	}
 	switch args[0] {
 	case "status":
@@ -28,6 +30,8 @@ func (a *App) runSysopsCommand(ctx context.Context, args []string) error {
 		return a.cmdSysopsFail2banInstall(ctx, args[1:])
 	case "render-service":
 		return a.cmdSysopsRenderService(ctx, args[1:])
+	case "restore-db":
+		return a.cmdSysopsRestoreDB(ctx, args[1:])
 	case "update":
 		return a.cmdSysopsUpdate(ctx, args[1:])
 	case "rollback":
@@ -35,6 +39,14 @@ func (a *App) runSysopsCommand(ctx context.Context, args []string) error {
 	default:
 		return fmt.Errorf("%w: unknown sysops action %q", ErrUsage, args[0])
 	}
+}
+
+func (a *App) shouldPersistSystemdUnit(systemdDir string) bool {
+	if runtime.GOOS == "linux" {
+		return true
+	}
+	trimmed := strings.TrimSpace(systemdDir)
+	return trimmed != "" && filepath.Clean(trimmed) != filepath.Clean(sysops.DefaultSystemdDir)
 }
 
 func (a *App) cmdSysopsStatus(ctx context.Context, args []string) error {
@@ -57,6 +69,7 @@ func (a *App) cmdSysopsTune(ctx context.Context, args []string) error {
 	iface := fs.String("iface", "", "egress interface (auto-detected if empty)")
 	rtt := fs.String("rtt", "", "CAKE RTT target (e.g. 50ms or 100ms)")
 	sysctlDir := fs.String("sysctl-dir", sysops.DefaultSysctlDir, "sysctl drop-in directory")
+	systemdDir := fs.String("systemd-dir", a.systemdDir(), "systemd unit directory")
 	apply := fs.Bool("apply", false, "apply sysctl and qdisc changes (dry-run recommendation by default)")
 	if err := parseFlagsNoArgs(fs, args); err != nil {
 		return err
@@ -95,6 +108,18 @@ func (a *App) cmdSysopsTune(ctx context.Context, args []string) error {
 			return err
 		}
 		fmt.Fprintf(out, "Applied CAKE qdisc on %s (%s)\n", targetIface, rec.BandwidthCeiling)
+		if a.shouldPersistSystemdUnit(*systemdDir) {
+			unitPath, err := sysops.InstallQdiscService(ctx, a.runner(), *systemdDir, sysops.QdiscUnitOptions{
+				Interface: targetIface,
+				Qdisc:     "cake",
+				Bandwidth: rec.BandwidthCeiling,
+				RTT:       targetRTT,
+			})
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(out, "Enabled persistent CAKE unit: %s\n", unitPath)
+		}
 	}
 	return nil
 }
@@ -102,6 +127,7 @@ func (a *App) cmdSysopsTune(ctx context.Context, args []string) error {
 func (a *App) cmdSysopsRollbackFQ(ctx context.Context, args []string) error {
 	fs := a.newFlagSet("sysops rollback-fq")
 	iface := fs.String("iface", "", "egress interface (auto-detected if empty)")
+	systemdDir := fs.String("systemd-dir", a.systemdDir(), "systemd unit directory")
 	if err := parseFlagsNoArgs(fs, args); err != nil {
 		return err
 	}
@@ -115,6 +141,9 @@ func (a *App) cmdSysopsRollbackFQ(ctx context.Context, args []string) error {
 	if err := sysops.RollbackToFQ(ctx, a.runner(), targetIface); err != nil {
 		return err
 	}
+	if err := sysops.RemoveQdiscService(ctx, a.runner(), *systemdDir); err != nil {
+		return err
+	}
 	fmt.Fprintf(a.out(), "Rolled back qdisc on %s to fq\n", targetIface)
 	return nil
 }
@@ -122,6 +151,10 @@ func (a *App) cmdSysopsRollbackFQ(ctx context.Context, args []string) error {
 func (a *App) cmdSysopsFirewallApply(ctx context.Context, args []string) error {
 	fs := a.newFlagSet("sysops firewall-apply")
 	backend := fs.String("backend", "", "firewall backend (ufw|iptables, auto-detected if empty)")
+	apply := fs.Bool("apply", true, "apply firewall rules and persist systemd unit")
+	dryRun := fs.Bool("dry-run", false, "preview firewall rules without applying")
+	skipUnit := fs.Bool("skip-unit", false, "skip installing vextunnel-firewall.service")
+	systemdDir := fs.String("systemd-dir", a.systemdDir(), "systemd unit directory")
 	if err := parseFlagsNoArgs(fs, args); err != nil {
 		return err
 	}
@@ -133,10 +166,21 @@ func (a *App) cmdSysopsFirewallApply(ctx context.Context, args []string) error {
 	if chosen == "" {
 		chosen = sysops.DetectFirewall(ctx, a.runner())
 	}
+	if !*apply || *dryRun {
+		fmt.Fprintf(a.out(), "Dry-run only: would apply %s firewall rules for ports %v\n", chosen, ports)
+		return nil
+	}
 	if err := sysops.ApplyFirewall(ctx, a.runner(), chosen, ports); err != nil {
 		return err
 	}
 	fmt.Fprintf(a.out(), "Applied %s firewall rules for ports %v\n", chosen, ports)
+	if !*skipUnit && a.shouldPersistSystemdUnit(*systemdDir) {
+		unitPath, err := sysops.InstallFirewallService(ctx, a.runner(), *systemdDir, a.ConfigPath)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(a.out(), "Enabled persistent firewall unit: %s\n", unitPath)
+	}
 	return nil
 }
 
@@ -173,6 +217,41 @@ func (a *App) cmdSysopsRenderService(ctx context.Context, args []string) error {
 	})
 	fmt.Fprint(a.out(), unit)
 	return nil
+}
+
+func (a *App) cmdSysopsRestoreDB(ctx context.Context, args []string) error {
+	fs := a.newFlagSet("sysops restore-db")
+	backupFile := fs.String("file", "", "path to SQLite .db backup file")
+	targetDB := fs.String("db", strings.TrimSpace(a.Config.DBPath), "target SQLite database path")
+	if err := parseFlagsNoArgs(fs, args); err != nil {
+		return err
+	}
+	src := strings.TrimSpace(*backupFile)
+	if src == "" {
+		return fmt.Errorf("%w: -file <backup.db> is required", ErrUsage)
+	}
+	dst := strings.TrimSpace(*targetDB)
+	if dst == "" {
+		return fmt.Errorf("%w: target db_path is empty in configuration (or pass -db)", ErrUsage)
+	}
+	if err := sysops.RestoreSQLiteBackup(ctx, a.runner(), src, dst); err != nil {
+		return err
+	}
+	fmt.Fprintf(a.out(), "Restored SQLite database from %s to %s\n", src, dst)
+	return nil
+}
+
+func (a *App) syncFail2banBestEffort(ctx context.Context) {
+	var err error
+	if dir := strings.TrimSpace(a.Fail2banDir); dir != "" {
+		err = sysops.SyncFail2banIfInstalledInDir(ctx, a.runner(), dir, a.Config)
+	} else {
+		err = sysops.SyncFail2banIfInstalled(ctx, a.runner(), a.Config)
+	}
+	if err != nil {
+		st := styleFor(a.out())
+		fmt.Fprintf(a.out(), "  %s Failed to auto-sync Fail2ban listener ports: %v\n", st.amber("[WARN]"), err)
+	}
 }
 
 func (a *App) menuSysops(ctx context.Context, sc *bufio.Scanner) error {

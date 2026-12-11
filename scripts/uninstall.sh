@@ -3,6 +3,8 @@ set -euo pipefail
 
 readonly INSTALL_BIN="/usr/local/bin/vextunnel"
 readonly INSTALL_LINK="/usr/local/bin/vex"
+readonly USR_BIN_VEX="/usr/bin/vex"
+readonly USR_BIN_VEXTUNNEL="/usr/bin/vextunnel"
 readonly SERVICE_USER="vextunnel"
 readonly SERVICE_GROUP="vextunnel"
 readonly CONFIG_DIR="/etc/vextunnel"
@@ -10,9 +12,11 @@ readonly DATA_DIR="/var/lib/vextunnel"
 readonly RUN_DIR="/run/vextunnel"
 readonly UNIT_MAIN="/etc/systemd/system/vextunnel.service"
 readonly UNIT_QDISC="/etc/systemd/system/vextunnel-qdisc.service"
+readonly UNIT_FIREWALL="/etc/systemd/system/vextunnel-firewall.service"
 readonly SYSCTL_DROPIN="/etc/sysctl.d/99-vextunnel-tuning.conf"
 readonly F2B_FILTER="/etc/fail2ban/filter.d/vextunnel.conf"
 readonly F2B_JAIL="/etc/fail2ban/jail.d/vextunnel.conf"
+readonly CERTBOT_DEPLOY_HOOK="/etc/letsencrypt/renewal-hooks/deploy/vextunnel-cert-sync.sh"
 
 PURGE="false"
 
@@ -75,10 +79,12 @@ stop_and_disable_units() {
         systemctl disable vextunnel.service >/dev/null 2>&1 || true
         systemctl stop vextunnel-qdisc.service >/dev/null 2>&1 || true
         systemctl disable vextunnel-qdisc.service >/dev/null 2>&1 || true
+        systemctl stop vextunnel-firewall.service >/dev/null 2>&1 || true
+        systemctl disable vextunnel-firewall.service >/dev/null 2>&1 || true
     fi
 
     log_step "Removing systemd unit files"
-    rm -f -- "${UNIT_MAIN}" "${UNIT_QDISC}"
+    rm -f -- "${UNIT_MAIN}" "${UNIT_QDISC}" "${UNIT_FIREWALL}"
 
     if command -v systemctl >/dev/null 2>&1 && [[ -d /run/systemd/system ]]; then
         systemctl daemon-reload >/dev/null 2>&1 || true
@@ -87,15 +93,40 @@ stop_and_disable_units() {
 }
 
 remove_binary_and_runtime() {
-    log_step "Removing ${INSTALL_BIN}, ${INSTALL_LINK}, and ${RUN_DIR}"
+    log_step "Removing ${INSTALL_BIN}, ${INSTALL_LINK}, /usr/bin symlinks, and ${RUN_DIR}"
     rm -f -- "${INSTALL_BIN}" "${INSTALL_LINK}"
+    if [[ -L "${USR_BIN_VEX}" ]]; then
+        rm -f -- "${USR_BIN_VEX}"
+    fi
+    if [[ -L "${USR_BIN_VEXTUNNEL}" ]]; then
+        rm -f -- "${USR_BIN_VEXTUNNEL}"
+    fi
     rm -rf -- "${RUN_DIR}"
 }
 
 purge_data_and_user() {
     log_step "Purging configuration, database, hostkeys, and drop-in files"
     rm -rf -- "${CONFIG_DIR}" "${DATA_DIR}"
-    rm -f -- "${SYSCTL_DROPIN}" "${F2B_FILTER}" "${F2B_JAIL}"
+    rm -f -- "${SYSCTL_DROPIN}" "${F2B_FILTER}" "${F2B_JAIL}" "${CERTBOT_DEPLOY_HOOK}" "${UNIT_FIREWALL}"
+
+    if command -v fail2ban-client >/dev/null 2>&1; then
+        fail2ban-client reload >/dev/null 2>&1 || true
+    fi
+
+    if command -v iptables >/dev/null 2>&1; then
+        log_step "Cleaning VEXTUNNEL_IN and VEXTUNNEL_OUT iptables chains"
+        while iptables -C INPUT -j VEXTUNNEL_IN >/dev/null 2>&1; do
+            iptables -D INPUT -j VEXTUNNEL_IN >/dev/null 2>&1 || break
+        done
+        iptables -F VEXTUNNEL_IN >/dev/null 2>&1 || true
+        iptables -X VEXTUNNEL_IN >/dev/null 2>&1 || true
+
+        while iptables -C OUTPUT -j VEXTUNNEL_OUT >/dev/null 2>&1; do
+            iptables -D OUTPUT -j VEXTUNNEL_OUT >/dev/null 2>&1 || break
+        done
+        iptables -F VEXTUNNEL_OUT >/dev/null 2>&1 || true
+        iptables -X VEXTUNNEL_OUT >/dev/null 2>&1 || true
+    fi
 
     if id -u "${SERVICE_USER}" >/dev/null 2>&1; then
         userdel "${SERVICE_USER}" || true

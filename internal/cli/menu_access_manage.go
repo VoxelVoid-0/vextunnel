@@ -116,18 +116,16 @@ func (a *App) promptAndAcquireWSSCert(ctx context.Context, sc *bufio.Scanner, do
 		}
 		return certPath, keyPath, false, nil
 	case "3":
-		certPath, ok = a.promptLine(sc, "Certificate PEM path: ")
-		if !ok || certPath == "" {
+		srcCertPath, ok := a.promptLine(sc, "Certificate PEM path: ")
+		if !ok || srcCertPath == "" {
 			return "", "", false, fmt.Errorf("certificate path is required")
 		}
-		keyPath, ok = a.promptLine(sc, "Private key PEM path: ")
-		if !ok || keyPath == "" {
+		srcKeyPath, ok := a.promptLine(sc, "Private key PEM path: ")
+		if !ok || srcKeyPath == "" {
 			return "", "", false, fmt.Errorf("private key path is required")
 		}
-		if err := sysops.ValidateKeyPairFiles(certPath, keyPath); err != nil {
-			return "", "", false, err
-		}
-		return certPath, keyPath, false, nil
+		certPath, keyPath, err = a.importDiskKeyPair(srcCertPath, srcKeyPath, domain)
+		return certPath, keyPath, false, err
 	default:
 		return "", "", false, fmt.Errorf("invalid SSL method %q", sslChoice)
 	}
@@ -255,6 +253,7 @@ func (a *App) menuAccessManageRotateCert(ctx context.Context, sc *bufio.Scanner)
 	if err != nil {
 		return err
 	}
+	a.syncFail2banBestEffort(ctx)
 
 	fmt.Fprintln(out)
 	fmt.Fprintf(out, "Updated WSS TLS certificate for 0.0.0.0:%d.\n", port)

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/netip"
 	"net/url"
+	"os"
 	"runtime"
 	"strconv"
 	"strings"
@@ -265,55 +266,21 @@ func (a *App) promptSingleDomainPEM(sc *bufio.Scanner, domain string) (string, s
 	return sysops.SaveKeyPair(a.certDir(), domain, certPEM, keyPEM)
 }
 
-func (a *App) ensureCertbotInstalled(ctx context.Context, sc *bufio.Scanner) (bool, error) {
-	if sysops.CheckCommandAvailable(ctx, a.runner(), "certbot") {
-		return true, nil
+func (a *App) importDiskKeyPair(srcCertPath, srcKeyPath, domain string) (string, string, error) {
+	srcCertPath = strings.TrimSpace(srcCertPath)
+	srcKeyPath = strings.TrimSpace(srcKeyPath)
+	if err := sysops.ValidateKeyPairFiles(srcCertPath, srcKeyPath); err != nil {
+		return "", "", err
 	}
-	confirm, ok := a.promptLine(sc, "certbot is not installed. Install official certbot package now? [y/N]: ")
-	if !ok || !isYes(confirm) {
-		fmt.Fprintln(a.out(), "Cancelled.")
-		return false, nil
+	certPEM, err := os.ReadFile(srcCertPath)
+	if err != nil {
+		return "", "", fmt.Errorf("read certificate %q: %w", srcCertPath, err)
 	}
-	fmt.Fprintln(a.out(), "Installing certbot...")
-	if err := sysops.InstallSystemPackage(ctx, a.runner(), "certbot"); err != nil {
-		return false, err
+	keyPEM, err := os.ReadFile(srcKeyPath)
+	if err != nil {
+		return "", "", fmt.Errorf("read private key %q: %w", srcKeyPath, err)
 	}
-	return true, nil
-}
-
-func (a *App) issueLetsEncryptCert(ctx context.Context, domain, email string) (string, string, error) {
-	if a.LetsEncryptOpts != nil {
-		opts := *a.LetsEncryptOpts
-		opts.Domain = domain
-		opts.Email = email
-		if strings.TrimSpace(opts.CertDir) == "" {
-			opts.CertDir = a.certDir()
-		}
-		return sysops.IssueLetsEncryptCertWithOptions(ctx, a.runner(), opts)
-	}
-	return sysops.IssueLetsEncryptCert(ctx, a.runner(), domain, email, a.certDir())
-}
-
-func (a *App) ensureCloudflaredInstalled(ctx context.Context, sc *bufio.Scanner) (bool, error) {
-	if sysops.CheckCommandAvailable(ctx, a.runner(), "cloudflared") {
-		return true, nil
-	}
-	confirm, ok := a.promptLine(sc, "cloudflared is not installed. Download & install official cloudflared binary now? [y/N]: ")
-	if !ok || !isYes(confirm) {
-		fmt.Fprintln(a.out(), "Cancelled.")
-		return false, nil
-	}
-	fmt.Fprintln(a.out(), "Downloading & installing official cloudflared binary...")
-	if a.CloudflaredInstallOpts != nil {
-		if err := sysops.InstallCloudflaredBinaryWithOptions(ctx, a.runner(), *a.CloudflaredInstallOpts); err != nil {
-			return false, err
-		}
-		return true, nil
-	}
-	if err := sysops.InstallCloudflaredBinary(ctx, a.runner(), sysops.DefaultCloudflaredPath); err != nil {
-		return false, err
-	}
-	return true, nil
+	return sysops.SaveKeyPair(a.certDir(), domain, certPEM, keyPEM)
 }
 
 func (a *App) applyConfigChange(ctx context.Context, mutate func(*config.Config) error) error {

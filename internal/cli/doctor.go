@@ -5,6 +5,7 @@ import (
 	"crypto/x509"
 	"database/sql"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -103,22 +104,31 @@ func RunDoctor(ctx context.Context, opts DoctorOptions) DoctorReport {
 	}
 	report.add("config", StatusPASS, fmt.Sprintf("loaded %s (%d listeners)", opts.ConfigPath, len(cfg.Listeners)))
 
-	checkSQLite(ctx, &report, cfg.DBPath)
+	checkSQLite(ctx, &report, cfg.DBPath, runner)
 	checkHostKeyDir(&report, cfg.HostKeyDir)
 	checkWSSListeners(&report, cfg.Listeners, now)
+	checkTLSHostname(&report, cfg)
 	checkAdminAPI(ctx, &report, cfg, opts.AdminClient)
 	checkPortal(&report, cfg)
+	checkCloudflaredAccess(ctx, &report, cfg, runner)
 	checkHostAndSystemd(ctx, &report, det, runner)
 
 	return report
 }
 
-func checkSQLite(ctx context.Context, report *DoctorReport, dbPath string) {
+func checkSQLite(ctx context.Context, report *DoctorReport, dbPath string, runner sysops.Runner) {
 	if strings.TrimSpace(dbPath) == "" {
 		report.add("sqlite_db", StatusWARN, "db_path empty; daemon uses static config users")
 		return
 	}
 	if _, err := os.Stat(dbPath); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			active, _, _ := sysops.CheckSystemdService(ctx, runner, sysops.DefaultServiceName)
+			if !active {
+				report.add("sqlite_db", StatusWARN, fmt.Sprintf("%s missing; database will be created on first daemon start", dbPath))
+				return
+			}
+		}
 		report.add("sqlite_db", StatusFAIL, fmt.Sprintf("stat %s: %v", dbPath, err))
 		return
 	}
@@ -275,23 +285,6 @@ func checkAdminAPI(ctx context.Context, report *DoctorReport, cfg config.Config,
 		return
 	}
 	report.add("admin_api", StatusPASS, fmt.Sprintf("reachable (version=%s, active_sessions=%d)", h.Version, h.ActiveSessions))
-}
-
-func checkPortal(report *DoctorReport, cfg config.Config) {
-	if !cfg.Portal.Enabled {
-		report.add("portal", StatusPASS, "subscription portal disabled")
-		return
-	}
-	ingressState := "ingress=off"
-	if cfg.Portal.ExposeViaIngress {
-		ingressState = "ingress=/sub/"
-	}
-	detail := fmt.Sprintf("loopback-only Zero Trust binding (%s, %s", cfg.Portal.ListenAddr, ingressState)
-	if base := strings.TrimSpace(cfg.Portal.PublicBaseURL); base != "" {
-		detail += fmt.Sprintf(", public_base_url=%s", base)
-	}
-	detail += ")"
-	report.add("portal", StatusPASS, detail)
 }
 
 func checkHostAndSystemd(ctx context.Context, report *DoctorReport, det sysops.Detector, runner sysops.Runner) {

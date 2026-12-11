@@ -205,20 +205,37 @@ func (a *App) menuUsageAndAudit(ctx context.Context, sc *bufio.Scanner) error {
 }
 
 func (a *App) menuBackup(ctx context.Context, sc *bufio.Scanner) error {
-	filename, ok := a.promptLine(sc, "Backup filename (blank = auto timestamp): ")
-	if !ok {
+	out := a.out()
+	fmt.Fprintln(out, "   1) Create Hot Backup")
+	fmt.Fprintln(out, "   2) Restore from Backup")
+	fmt.Fprintln(out, "   0) Back")
+	fmt.Fprintln(out)
+
+	choice, ok := a.promptLine(sc, "Select backup action [0-2]: ")
+	if !ok || choice == "0" {
 		return nil
 	}
-	client, err := a.requireClient()
-	if err != nil {
-		return err
+	switch choice {
+	case "1":
+		filename, ok := a.promptLine(sc, "Backup filename (blank = auto timestamp): ")
+		if !ok {
+			return nil
+		}
+		client, err := a.requireClient()
+		if err != nil {
+			return err
+		}
+		file, err := client.Backup(ctx, filename)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "Backup created: %s\n\n", file)
+		return nil
+	case "2":
+		return a.menuRestoreDB(ctx, sc)
+	default:
+		return fmt.Errorf("invalid backup action %q", choice)
 	}
-	file, err := client.Backup(ctx, filename)
-	if err != nil {
-		return err
-	}
-	fmt.Fprintf(a.out(), "Backup created: %s\n\n", file)
-	return nil
 }
 
 func (a *App) formatServiceStatusLine(ctx context.Context, st termStyle) string {

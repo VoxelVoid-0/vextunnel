@@ -15,6 +15,7 @@ import (
 func (a *App) cmdSysopsUpdate(ctx context.Context, args []string) error {
 	fs := a.newFlagSet("sysops update")
 	targetVersion := fs.String("version", "latest", "release version tag (latest or vX.Y.Z)")
+	force := fs.Bool("force", false, "force reinstall even if already on target version")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
@@ -34,7 +35,7 @@ func (a *App) cmdSysopsUpdate(ctx context.Context, args []string) error {
 			return fmt.Errorf("%w: %v", ErrUsage, err)
 		}
 	}
-	return a.runSelfUpdate(ctx, ver)
+	return a.runSelfUpdate(ctx, ver, *force)
 }
 
 func (a *App) cmdSysopsRollback(ctx context.Context, args []string) error {
@@ -68,7 +69,7 @@ func (a *App) menuSelfUpdate(ctx context.Context, sc *bufio.Scanner) error {
 			return err
 		}
 	}
-	return a.runSelfUpdate(ctx, ver)
+	return a.runSelfUpdate(ctx, ver, false)
 }
 
 func (a *App) menuRollback(ctx context.Context, sc *bufio.Scanner) error {
@@ -82,7 +83,7 @@ func (a *App) menuRollback(ctx context.Context, sc *bufio.Scanner) error {
 	return a.runRollback(ctx)
 }
 
-func (a *App) buildUpdateOptions(targetVersion string) sysops.UpdateOptions {
+func (a *App) buildUpdateOptions(targetVersion string, force bool) sysops.UpdateOptions {
 	var opts sysops.UpdateOptions
 	if a.UpdateOpts != nil {
 		opts = *a.UpdateOpts
@@ -92,6 +93,9 @@ func (a *App) buildUpdateOptions(targetVersion string) sysops.UpdateOptions {
 	}
 	if strings.TrimSpace(opts.CurrentVersion) == "" {
 		opts.CurrentVersion = strings.TrimSpace(a.Version)
+	}
+	if force {
+		opts.Force = true
 	}
 	return opts
 }
@@ -113,12 +117,21 @@ func (a *App) tryPreUpdateBackup(ctx context.Context) {
 	fmt.Fprintf(a.out(), "Pre-update SQLite backup created: %s\n", file)
 }
 
-func (a *App) runSelfUpdate(ctx context.Context, targetVersion string) error {
+func (a *App) runSelfUpdate(ctx context.Context, targetVersion string, force bool) error {
 	out := a.out()
+	opts := a.buildUpdateOptions(targetVersion, force)
+	if !opts.Force && !strings.EqualFold(targetVersion, "latest") && sameCLIVersionTag(opts.CurrentVersion, targetVersion) {
+		res, err := sysops.ApplyUpdate(ctx, a.runner(), opts)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "VexTunnel is already up to date (%s).\n\n", res.TargetVersion)
+		return nil
+	}
+
 	a.tryPreUpdateBackup(ctx)
 	fmt.Fprintf(out, "Downloading and verifying VexTunnel (%s)...\n", targetVersion)
 
-	opts := a.buildUpdateOptions(targetVersion)
 	res, err := sysops.ApplyUpdate(ctx, a.runner(), opts)
 	if err != nil {
 		if res.RolledBack {
@@ -126,6 +139,10 @@ func (a *App) runSelfUpdate(ctx context.Context, targetVersion string) error {
 				res.TargetVersion, res.BinaryPath)
 		}
 		return err
+	}
+	if res.AlreadyUpToDate {
+		fmt.Fprintf(out, "VexTunnel is already up to date (%s).\n\n", res.TargetVersion)
+		return nil
 	}
 
 	fmt.Fprintf(out, "Updated VexTunnel to %s (sha256=%s)\n", res.TargetVersion, res.SHA256)
@@ -140,7 +157,7 @@ func (a *App) runSelfUpdate(ctx context.Context, targetVersion string) error {
 }
 
 func (a *App) runRollback(ctx context.Context) error {
-	opts := a.buildUpdateOptions("")
+	opts := a.buildUpdateOptions("", false)
 	if err := sysops.RollbackBinary(ctx, a.runner(), opts); err != nil {
 		return err
 	}
@@ -150,4 +167,10 @@ func (a *App) runRollback(ctx context.Context) error {
 	}
 	fmt.Fprintf(a.out(), "Rolled back %s from backup and restarted %s.\n\n", binPath, sysops.DefaultServiceName)
 	return nil
+}
+
+func sameCLIVersionTag(a, b string) bool {
+	na := strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(a), "v"), "V")
+	nb := strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(b), "v"), "V")
+	return na != "" && nb != "" && na == nb
 }

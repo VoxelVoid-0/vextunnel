@@ -2,6 +2,10 @@ package sysops
 
 import (
 	"context"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -15,10 +19,13 @@ import (
 const (
 	// DefaultCloudflaredPath is the standard installation path for the official cloudflared binary.
 	DefaultCloudflaredPath = "/usr/local/bin/cloudflared"
+	// DefaultCloudflaredReleaseAPIURL is the GitHub Releases API endpoint for latest cloudflared metadata.
+	DefaultCloudflaredReleaseAPIURL = "https://api.github.com/repos/cloudflare/cloudflared/releases/latest"
 
-	cloudflaredReleaseBaseURL  = "https://github.com/cloudflare/cloudflared/releases/latest/download"
-	maxCloudflaredBinaryBytes  = int64(128 << 20) // 128 MiB
-	cloudflaredDownloadTimeout = 120 * time.Second
+	cloudflaredReleaseBaseURL      = "https://github.com/cloudflare/cloudflared/releases/latest/download"
+	maxCloudflaredReleaseJSONBytes = int64(2 << 20)   // 2 MiB
+	maxCloudflaredBinaryBytes      = int64(128 << 20) // 128 MiB
+	cloudflaredDownloadTimeout     = 120 * time.Second
 )
 
 var allowedSystemPackages = map[string]struct{}{
@@ -28,10 +35,11 @@ var allowedSystemPackages = map[string]struct{}{
 
 // CloudflaredInstallOptions configures downloading and verifying the official cloudflared binary.
 type CloudflaredInstallOptions struct {
-	DestPath   string
-	Arch       string
-	URL        string
-	HTTPClient *http.Client
+	DestPath      string
+	Arch          string
+	ReleaseAPIURL string
+	URL           string
+	HTTPClient    *http.Client
 }
 
 // InstallSystemPackage installs an allowlisted OS package ("certbot" or "fail2ban")
@@ -59,7 +67,11 @@ func InstallSystemPackage(ctx context.Context, runner Runner, pkgName string) er
 		if _, err := runner.Run(installCtx, "apt-get", "update", "-qq"); err != nil {
 			return fmt.Errorf("sysops: apt-get update failed: %w", err)
 		}
-		if _, err := runner.Run(installCtx, "apt-get", "install", "-y", "-o", "Dpkg::Options::=--force-confold", pkgName); err != nil {
+		aptArgs := []string{"install", "-y", "-o", "Dpkg::Options::=--force-confold", pkgName}
+		if pkgName == "fail2ban" {
+			aptArgs = append(aptArgs, "python3-systemd")
+		}
+		if _, err := runner.Run(installCtx, "apt-get", aptArgs...); err != nil {
 			return fmt.Errorf("sysops: apt-get install %s failed: %w", pkgName, err)
 		}
 	case CheckCommandAvailable(ctx, runner, "dnf"):
@@ -89,8 +101,111 @@ func cloudflaredDownloadURL(arch string) (string, error) {
 	}
 }
 
+func resolveCloudflaredReleaseAsset(ctx context.Context, client *http.Client, apiURL, arch string) (string, string, error) {
+	if _, err := cloudflaredDownloadURL(arch); err != nil {
+		return "", "", err
+	}
+	assetName := "cloudflared-linux-" + arch
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiURL, nil)
+	if err != nil {
+		return "", "", fmt.Errorf("sysops: build cloudflared release request: %w", err)
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("User-Agent", "vextunnel-installer")
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", "", fmt.Errorf("sysops: query cloudflared release metadata: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return "", "", fmt.Errorf("sysops: query cloudflared release metadata: unexpected HTTP %d", resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxCloudflaredReleaseJSONBytes+1))
+	if err != nil {
+		return "", "", fmt.Errorf("sysops: read cloudflared release metadata: %w", err)
+	}
+	if int64(len(body)) > maxCloudflaredReleaseJSONBytes {
+		return "", "", fmt.Errorf("sysops: cloudflared release metadata exceeds %d bytes", maxCloudflaredReleaseJSONBytes)
+	}
+
+	var payload struct {
+		Body   string `json:"body"`
+		Assets []struct {
+			Name               string `json:"name"`
+			BrowserDownloadURL string `json:"browser_download_url"`
+			Digest             string `json:"digest"`
+		} `json:"assets"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return "", "", fmt.Errorf("sysops: decode cloudflared release JSON: %w", err)
+	}
+
+	for _, asset := range payload.Assets {
+		if asset.Name != assetName {
+			continue
+		}
+		var expectedSHA string
+		digest := strings.TrimSpace(asset.Digest)
+		if digest != "" {
+			if !strings.HasPrefix(strings.ToLower(digest), "sha256:") {
+				return "", "", fmt.Errorf("%w: unsupported cloudflared asset digest %q", ErrInvalidInput, digest)
+			}
+			cand := strings.ToLower(strings.TrimSpace(digest[len("sha256:"):]))
+			if !sha256HexRe.MatchString(cand) {
+				return "", "", fmt.Errorf("%w: malformed cloudflared sha256 digest %q", ErrInvalidInput, digest)
+			}
+			expectedSHA = cand
+		}
+		if expectedSHA == "" {
+			expectedSHA = parseCloudflaredBodySHA256(payload.Body, assetName)
+		}
+		if expectedSHA == "" {
+			return "", "", fmt.Errorf("%w: missing SHA-256 checksum for %s in release metadata", ErrInvalidInput, assetName)
+		}
+		dlURL := strings.TrimSpace(asset.BrowserDownloadURL)
+		if dlURL == "" {
+			return "", "", fmt.Errorf("%w: missing browser_download_url for %s", ErrInvalidInput, assetName)
+		}
+		return dlURL, expectedSHA, nil
+	}
+	return "", "", fmt.Errorf("%w: asset %s not found in cloudflared release", ErrInvalidInput, assetName)
+}
+
+func parseCloudflaredBodySHA256(body, assetName string) string {
+	for _, rawLine := range strings.Split(body, "\n") {
+		clean := strings.NewReplacer("`", "", "*", "").Replace(rawLine)
+		idx := strings.Index(clean, assetName)
+		if idx < 0 {
+			continue
+		}
+		if idx > 0 {
+			prev := clean[idx-1]
+			if (prev >= 'a' && prev <= 'z') || (prev >= 'A' && prev <= 'Z') ||
+				(prev >= '0' && prev <= '9') || prev == '_' || prev == '-' || prev == '/' {
+				continue
+			}
+		}
+		rest := strings.TrimSpace(clean[idx+len(assetName):])
+		if !strings.HasPrefix(rest, ":") {
+			continue
+		}
+		fields := strings.Fields(strings.TrimSpace(rest[1:]))
+		if len(fields) == 0 {
+			continue
+		}
+		cand := strings.ToLower(strings.Trim(fields[0], ".,;)"))
+		if sha256HexRe.MatchString(cand) {
+			return cand
+		}
+	}
+	return ""
+}
+
 // InstallCloudflaredBinary downloads the official cloudflared Linux release binary,
-// verifies its ELF header, writes it atomically to destPath, and checks cloudflared --version.
+// verifies its SHA-256 checksum and ELF header, writes it atomically to destPath, and checks cloudflared --version.
 func InstallCloudflaredBinary(ctx context.Context, runner Runner, destPath string) error {
 	return InstallCloudflaredBinaryWithOptions(ctx, runner, CloudflaredInstallOptions{
 		DestPath: destPath,
@@ -110,18 +225,13 @@ func InstallCloudflaredBinaryWithOptions(ctx context.Context, runner Runner, opt
 	if destPath == "" {
 		destPath = DefaultCloudflaredPath
 	}
-
-	downloadURL := strings.TrimSpace(opts.URL)
-	if downloadURL == "" {
-		arch := strings.TrimSpace(opts.Arch)
-		if arch == "" {
-			arch = runtime.GOARCH
-		}
-		var err error
-		downloadURL, err = cloudflaredDownloadURL(arch)
-		if err != nil {
-			return err
-		}
+	arch := strings.TrimSpace(opts.Arch)
+	if arch == "" {
+		arch = runtime.GOARCH
+	}
+	apiURL := strings.TrimSpace(opts.ReleaseAPIURL)
+	if apiURL == "" {
+		apiURL = DefaultCloudflaredReleaseAPIURL
 	}
 
 	client := opts.HTTPClient
@@ -134,6 +244,14 @@ func InstallCloudflaredBinaryWithOptions(ctx context.Context, runner Runner, opt
 		var cancel context.CancelFunc
 		dlCtx, cancel = context.WithTimeout(ctx, cloudflaredDownloadTimeout)
 		defer cancel()
+	}
+
+	downloadURL, expectedSHA, err := resolveCloudflaredReleaseAsset(dlCtx, client, apiURL, arch)
+	if err != nil {
+		return err
+	}
+	if overrideURL := strings.TrimSpace(opts.URL); overrideURL != "" {
+		downloadURL = overrideURL
 	}
 
 	req, err := http.NewRequestWithContext(dlCtx, http.MethodGet, downloadURL, nil)
@@ -176,11 +294,13 @@ func InstallCloudflaredBinaryWithOptions(ctx context.Context, runner Runner, opt
 		}
 	}()
 
-	if _, err := tmp.Write(magic[:]); err != nil {
+	hasher := sha256.New()
+	mw := io.MultiWriter(tmp, hasher)
+	if _, err := mw.Write(magic[:]); err != nil {
 		_ = tmp.Close()
 		return fmt.Errorf("sysops: write ELF header to %q: %w", tmpName, err)
 	}
-	n, err := io.Copy(tmp, io.LimitReader(resp.Body, maxCloudflaredBinaryBytes-int64(len(magic))+1))
+	n, err := io.Copy(mw, io.LimitReader(resp.Body, maxCloudflaredBinaryBytes-int64(len(magic))+1))
 	if err != nil {
 		_ = tmp.Close()
 		return fmt.Errorf("sysops: stream cloudflared binary: %w", err)
@@ -189,6 +309,13 @@ func InstallCloudflaredBinaryWithOptions(ctx context.Context, runner Runner, opt
 		_ = tmp.Close()
 		return fmt.Errorf("sysops: downloaded cloudflared binary exceeds %d bytes", maxCloudflaredBinaryBytes)
 	}
+
+	gotSHA := hex.EncodeToString(hasher.Sum(nil))
+	if subtle.ConstantTimeCompare([]byte(gotSHA), []byte(expectedSHA)) != 1 {
+		_ = tmp.Close()
+		return fmt.Errorf("%w: cloudflared sha256 mismatch: got %s, want %s", ErrInvalidInput, gotSHA, expectedSHA)
+	}
+
 	if err := tmp.Chmod(0o755); err != nil {
 		_ = tmp.Close()
 		return fmt.Errorf("sysops: chmod temp binary %q: %w", tmpName, err)

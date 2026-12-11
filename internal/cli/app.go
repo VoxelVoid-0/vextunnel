@@ -24,6 +24,7 @@ type App struct {
 	ConfigPath             string
 	CertDir                string
 	Fail2banDir            string
+	SystemdDir             string
 	Version                string
 	Client                 *adminapi.Client
 	Runner                 sysops.Runner
@@ -78,6 +79,8 @@ func (a *App) RunCommand(ctx context.Context, args []string) error {
 		return a.cmdAudit(ctx, args[1:])
 	case "backup":
 		return a.cmdBackup(ctx, args[1:])
+	case "update":
+		return a.cmdSysopsUpdate(ctx, args[1:])
 	case "sysops":
 		return a.runSysopsCommand(ctx, args[1:])
 	default:
@@ -265,6 +268,13 @@ func (a *App) certDir() string {
 	return sysops.DefaultCertDir
 }
 
+func (a *App) systemdDir() string {
+	if strings.TrimSpace(a.SystemdDir) != "" {
+		return strings.TrimSpace(a.SystemdDir)
+	}
+	return sysops.DefaultSystemdDir
+}
+
 func (a *App) in() io.Reader {
 	if a.In != nil {
 		return a.In
@@ -322,5 +332,6 @@ func (a *App) printCLIUsage(w io.Writer) {
 	fmt.Fprintln(w, "  usage [-username u]       Show daily traffic usage")
 	fmt.Fprintln(w, "  audit [-username u]       Show recent audit logs")
 	fmt.Fprintln(w, "  backup [-filename f.db]   Trigger online SQLite VACUUM INTO backup")
+	fmt.Fprintln(w, "  update [-version v] [-force] Self-update VexTunnel release binary")
 	fmt.Fprintln(w, "  sysops <action>           Host network tuning, firewall, fail2ban, and unit helpers")
 }

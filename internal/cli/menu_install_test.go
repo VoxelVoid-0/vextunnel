@@ -3,6 +3,9 @@ package cli
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -158,11 +161,30 @@ func TestAutoInstallPromptsCloudflaredAndFail2ban(t *testing.T) {
 	writeTestConfigFile(t, cfgPath)
 
 	validELF := append([]byte{0x7f, 'E', 'L', 'F', 2, 1, 1, 0}, bytes.Repeat([]byte("X"), 64)...)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(validELF)
+	sum := sha256.Sum256(validELF)
+	validSHA := hex.EncodeToString(sum[:])
+	var srvURL string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/releases/latest":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"assets": []map[string]any{
+					{
+						"name":                 "cloudflared-linux-amd64",
+						"browser_download_url": srvURL + "/download/cloudflared-linux-amd64",
+						"digest":               "sha256:" + validSHA,
+					},
+				},
+			})
+		case "/download/cloudflared-linux-amd64":
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write(validELF)
+		default:
+			http.NotFound(w, r)
+		}
 	}))
 	defer srv.Close()
+	srvURL = srv.URL
 
 	cfDest := filepath.Join(tmp, "bin", "cloudflared")
 	tok := "eyJhIjoiMTIzNDU2Nzg5MCIsInQiOiJzZWNyZXRfdG9rZW5fOTg3NjU0MzIxMCJ9=="
@@ -189,9 +211,10 @@ func TestAutoInstallPromptsCloudflaredAndFail2ban(t *testing.T) {
 		ConfigPath: cfgPath,
 		Runner:     cfRunner,
 		CloudflaredInstallOpts: &sysops.CloudflaredInstallOptions{
-			DestPath:   cfDest,
-			URL:        srv.URL,
-			HTTPClient: srv.Client(),
+			DestPath:      cfDest,
+			Arch:          "amd64",
+			ReleaseAPIURL: srv.URL + "/releases/latest",
+			HTTPClient:    srv.Client(),
 		},
 		In:  strings.NewReader("15\n1\nvpn.example.com\nhttps://sub.example.com\n" + tok + "\nn\n0\n"),
 		Out: &out,

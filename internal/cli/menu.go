@@ -5,9 +5,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
+	"os"
 	"runtime"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/VoxelVoid-0/vextunnel/internal/adminapi"
@@ -80,7 +83,7 @@ func (a *App) RunMenu(ctx context.Context) error {
 			a.enterMenuAction(interactive, "Monitor & Operations", "Daily Usage & Audit Logs")
 			err = a.menuUsageAndAudit(ctx, scanner)
 		case "12":
-			a.enterMenuAction(interactive, "Monitor & Operations", "SQLite Hot Backup")
+			a.enterMenuAction(interactive, "Monitor & Operations", "SQLite Backup & Restore")
 			err = a.menuBackup(ctx, scanner)
 		case "13":
 			a.enterMenuAction(interactive, "Monitor & Operations", "Service Control & Updates")
@@ -99,7 +102,7 @@ func (a *App) RunMenu(ctx context.Context) error {
 			continue
 		}
 		if err != nil && !errors.Is(err, ErrCancelled) {
-			fmt.Fprintf(a.out(), "Error: %v\n", err)
+			fmt.Fprintf(a.out(), "Error: %v\n", formatMenuError(err))
 		}
 		if interactive && !a.pauseForReturn(scanner, st) {
 			return nil
@@ -281,4 +284,53 @@ func (a *App) menuUserDetail(ctx context.Context, sc *bufio.Scanner) error {
 	WriteUserDetail(a.out(), a.Config, u, a.now())
 	fmt.Fprintln(a.out())
 	return nil
+}
+
+const offlineDaemonMessage = "vextunnel daemon is offline — start it via Option 13 -> 1 (Start Service)"
+
+func formatMenuError(err error) error {
+	if err == nil {
+		return nil
+	}
+	if isOfflineDaemonError(err) {
+		return errors.New(offlineDaemonMessage)
+	}
+	return err
+}
+
+func isOfflineDaemonError(err error) bool {
+	if err == nil {
+		return false
+	}
+	var netErr *net.OpError
+	if errors.As(err, &netErr) {
+		if errors.Is(netErr, os.ErrNotExist) ||
+			errors.Is(netErr, syscall.ENOENT) ||
+			errors.Is(netErr, syscall.ECONNREFUSED) {
+			return true
+		}
+		lowerNet := strings.ToLower(netErr.Error())
+		if strings.Contains(lowerNet, "connect: no such file") ||
+			strings.Contains(lowerNet, "no such file or directory") ||
+			strings.Contains(lowerNet, "cannot find the file") ||
+			strings.Contains(lowerNet, "cannot find the path") ||
+			strings.Contains(lowerNet, "connection refused") ||
+			strings.Contains(lowerNet, "actively refused") {
+			return true
+		}
+	}
+	var pathErr *os.PathError
+	if !errors.As(err, &pathErr) {
+		if errors.Is(err, syscall.ENOENT) || errors.Is(err, syscall.ECONNREFUSED) {
+			return true
+		}
+	}
+	msg := strings.ToLower(err.Error())
+	if strings.Contains(msg, "connect: no such file") || strings.Contains(msg, "connect: connection refused") {
+		return true
+	}
+	return (strings.Contains(msg, "admin.sock") || strings.Contains(msg, "dial unix") || strings.Contains(msg, "http://unix")) &&
+		(strings.Contains(msg, "no such file") || strings.Contains(msg, "connection refused") ||
+			strings.Contains(msg, "actively refused") || strings.Contains(msg, "cannot find the file") ||
+			strings.Contains(msg, "cannot find the path"))
 }
