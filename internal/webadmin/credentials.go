@@ -263,7 +263,8 @@ func (s *Server) basePathMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == s.basePath {
 			if r.Method == http.MethodGet || r.Method == http.MethodHead {
-				http.Redirect(w, r, prefix, http.StatusFound)
+				w.Header().Set("Location", prefix)
+				w.WriteHeader(http.StatusFound)
 				return
 			}
 			http.NotFound(w, r)

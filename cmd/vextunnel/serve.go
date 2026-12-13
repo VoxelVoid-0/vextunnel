@@ -23,6 +23,7 @@ import (
 	"github.com/VoxelVoid-0/vextunnel/internal/sshserver"
 	"github.com/VoxelVoid-0/vextunnel/internal/store"
 	"github.com/VoxelVoid-0/vextunnel/internal/udpgw"
+	"github.com/VoxelVoid-0/vextunnel/internal/webadmin"
 )
 
 const daemonShutdownTimeout = 5 * time.Second
@@ -56,24 +57,30 @@ func runServeWithContext(ctx context.Context, args []string, stderr io.Writer) i
 	}
 
 	var (
-		notifier  *notify.Dispatcher
-		st        *store.Store
-		acctMgr   *accounting.Manager
-		adminSrv  *adminapi.Server
-		portalSrv *portal.Server
-		srvWG     sync.WaitGroup
+		notifier    *notify.Dispatcher
+		st          *store.Store
+		acctMgr     *accounting.Manager
+		adminSrv    *adminapi.Server
+		webAdminSrv *webadmin.Server
+		portalSrv   *portal.Server
+		srvWG       sync.WaitGroup
 	)
 
 	shutdownAll := func() {
 		shutCtx, cancel := context.WithTimeout(context.Background(), daemonShutdownTimeout)
 		defer cancel()
 
+		if webAdminSrv != nil {
+			if err := webAdminSrv.Shutdown(shutCtx); err != nil {
+				logger.Error("failed to shutdown web admin", "err", err)
+			}
+		}
 		if portalSrv != nil {
 			if err := portalSrv.Shutdown(shutCtx); err != nil {
 				logger.Error("failed to shutdown portal", "err", err)
 			}
 		}
-		if adminSrv != nil {
+		if adminSrv != nil && cfg.AdminAPI.Enabled {
 			if err := adminSrv.Shutdown(shutCtx); err != nil {
 				logger.Error("failed to shutdown admin api", "err", err)
 			}
@@ -200,6 +207,18 @@ func runServeWithContext(ctx context.Context, args []string, stderr io.Writer) i
 		}
 	}
 
+	var (
+		webAdminHandler  http.Handler
+		webAdminBasePath string
+	)
+	adminSrv, webAdminSrv, webAdminHandler, webAdminBasePath, err = initAdminAndWebAdmin(
+		ctx, cfg, version, st, acctMgr, notifier, logBuf, logger,
+	)
+	if err != nil {
+		logger.Error("failed to initialize admin services", "err", err)
+		return exitFailed
+	}
+
 	vlessHandler, err := buildVLESSHandler(cfg, st, acctMgr, rtr, rateLimiter, notifier, logger)
 	if err != nil {
 		logger.Error("failed to initialize vless server", "err", err)
@@ -218,6 +237,8 @@ func runServeWithContext(ctx context.Context, args []string, stderr io.Writer) i
 		VLESSWSTLS:         cfg.VLESS.AllowWSTLS,
 		VLESSWSPlain:       cfg.VLESS.AllowWSPlain,
 		PortalHandler:      portalHandler,
+		WebAdminHandler:    webAdminHandler,
+		WebAdminBasePath:   webAdminBasePath,
 		Logger:             logger,
 		Handler: func(connCtx context.Context, conn net.Conn, meta ingress.ConnMeta) {
 			sshSrv.HandleConn(connCtx, conn, meta.ClientIP)
@@ -236,16 +257,7 @@ func runServeWithContext(ctx context.Context, args []string, stderr io.Writer) i
 		logger.Info("vextunnel ingress listening", "addr", addr.String())
 	}
 
-	if cfg.AdminAPI.Enabled {
-		if st == nil {
-			logger.Error("admin_api requires db_path to be configured")
-			return exitFailed
-		}
-		adminSrv, err = newAdminAPIServer(cfg, version, st, acctMgr, notifier, logBuf, logger)
-		if err != nil {
-			logger.Error("failed to initialize admin api", "err", err)
-			return exitFailed
-		}
+	if cfg.AdminAPI.Enabled && adminSrv != nil {
 		if err := adminSrv.Listen(ctx); err != nil {
 			logger.Error("failed to bind admin api", "err", err)
 			return exitFailed
@@ -256,6 +268,25 @@ func runServeWithContext(ctx context.Context, args []string, stderr io.Writer) i
 			defer srvWG.Done()
 			if err := adminSrv.Serve(); err != nil {
 				logger.Error("admin api serve error", "err", err)
+			}
+		}()
+	}
+
+	if webAdminSrv != nil {
+		if err := webAdminSrv.Listen(ctx); err != nil {
+			logger.Error("failed to bind web admin", "err", err)
+			return exitFailed
+		}
+		ingAttr := "disabled"
+		if cfg.WebAdmin.ExposeViaIngress {
+			ingAttr = maskWebAdminIngressPath(webAdminBasePath)
+		}
+		logger.Info("web admin listening", "addr", webAdminSrv.Addr().String(), "ingress", ingAttr)
+		srvWG.Add(1)
+		go func() {
+			defer srvWG.Done()
+			if err := webAdminSrv.Serve(); err != nil {
+				logger.Error("web admin serve error", "err", err)
 			}
 		}()
 	}

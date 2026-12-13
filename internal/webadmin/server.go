@@ -89,6 +89,7 @@ type Server struct {
 	cfMatcher     *security.CloudflareMatcher
 	logger        *slog.Logger
 	now           func() time.Time
+	ui            *uiAssets
 	handler       http.Handler
 	httpSrv       *http.Server
 	lastPruneUnix atomic.Int64
@@ -146,6 +147,10 @@ func New(opts Options) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	ui, err := loadUIAssets()
+	if err != nil {
+		return nil, err
+	}
 
 	s := &Server{
 		opts:         opts,
@@ -158,11 +163,12 @@ func New(opts Options) (*Server, error) {
 		cfMatcher:    cfMatcher,
 		logger:       logger,
 		now:          nowFn,
+		ui:           ui,
 	}
 
 	inner := http.NewServeMux()
 	s.registerRoutes(inner)
-	s.handler = s.basePathMiddleware(s.securityHeadersMiddleware(s.csrfLayer1Middleware(inner)))
+	s.handler = s.securityHeadersMiddleware(s.basePathMiddleware(s.csrfLayer1Middleware(inner)))
 	s.httpSrv = &http.Server{
 		Handler:           s.handler,
 		ReadHeaderTimeout: 5 * time.Second,
@@ -243,6 +249,7 @@ func (s *Server) Shutdown(ctx context.Context) error {
 }
 
 func (s *Server) registerRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /{$}", s.handleIndex)
 	mux.HandleFunc("POST /api/auth/login", s.handleLogin)
 	mux.Handle("POST /api/auth/logout", s.requireSession(http.HandlerFunc(s.handleLogout)))
 	mux.Handle("GET /api/auth/me", s.requireSession(http.HandlerFunc(s.handleMe)))

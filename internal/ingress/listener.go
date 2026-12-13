@@ -49,6 +49,8 @@ type Options struct {
 	VLESSWSTLS         bool
 	VLESSWSPlain       bool
 	PortalHandler      http.Handler
+	WebAdminHandler    http.Handler
+	WebAdminBasePath   string
 	Logger             *slog.Logger
 }
 

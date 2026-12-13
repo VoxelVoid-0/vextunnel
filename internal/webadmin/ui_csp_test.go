@@ -1,0 +1,215 @@
+package webadmin
+
+import (
+	"encoding/json"
+	"io/fs"
+	"net/http"
+	"net/http/httptest"
+	"regexp"
+	"strings"
+	"testing"
+)
+
+var (
+	cspNonceExtractRe = regexp.MustCompile(`^default-src 'none'; script-src 'nonce-([A-Za-z0-9_-]{20,})'; style-src 'nonce-([A-Za-z0-9_-]{20,})'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'$`)
+	htmlOpenTagRe     = regexp.MustCompile(`(?is)<[a-z][a-z0-9-]*\b[^>]*>`)
+	inlineStyleAttrRe = regexp.MustCompile(`(?i)(?:^|\s)style\s*=`)
+	inlineEventAttrRe = regexp.MustCompile(`(?i)(?:^|\s)on[a-z]+\s*=`)
+	scriptOrStyleRe   = regexp.MustCompile(`(?i)<(script|style)\b([^>]*)>`)
+	loginBootScriptRe = regexp.MustCompile(`(?s)<script\s+id="vt-login-boot"[^>]*>(.*?)</script>`)
+	appBootScriptRe   = regexp.MustCompile(`(?s)<script\s+id="vt-boot"[^>]*>(.*?)</script>`)
+)
+
+func assertStrictCSPAndNoInlineViolations(t *testing.T, hdr http.Header, htmlBody string) string {
+	t.Helper()
+	if got := hdr.Get("X-Content-Type-Options"); got != "nosniff" {
+		t.Fatalf("X-Content-Type-Options = %q, want nosniff", got)
+	}
+	if got := hdr.Get("X-Frame-Options"); got != "DENY" {
+		t.Fatalf("X-Frame-Options = %q, want DENY", got)
+	}
+	if got := hdr.Get("Referrer-Policy"); got != "no-referrer" {
+		t.Fatalf("Referrer-Policy = %q, want no-referrer", got)
+	}
+	if got := hdr.Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("Cache-Control = %q, want no-store", got)
+	}
+
+	csp := hdr.Get("Content-Security-Policy")
+	m := cspNonceExtractRe.FindStringSubmatch(csp)
+	if len(m) != 3 || m[1] != m[2] {
+		t.Fatalf("invalid Content-Security-Policy header: %q", csp)
+	}
+	nonce := m[1]
+
+	// Strip <script>...</script> and <style>...</style> interiors before scanning HTML tags.
+	htmlTagsOnly := regexp.MustCompile(`(?is)<script\b[^>]*>.*?</script>|<style\b[^>]*>.*?</style>`).ReplaceAllString(htmlBody, "")
+	for _, tag := range htmlOpenTagRe.FindAllString(htmlTagsOnly, -1) {
+		if inlineStyleAttrRe.MatchString(tag) {
+			t.Fatalf("forbidden inline style attribute found in tag: %s", tag)
+		}
+		if inlineEventAttrRe.MatchString(tag) {
+			t.Fatalf("forbidden inline event handler attribute found in tag: %s", tag)
+		}
+	}
+
+	blocks := scriptOrStyleRe.FindAllStringSubmatch(htmlBody, -1)
+	if len(blocks) == 0 {
+		t.Fatalf("expected at least one <style> or <script> tag in HTML")
+	}
+	wantAttr := `nonce="` + nonce + `"`
+	for _, b := range blocks {
+		if !strings.Contains(b[2], wantAttr) {
+			t.Fatalf("<%s%s> missing matching CSP %s", b[1], b[2], wantAttr)
+		}
+	}
+	return nonce
+}
+
+func TestStaticAssetsZeroCDNAndZeroUnsafeDOM(t *testing.T) {
+	t.Parallel()
+	files := []string{
+		"static/login.html",
+		"static/index.html",
+		"static/styles.css",
+		"static/app.js",
+	}
+	for _, name := range files {
+		raw, err := fs.ReadFile(staticFS, name)
+		if err != nil {
+			t.Fatalf("read %s: %v", name, err)
+		}
+		content := string(raw)
+		cleaned := strings.ReplaceAll(content, "http://www.w3.org/2000/svg", "")
+		for _, forbidden := range []string{"https://", "http://", "fonts.googleapis", "cdn.", ".innerHTML", "outerHTML", ".style."} {
+			if strings.Contains(cleaned, forbidden) {
+				t.Fatalf("%s contains forbidden token %q", name, forbidden)
+			}
+		}
+	}
+}
+
+func TestUnauthenticatedLoginHTMLZeroLeakAndPerRequestNonce(t *testing.T) {
+	t.Parallel()
+	const secretBase = "/vt-panel-9f4a2c81e7b0"
+	env := newTestEnv(t, secretBase, 5, 5, true)
+
+	req1 := httptest.NewRequest(http.MethodGet, secretBase+"/", nil)
+	rec1 := httptest.NewRecorder()
+	env.srv.Handler().ServeHTTP(rec1, req1)
+	if rec1.Code != http.StatusOK {
+		t.Fatalf("unauthenticated GET status = %d, want 200", rec1.Code)
+	}
+	body1 := rec1.Body.String()
+	nonce1 := assertStrictCSPAndNoInlineViolations(t, rec1.Header(), body1)
+
+	req2 := httptest.NewRequest(http.MethodGet, secretBase+"/", nil)
+	rec2 := httptest.NewRecorder()
+	env.srv.Handler().ServeHTTP(rec2, req2)
+	nonce2 := assertStrictCSPAndNoInlineViolations(t, rec2.Header(), rec2.Body.String())
+	if nonce1 == nonce2 {
+		t.Fatalf("CSP nonce was reused across requests: %q", nonce1)
+	}
+
+	lower := strings.ToLower(body1)
+	for _, leak := range []string{
+		"vextunnel",
+		"operator console",
+		"/api/v1/system",
+		"/api/v1/users",
+		"/api/v1/sessions",
+		"/api/v1/backup",
+		"vt-boot",
+	} {
+		if strings.Contains(lower, leak) {
+			t.Fatalf("unauthenticated login HTML leaked %q", leak)
+		}
+	}
+
+	m := loginBootScriptRe.FindStringSubmatch(body1)
+	if len(m) != 2 {
+		t.Fatalf("vt-login-boot JSON script missing from login HTML")
+	}
+	var boot loginBootPayload
+	if err := json.Unmarshal([]byte(m[1]), &boot); err != nil {
+		t.Fatalf("unmarshal vt-login-boot: %v", err)
+	}
+	if boot.BasePath != secretBase {
+		t.Fatalf("login boot base_path = %q, want %q", boot.BasePath, secretBase)
+	}
+}
+
+func TestAuthenticatedSPAAndConstantBasePathRedirect(t *testing.T) {
+	t.Parallel()
+	const secretBase = "/vt-panel-9f4a2c81e7b0"
+	env := newTestEnv(t, secretBase, 5, 5, true)
+
+	// Redirect without trailing slash must ignore query open-redirect probes.
+	redirReq := httptest.NewRequest(http.MethodGet, secretBase+"?next=//evil.example", nil)
+	redirRec := httptest.NewRecorder()
+	env.srv.Handler().ServeHTTP(redirRec, redirReq)
+	if redirRec.Code != http.StatusFound {
+		t.Fatalf("GET <base_path> status = %d, want 302", redirRec.Code)
+	}
+	if loc := redirRec.Header().Get("Location"); loc != secretBase+"/" {
+		t.Fatalf("redirect Location = %q, want %q", loc, secretBase+"/")
+	}
+
+	// Authenticate and fetch full SPA.
+	loginRec := doJSONReq(t, env.srv.Handler(), http.MethodPost, secretBase+"/api/auth/login",
+		`{"username":"admin","password":"SuperSecret123!"}`, nil, "")
+	if loginRec.Code != http.StatusOK {
+		t.Fatalf("login status = %d body=%s", loginRec.Code, loginRec.Body.String())
+	}
+	var loginData struct {
+		Username  string `json:"username"`
+		CSRFToken string `json:"csrf_token"`
+	}
+	if err := json.Unmarshal(loginRec.Body.Bytes(), &loginData); err != nil {
+		t.Fatalf("decode login response: %v", err)
+	}
+	var sessCookie *http.Cookie
+	for _, c := range loginRec.Result().Cookies() {
+		if c.Name == CookieName {
+			sessCookie = c
+		}
+	}
+	if sessCookie == nil {
+		t.Fatalf("missing %s cookie on login", CookieName)
+	}
+
+	appReq := httptest.NewRequest(http.MethodGet, secretBase+"/", nil)
+	appReq.AddCookie(sessCookie)
+	appRec := httptest.NewRecorder()
+	env.srv.Handler().ServeHTTP(appRec, appReq)
+	if appRec.Code != http.StatusOK {
+		t.Fatalf("authenticated GET status = %d, want 200", appRec.Code)
+	}
+	appHTML := appRec.Body.String()
+	assertStrictCSPAndNoInlineViolations(t, appRec.Header(), appHTML)
+
+	m := appBootScriptRe.FindStringSubmatch(appHTML)
+	if len(m) != 2 {
+		t.Fatalf("vt-boot JSON script missing from authenticated SPA HTML")
+	}
+	var boot appBootPayload
+	if err := json.Unmarshal([]byte(m[1]), &boot); err != nil {
+		t.Fatalf("unmarshal vt-boot: %v", err)
+	}
+	if boot.BasePath != secretBase || boot.Username != "admin" || boot.CSRFToken != loginData.CSRFToken {
+		t.Fatalf("unexpected vt-boot payload: %+v", boot)
+	}
+
+	for _, requiredID := range []string{
+		`id="view-overview"`,
+		`id="view-users"`,
+		`id="view-sessions"`,
+		`id="view-logs"`,
+		`id="view-settings"`,
+		`data-jump-status="depleting"`,
+	} {
+		if !strings.Contains(appHTML, requiredID) {
+			t.Fatalf("authenticated SPA missing %s", requiredID)
+		}
+	}
+}

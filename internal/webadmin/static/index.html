@@ -1,0 +1,666 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VexTunnel — Operator Console</title>
+<script nonce="{{.Nonce}}">
+(function () {
+  try {
+    var saved = localStorage.getItem('vt-theme') || localStorage.getItem('vextunnel-theme');
+    if (saved === 'light') {
+      document.documentElement.setAttribute('data-theme', 'light');
+    }
+  } catch (e) {}
+})();
+</script>
+<style nonce="{{.Nonce}}">
+{{.StylesCSS}}
+</style>
+</head>
+<body>
+<div class="app-layout">
+  <aside class="sidebar" aria-label="Primary navigation">
+    <div class="brand-row">
+      <span class="brand-mark" aria-hidden="true">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 2L2 7l10 5 10-5-10-5z"></path>
+          <path d="M2 17l10 5 10-5"></path>
+          <path d="M2 12l10 5 10-5"></path>
+        </svg>
+      </span>
+      <div class="brand-copy">
+        <div class="brand-name">VexTunnel</div>
+        <div class="brand-tag" id="sidebar-version">Operator Console</div>
+      </div>
+    </div>
+
+    <nav class="side-nav">
+      <button type="button" class="nav-btn is-active" data-nav="overview">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="14" width="7" height="7" rx="1"></rect><rect x="3" y="14" width="7" height="7" rx="1"></rect></svg>
+        <span>Overview</span>
+      </button>
+      <button type="button" class="nav-btn" data-nav="users">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>
+        <span>Users</span>
+        <span class="nav-badge" id="nav-users-count">0</span>
+      </button>
+      <button type="button" class="nav-btn" data-nav="sessions">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline></svg>
+        <span>Live Sessions</span>
+        <span class="nav-badge is-live" id="nav-sessions-count">0</span>
+      </button>
+      <button type="button" class="nav-btn" data-nav="logs">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="8" y1="13" x2="16" y2="13"></line><line x1="8" y1="17" x2="16" y2="17"></line></svg>
+        <span>Logs &amp; Audit</span>
+      </button>
+      <button type="button" class="nav-btn" data-nav="settings">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
+        <span>Settings &amp; Security</span>
+      </button>
+    </nav>
+
+    <div class="sidebar-foot">
+      <div class="operator-row">
+        <div class="operator-meta">
+          <span class="pulse-dot" id="poll-dot"></span>
+          <span class="operator-name" id="admin-username-label">admin</span>
+        </div>
+        <button type="button" class="icon-btn is-icon-only" id="theme-toggle-desktop" aria-label="Toggle color theme">
+          <svg class="icon-moon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>
+          <svg class="icon-sun" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"></circle><line x1="12" y1="1" x2="12" y2="3"></line><line x1="12" y1="21" x2="12" y2="23"></line><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line><line x1="1" y1="12" x2="3" y2="12"></line><line x1="21" y1="12" x2="23" y2="12"></line><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line></svg>
+        </button>
+      </div>
+      <button type="button" class="btn btn-subtle btn-block" id="logout-btn">Sign out</button>
+    </div>
+  </aside>
+
+  <header class="mobile-header">
+    <div class="brand-row">
+      <span class="brand-mark is-sm" aria-hidden="true">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2L2 7l10 5 10-5-10-5z"></path><path d="M2 17l10 5 10-5"></path><path d="M2 12l10 5 10-5"></path></svg>
+      </span>
+      <span class="brand-name">VexTunnel</span>
+    </div>
+    <div class="mobile-actions">
+      <button type="button" class="icon-btn is-icon-only" id="theme-toggle-mobile" aria-label="Toggle color theme">
+        <svg class="icon-moon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>
+        <svg class="icon-sun" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"></circle><line x1="12" y1="1" x2="12" y2="3"></line><line x1="12" y1="21" x2="12" y2="23"></line><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line><line x1="1" y1="12" x2="3" y2="12"></line><line x1="21" y1="12" x2="23" y2="12"></line><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line></svg>
+      </button>
+      <button type="button" class="icon-btn" id="logout-btn-mobile">Sign out</button>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <!-- 1. OVERVIEW VIEW -->
+    <section id="view-overview" class="view-pane">
+      <div class="page-head">
+        <div>
+          <h1 class="page-title">System Overview</h1>
+          <p class="page-sub" id="overview-host-meta">Sampling live host and tunnel telemetry...</p>
+        </div>
+        <div class="head-actions">
+          <span class="meta-pill" id="overview-uptime-pill">Uptime —</span>
+          <button type="button" class="btn btn-subtle" id="overview-refresh-btn">Refresh</button>
+        </div>
+      </div>
+
+      <div class="gauges-grid">
+        <div class="card gauge-card">
+          <div class="ring-box">
+            <svg class="ring-svg" viewBox="0 0 112 112" aria-hidden="true">
+              <circle class="ring-track" cx="56" cy="56" r="46"></circle>
+              <circle class="ring-arc" id="gauge-cpu-arc" cx="56" cy="56" r="46" transform="rotate(-90 56 56)" stroke-dasharray="289.03" stroke-dashoffset="289.03"></circle>
+            </svg>
+            <div class="ring-readout" id="gauge-cpu-pct">0%</div>
+          </div>
+          <div class="gauge-info">
+            <div class="gauge-title">CPU Load</div>
+            <div class="gauge-detail" id="gauge-cpu-sub">— cores</div>
+          </div>
+        </div>
+
+        <div class="card gauge-card">
+          <div class="ring-box">
+            <svg class="ring-svg" viewBox="0 0 112 112" aria-hidden="true">
+              <circle class="ring-track" cx="56" cy="56" r="46"></circle>
+              <circle class="ring-arc" id="gauge-ram-arc" cx="56" cy="56" r="46" transform="rotate(-90 56 56)" stroke-dasharray="289.03" stroke-dashoffset="289.03"></circle>
+            </svg>
+            <div class="ring-readout" id="gauge-ram-pct">0%</div>
+          </div>
+          <div class="gauge-info">
+            <div class="gauge-title">Memory</div>
+            <div class="gauge-detail" id="gauge-ram-sub">— / — MiB</div>
+          </div>
+        </div>
+
+        <div class="card gauge-card">
+          <div class="ring-box">
+            <svg class="ring-svg" viewBox="0 0 112 112" aria-hidden="true">
+              <circle class="ring-track" cx="56" cy="56" r="46"></circle>
+              <circle class="ring-arc" id="gauge-disk-arc" cx="56" cy="56" r="46" transform="rotate(-90 56 56)" stroke-dasharray="289.03" stroke-dashoffset="289.03"></circle>
+            </svg>
+            <div class="ring-readout" id="gauge-disk-pct">0%</div>
+          </div>
+          <div class="gauge-info">
+            <div class="gauge-title">Root Disk</div>
+            <div class="gauge-detail" id="gauge-disk-sub">— / — GiB</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="metrics-strip">
+        <div class="card metric-card">
+          <div class="metric-head">Tunnel Throughput</div>
+          <div class="metric-duo">
+            <div><span class="dir-up">↑</span> <span class="mono-num" id="ov-tun-up">0 B/s</span></div>
+            <div><span class="dir-dn">↓</span> <span class="mono-num" id="ov-tun-dn">0 B/s</span></div>
+          </div>
+          <div class="metric-foot" id="ov-total-persisted">Persisted total: 0 B</div>
+        </div>
+
+        <div class="card metric-card">
+          <div class="metric-head">Host NIC Rate</div>
+          <div class="metric-duo">
+            <div><span class="dir-up">TX</span> <span class="mono-num" id="ov-nic-tx">0 B/s</span></div>
+            <div><span class="dir-dn">RX</span> <span class="mono-num" id="ov-nic-rx">0 B/s</span></div>
+          </div>
+          <div class="metric-foot" id="ov-nic-totals">Cumulative NIC: —</div>
+        </div>
+
+        <div class="card metric-card">
+          <div class="metric-head">Live Concurrency</div>
+          <div class="metric-trio">
+            <div><strong class="mono-num" id="ov-active-devices">0</strong><span>Devices</span></div>
+            <div><strong class="mono-num" id="ov-active-tcp">0</strong><span>TCP</span></div>
+            <div><strong class="mono-num" id="ov-active-udp">0</strong><span>UDP</span></div>
+          </div>
+          <div class="metric-foot" id="ov-go-runtime">Go heap: —</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="section-head">
+          <div>
+            <h2 class="section-title">Subscriber Health</h2>
+            <div class="section-sub">Select any counter to open filtered accounts.</div>
+          </div>
+        </div>
+        <div class="health-grid">
+          <button type="button" class="health-tile" data-jump-status="">
+            <span class="health-num" id="hc-total">0</span>
+            <span class="health-lbl">Total users</span>
+          </button>
+          <button type="button" class="health-tile tone-ok" data-jump-status="active">
+            <span class="health-num" id="hc-active">0</span>
+            <span class="health-lbl">Active</span>
+          </button>
+          <button type="button" class="health-tile tone-warn" data-jump-status="depleting">
+            <span class="health-num" id="hc-depleting">0</span>
+            <span class="health-lbl">Depleting</span>
+          </button>
+          <button type="button" class="health-tile tone-danger" data-jump-status="exhausted">
+            <span class="health-num" id="hc-exhausted">0</span>
+            <span class="health-lbl">Exhausted</span>
+          </button>
+          <button type="button" class="health-tile tone-danger" data-jump-status="expired">
+            <span class="health-num" id="hc-expired">0</span>
+            <span class="health-lbl">Expired</span>
+          </button>
+          <button type="button" class="health-tile tone-muted" data-jump-status="locked">
+            <span class="health-num" id="hc-locked">0</span>
+            <span class="health-lbl">Locked</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="split-grid">
+        <div class="card">
+          <div class="section-head">
+            <h2 class="section-title">Ingress Listeners</h2>
+          </div>
+          <div id="ov-listeners-list" class="badge-wrap"></div>
+        </div>
+        <div class="card">
+          <div class="section-head">
+            <h2 class="section-title">VLESS &amp; Daemon Runtime</h2>
+          </div>
+          <div id="ov-vless-badges" class="badge-wrap"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. USERS VIEW -->
+    <section id="view-users" class="view-pane is-hidden">
+      <div class="page-head">
+        <div>
+          <h1 class="page-title">Users</h1>
+          <p class="page-sub"><span id="users-total-label">0</span> accounts matched</p>
+        </div>
+        <div class="head-actions">
+          <button type="button" class="btn btn-subtle" id="users-refresh-btn">Refresh</button>
+          <button type="button" class="btn btn-primary" id="open-create-user-btn">Create user</button>
+        </div>
+      </div>
+
+      <div class="card toolbar-card">
+        <div class="toolbar-top">
+          <input type="search" id="users-search-input" class="input search-input" placeholder="Search username, group, note, UUID, or last IP..." autocomplete="off">
+          <select id="users-group-select" class="input group-select" aria-label="Filter by group">
+            <option value="">All groups</option>
+          </select>
+        </div>
+        <div class="chip-bar" id="users-status-chips" role="group" aria-label="Filter by status">
+          <button type="button" class="chip is-active" data-user-status="">All</button>
+          <button type="button" class="chip" data-user-status="active">Active</button>
+          <button type="button" class="chip chip-warn" data-user-status="depleting">Depleting</button>
+          <button type="button" class="chip" data-user-status="exhausted">Exhausted</button>
+          <button type="button" class="chip" data-user-status="expired">Expired</button>
+          <button type="button" class="chip" data-user-status="locked">Locked</button>
+        </div>
+        <div class="chip-bar" id="users-proto-chips" role="group" aria-label="Filter by protocol">
+          <button type="button" class="chip is-active" data-user-proto="">All protocols</button>
+          <button type="button" class="chip" data-user-proto="ssh">SSH</button>
+          <button type="button" class="chip" data-user-proto="vless_tcp">VLESS-TCP</button>
+          <button type="button" class="chip" data-user-proto="vless_ws">VLESS-WS</button>
+        </div>
+      </div>
+
+      <div class="card table-card">
+        <div id="users-table-wrap" class="table-scroll"></div>
+        <div class="pager-bar">
+          <span class="pager-info" id="users-page-info">Showing 0–0 of 0</span>
+          <div class="pager-btns">
+            <button type="button" class="btn btn-subtle btn-sm" id="users-prev-btn">Previous</button>
+            <button type="button" class="btn btn-subtle btn-sm" id="users-next-btn">Next</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. LIVE SESSIONS VIEW -->
+    <section id="view-sessions" class="view-pane is-hidden">
+      <div class="page-head">
+        <div>
+          <h1 class="page-title">Live Sessions</h1>
+          <p class="page-sub">Auto-updates every 3 seconds while visible.</p>
+        </div>
+        <div class="head-actions">
+          <button type="button" class="btn btn-subtle" id="sessions-refresh-btn">Refresh</button>
+        </div>
+      </div>
+
+      <div class="card toolbar-card">
+        <div class="toolbar-top">
+          <input type="search" id="sessions-filter-input" class="input search-input" placeholder="Filter by username or client IP..." autocomplete="off">
+        </div>
+        <div class="chip-bar" id="sessions-proto-chips" role="group" aria-label="Filter sessions by protocol">
+          <button type="button" class="chip is-active" data-sess-proto="">All</button>
+          <button type="button" class="chip" data-sess-proto="ssh">SSH</button>
+          <button type="button" class="chip" data-sess-proto="vless_tcp">VLESS-TCP</button>
+          <button type="button" class="chip" data-sess-proto="vless_ws">VLESS-WS</button>
+        </div>
+      </div>
+
+      <div class="card table-card">
+        <div id="sessions-table-wrap" class="table-scroll"></div>
+      </div>
+    </section>
+
+    <!-- 4. LOGS & AUDIT VIEW -->
+    <section id="view-logs" class="view-pane is-hidden">
+      <div class="page-head">
+        <div>
+          <h1 class="page-title">Logs &amp; Audit</h1>
+          <p class="page-sub">In-memory daemon ring buffer and persistent SQLite audit trail.</p>
+        </div>
+        <div class="head-actions">
+          <button type="button" class="btn btn-subtle" id="logs-refresh-btn">Refresh</button>
+          <button type="button" class="btn btn-primary" id="create-backup-btn">Create SQLite backup</button>
+        </div>
+      </div>
+
+      <div class="subtab-bar">
+        <button type="button" class="subtab-btn is-active" data-log-tab="daemon">Daemon Logs</button>
+        <button type="button" class="subtab-btn" data-log-tab="audit">Audit Logs</button>
+      </div>
+
+      <div id="panel-logs-daemon">
+        <div class="card toolbar-card">
+          <div class="toolbar-top">
+            <input type="search" id="daemon-logs-search" class="input search-input" placeholder="Search log message or attributes..." autocomplete="off">
+          </div>
+          <div class="chip-bar" id="daemon-level-chips">
+            <button type="button" class="chip is-active" data-log-level="">ALL</button>
+            <button type="button" class="chip" data-log-level="INFO">INFO</button>
+            <button type="button" class="chip chip-warn" data-log-level="WARN">WARN</button>
+            <button type="button" class="chip chip-danger" data-log-level="ERROR">ERROR</button>
+          </div>
+        </div>
+        <div class="card log-card">
+          <div id="daemon-logs-list" class="log-stream"></div>
+        </div>
+      </div>
+
+      <div id="panel-logs-audit" class="is-hidden">
+        <div class="card toolbar-card">
+          <div class="toolbar-top">
+            <input type="search" id="audit-user-input" class="input" placeholder="Filter by exact username (optional)..." autocomplete="off">
+            <input type="search" id="audit-search-input" class="input search-input" placeholder="Search event, IP, or detail..." autocomplete="off">
+            <button type="button" class="btn btn-subtle" id="audit-apply-btn">Filter</button>
+          </div>
+        </div>
+        <div class="card table-card">
+          <div id="audit-table-wrap" class="table-scroll"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5. SETTINGS & SECURITY VIEW -->
+    <section id="view-settings" class="view-pane is-hidden">
+      <div class="page-head">
+        <div>
+          <h1 class="page-title">Settings &amp; Security</h1>
+          <p class="page-sub">Operator credentials, active browser sessions, and subscription branding.</p>
+        </div>
+      </div>
+
+      <div class="split-grid">
+        <div class="card">
+          <div class="section-head">
+            <div>
+              <h2 class="section-title">Change Operator Password</h2>
+              <div class="section-sub">Minimum 10 characters. Signs out all other browser sessions automatically.</div>
+            </div>
+          </div>
+          <form id="password-form" class="stack-form" novalidate>
+            <div class="form-row">
+              <label class="form-label" for="pw-current">Current password</label>
+              <input class="input" id="pw-current" type="password" autocomplete="current-password" required>
+            </div>
+            <div class="form-row">
+              <label class="form-label" for="pw-new">New password</label>
+              <input class="input" id="pw-new" type="password" autocomplete="new-password" required>
+            </div>
+            <div class="form-row">
+              <label class="form-label" for="pw-confirm">Confirm new password</label>
+              <input class="input" id="pw-confirm" type="password" autocomplete="new-password" required>
+            </div>
+            <div class="form-actions">
+              <button type="submit" class="btn btn-primary" id="pw-save-btn">Update password</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="card">
+          <div class="section-head">
+            <div>
+              <h2 class="section-title">Runtime Portal Branding</h2>
+              <div class="section-sub">Applies immediately to client <code>/sub/</code> pages without restarting the daemon.</div>
+            </div>
+          </div>
+          <form id="portal-branding-form" class="stack-form" novalidate>
+            <div class="form-row">
+              <label class="form-label" for="portal-title-input">Portal title override (max 64 chars)</label>
+              <input class="input" id="portal-title-input" type="text" maxlength="64" placeholder="Leave blank to use config default">
+              <div class="field-hint" id="portal-default-hint">Config default: VexTunnel</div>
+            </div>
+            <div class="form-row">
+              <label class="form-label" for="portal-notice-input">Announcement banner (max 280 chars)</label>
+              <textarea class="input textarea" id="portal-notice-input" rows="3" maxlength="280" placeholder="Optional status or maintenance notice shown on subscriber pages"></textarea>
+            </div>
+            <div class="form-actions">
+              <button type="submit" class="btn btn-primary" id="portal-save-btn">Save branding</button>
+            </div>
+          </form>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="section-head">
+          <div>
+            <h2 class="section-title">Active Browser Sessions</h2>
+            <div class="section-sub">Cookie tokens are stored hashed with SHA-256 in SQLite.</div>
+          </div>
+          <div class="head-actions">
+            <button type="button" class="btn btn-subtle btn-sm" id="sessions-auth-refresh-btn">Refresh</button>
+            <button type="button" class="btn btn-danger btn-sm" id="revoke-other-sessions-btn">Revoke all others</button>
+          </div>
+        </div>
+        <div id="admin-sessions-wrap" class="table-scroll"></div>
+      </div>
+
+      <div class="card callout-card">
+        <h2 class="section-title">Privilege &amp; OS Security Boundary</h2>
+        <p class="callout-copy">
+          The VexTunnel daemon runs unprivileged with zero shell execution (<code>os/exec</code> disabled by architecture).
+          To change listener ports, issue or renew Let's Encrypt TLS certificates, configure Cloudflare Zero Trust, or tune BBR/CAKE, firewall, and Fail2ban rules, run
+          <code>sudo vextunnel cli</code> on the host and open <strong>Option 15 (Domain, SSL &amp; Access Setup)</strong> or <strong>Option 14 (System Ops)</strong>.
+        </p>
+      </div>
+    </section>
+  </main>
+
+  <nav class="bottom-nav" aria-label="Mobile navigation">
+    <button type="button" class="bnav-btn is-active" data-nav="overview">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="14" width="7" height="7" rx="1"></rect><rect x="3" y="14" width="7" height="7" rx="1"></rect></svg>
+      <span>Overview</span>
+    </button>
+    <button type="button" class="bnav-btn" data-nav="users">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle></svg>
+      <span>Users</span>
+    </button>
+    <button type="button" class="bnav-btn" data-nav="sessions">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline></svg>
+      <span>Sessions</span>
+    </button>
+    <button type="button" class="bnav-btn" data-nav="logs">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg>
+      <span>Logs</span>
+    </button>
+    <button type="button" class="bnav-btn" data-nav="settings">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4"></path></svg>
+      <span>Settings</span>
+    </button>
+  </nav>
+</div>
+
+<!-- MODALS -->
+<div id="modal-backdrop" class="modal-backdrop is-hidden" role="dialog" aria-modal="true">
+  <!-- Quick-Create User Modal -->
+  <div id="modal-create-user" class="modal-box is-hidden">
+    <div class="modal-head">
+      <h2 class="modal-title">Create Subscriber</h2>
+      <button type="button" class="icon-btn is-icon-only" data-close-modal="1" aria-label="Close">✕</button>
+    </div>
+    <form id="create-user-form" class="stack-form" novalidate>
+      <div class="form-row">
+        <span class="form-label">Protocol preset</span>
+        <div class="preset-grid">
+          <button type="button" class="preset-btn is-active" data-create-preset="vless">VLESS Only</button>
+          <button type="button" class="preset-btn" data-create-preset="ssh">SSH Only</button>
+          <button type="button" class="preset-btn" data-create-preset="combo">Combo SSH+VLESS</button>
+        </div>
+        <div class="check-row">
+          <label class="check-item"><input type="checkbox" id="cu-proto-ssh"> <span>SSH</span></label>
+          <label class="check-item"><input type="checkbox" id="cu-proto-vtcp" checked> <span>VLESS-TCP</span></label>
+          <label class="check-item"><input type="checkbox" id="cu-proto-vws" checked> <span>VLESS-WS</span></label>
+        </div>
+      </div>
+
+      <div class="two-col">
+        <div class="form-row">
+          <label class="form-label" for="cu-username">Username</label>
+          <input class="input" id="cu-username" type="text" placeholder="e.g. alice01" autocapitalize="none" spellcheck="false" required>
+        </div>
+        <div class="form-row">
+          <label class="form-label" for="cu-group">Group (optional)</label>
+          <input class="input" id="cu-group" type="text" placeholder="e.g. vip-sg">
+        </div>
+      </div>
+
+      <div class="form-row is-hidden" id="cu-password-wrap">
+        <label class="form-label" for="cu-password">SSH Password</label>
+        <div class="inline-field">
+          <input class="input mono-input" id="cu-password" type="text" autocomplete="off" spellcheck="false">
+          <button type="button" class="btn btn-subtle" id="cu-gen-pass-btn">Generate</button>
+        </div>
+      </div>
+
+      <div class="two-col">
+        <div class="form-row">
+          <label class="form-label" for="cu-quota-gb">Traffic quota (GiB, 0 = Unlimited)</label>
+          <input class="input" id="cu-quota-gb" type="number" min="0" step="0.5" value="50">
+          <div class="quick-picks">
+            <button type="button" class="pick-chip" data-cu-quota="10">10 GB</button>
+            <button type="button" class="pick-chip is-active" data-cu-quota="50">50 GB</button>
+            <button type="button" class="pick-chip" data-cu-quota="100">100 GB</button>
+            <button type="button" class="pick-chip" data-cu-quota="0">Unlimited</button>
+          </div>
+        </div>
+        <div class="form-row">
+          <label class="form-label" for="cu-max-devices">Max concurrent devices</label>
+          <input class="input" id="cu-max-devices" type="number" min="1" max="100" value="2" required>
+        </div>
+      </div>
+
+      <div class="two-col">
+        <div class="form-row">
+          <label class="form-label" for="cu-expiry-days">Validity days (0 = Never)</label>
+          <input class="input" id="cu-expiry-days" type="number" min="0" max="3650" value="30">
+          <div class="quick-picks">
+            <button type="button" class="pick-chip" data-cu-days="7">7d</button>
+            <button type="button" class="pick-chip" data-cu-days="14">14d</button>
+            <button type="button" class="pick-chip is-active" data-cu-days="30">30d</button>
+            <button type="button" class="pick-chip" data-cu-days="60">60d</button>
+            <button type="button" class="pick-chip" data-cu-days="0">Never</button>
+          </div>
+        </div>
+        <div class="form-row">
+          <span class="form-label">Activation timing</span>
+          <label class="check-item check-box-card">
+            <input type="checkbox" id="cu-first-use" checked>
+            <span>Start countdown on first connection</span>
+          </label>
+        </div>
+      </div>
+
+      <div class="form-row">
+        <label class="form-label" for="cu-note">Note (optional)</label>
+        <input class="input" id="cu-note" type="text" maxlength="200" placeholder="Order reference or contact handle">
+      </div>
+
+      <div class="modal-foot">
+        <button type="button" class="btn btn-subtle" data-close-modal="1">Cancel</button>
+        <button type="submit" class="btn btn-primary" id="cu-submit-btn">Create user</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- Edit User Modal -->
+  <div id="modal-edit-user" class="modal-box is-hidden">
+    <div class="modal-head">
+      <h2 class="modal-title" id="eu-title">Edit User</h2>
+      <button type="button" class="icon-btn is-icon-only" data-close-modal="1" aria-label="Close">✕</button>
+    </div>
+    <form id="edit-user-form" class="stack-form" novalidate>
+      <input type="hidden" id="eu-username">
+      <div class="form-row">
+        <span class="form-label">Allowed protocols</span>
+        <div class="check-row">
+          <label class="check-item"><input type="checkbox" id="eu-proto-ssh"> <span>SSH</span></label>
+          <label class="check-item"><input type="checkbox" id="eu-proto-vtcp"> <span>VLESS-TCP</span></label>
+          <label class="check-item"><input type="checkbox" id="eu-proto-vws"> <span>VLESS-WS</span></label>
+        </div>
+      </div>
+
+      <div class="two-col">
+        <div class="form-row">
+          <label class="form-label" for="eu-password">New SSH password (leave blank to keep)</label>
+          <div class="inline-field">
+            <input class="input mono-input" id="eu-password" type="text" autocomplete="off" placeholder="Unchanged">
+            <button type="button" class="btn btn-subtle" id="eu-gen-pass-btn">Generate</button>
+          </div>
+        </div>
+        <div class="form-row">
+          <label class="form-label" for="eu-group">Group</label>
+          <input class="input" id="eu-group" type="text">
+        </div>
+      </div>
+
+      <div class="two-col">
+        <div class="form-row">
+          <label class="form-label" for="eu-quota-gb">Traffic quota (GiB, 0 = Unlimited)</label>
+          <input class="input" id="eu-quota-gb" type="number" min="0" step="0.5">
+          <div class="quick-picks">
+            <button type="button" class="pick-chip" data-eu-quota="10">10 GB</button>
+            <button type="button" class="pick-chip" data-eu-quota="50">50 GB</button>
+            <button type="button" class="pick-chip" data-eu-quota="100">100 GB</button>
+            <button type="button" class="pick-chip" data-eu-quota="0">Unlimited</button>
+          </div>
+        </div>
+        <div class="form-row">
+          <label class="form-label" for="eu-max-devices">Max devices</label>
+          <input class="input" id="eu-max-devices" type="number" min="1" max="100" required>
+        </div>
+      </div>
+
+      <div class="two-col">
+        <div class="form-row">
+          <label class="form-label" for="eu-expiry-days">Set validity days from now / 1st-use</label>
+          <input class="input" id="eu-expiry-days" type="number" min="0" max="3650" placeholder="Leave blank to keep">
+        </div>
+        <div class="form-row">
+          <span class="form-label">Account flags</span>
+          <label class="check-item"><input type="checkbox" id="eu-first-use"> <span>Start on first use</span></label>
+          <label class="check-item"><input type="checkbox" id="eu-clear-expiry"> <span>Clear fixed expiry</span></label>
+          <label class="check-item"><input type="checkbox" id="eu-locked"> <span>Lock account</span></label>
+        </div>
+      </div>
+
+      <div class="form-row">
+        <label class="form-label" for="eu-note">Note</label>
+        <input class="input" id="eu-note" type="text" maxlength="200">
+      </div>
+
+      <div class="modal-foot">
+        <button type="button" class="btn btn-subtle" data-close-modal="1">Cancel</button>
+        <button type="submit" class="btn btn-primary" id="eu-submit-btn">Save changes</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- Instant Share & QR Modal -->
+  <div id="modal-user-qr" class="modal-box modal-wide is-hidden">
+    <div class="modal-head">
+      <h2 class="modal-title" id="qr-modal-title">Share &amp; QR Links</h2>
+      <button type="button" class="icon-btn is-icon-only" data-close-modal="1" aria-label="Close">✕</button>
+    </div>
+    <div id="qr-modal-body" class="qr-modal-content"></div>
+    <div class="modal-foot">
+      <button type="button" class="btn btn-primary" data-close-modal="1">Done</button>
+    </div>
+  </div>
+
+  <!-- Confirm Modal -->
+  <div id="modal-confirm" class="modal-box modal-sm is-hidden">
+    <div class="modal-head">
+      <h2 class="modal-title" id="confirm-title">Confirm Action</h2>
+      <button type="button" class="icon-btn is-icon-only" data-close-modal="1" aria-label="Close">✕</button>
+    </div>
+    <p class="confirm-msg" id="confirm-message"></p>
+    <div class="modal-foot">
+      <button type="button" class="btn btn-subtle" data-close-modal="1">Cancel</button>
+      <button type="button" class="btn btn-danger" id="confirm-accept-btn">Confirm</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast-box" class="toast is-hidden" role="status" aria-live="polite"></div>
+
+<script id="vt-boot" type="application/json" nonce="{{.Nonce}}">{{.BootJSON}}</script>
+<script nonce="{{.Nonce}}">
+{{.AppJS}}
+</script>
+</body>
+</html>

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/VoxelVoid-0/vextunnel/internal/config"
+	"github.com/VoxelVoid-0/vextunnel/internal/webadmin"
 )
 
 const portalSilent404WriteTimeout = 2 * time.Second
@@ -78,6 +79,26 @@ func (s *Server) dispatchHTTPOrUpgrade(ctx context.Context, al activeListener, b
 
 	if pre.isHTTP && pre.method == http.MethodGet && pre.hasUpgradeWS && matchesVLESSWSPath(pre.target, s.opts.VLESSWSPath) && s.canServeVLESSWS(al, isTLS) {
 		s.handleVLESSWSUpgrade(ctx, bc, pre, meta, cfPeer)
+		return
+	}
+
+	if isTLS && s.opts.WebAdminHandler != nil && s.opts.WebAdminBasePath != "" &&
+		pre.isHTTP && !pre.hasUpgrade && !pre.hasExpect100 &&
+		matchesWebAdminTarget(pre.target, s.opts.WebAdminBasePath) {
+		if !isAllowedWebAdminMethod(pre.method) {
+			writeSilent404(bc, false)
+			return
+		}
+		if cfPeer {
+			realIP, _ := s.opts.CFMatcher.ExtractClientIP(meta.RemoteAddr, pre.cfConnectingIP)
+			releaseIP, ok := s.acquireRealIPSlot(realIP, meta.RemoteAddr)
+			if !ok {
+				return
+			}
+			defer releaseIP()
+		}
+		_ = bc.SetReadDeadline(time.Time{})
+		s.serveSingleHTTPConn(webadmin.WithIngressTLS(ctx), &prefixConn{Conn: bc, prefix: raw}, s.opts.WebAdminHandler, 30*time.Second)
 		return
 	}
 
@@ -165,6 +186,38 @@ func isPortalSubTarget(target string) bool {
 	return strings.HasPrefix(path.Clean(u.Path), "/sub/")
 }
 
+func matchesWebAdminTarget(target, basePath string) bool {
+	base := strings.TrimRight(strings.TrimSpace(basePath), "/")
+	if base == "" || !strings.HasPrefix(base, "/") {
+		return false
+	}
+	if !strings.HasPrefix(target, "/") || strings.Contains(target, "\\") {
+		return false
+	}
+	lowerTarget := strings.ToLower(target)
+	if strings.Contains(lowerTarget, "%2f") || strings.Contains(lowerTarget, "%5c") {
+		return false
+	}
+	u, err := url.ParseRequestURI(target)
+	if err != nil || !strings.HasPrefix(u.Path, "/") || strings.Contains(u.Path, "\\") || strings.Contains(u.Path, "//") {
+		return false
+	}
+	trimmed := strings.TrimRight(u.Path, "/")
+	if trimmed == "" || path.Clean(u.Path) != trimmed {
+		return false
+	}
+	return u.Path == base || strings.HasPrefix(u.Path, base+"/")
+}
+
+func isAllowedWebAdminMethod(method string) bool {
+	switch method {
+	case http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
+		return true
+	default:
+		return false
+	}
+}
+
 func writeSilent404(conn net.Conn, headOnly bool) {
 	_ = conn.SetWriteDeadline(time.Now().Add(portalSilent404WriteTimeout))
 	hdr := "HTTP/1.1 404 Not Found\r\n" +
@@ -215,6 +268,10 @@ func (l *singleConnListener) Close() error   { return nil }
 func (l *singleConnListener) Addr() net.Addr { return l.addr }
 
 func (s *Server) serveSinglePortalConn(ctx context.Context, conn net.Conn) {
+	s.serveSingleHTTPConn(ctx, conn, s.opts.PortalHandler, 15*time.Second)
+}
+
+func (s *Server) serveSingleHTTPConn(ctx context.Context, conn net.Conn, handler http.Handler, writeTimeout time.Duration) {
 	done := make(chan struct{})
 	tc := &trackingConn{Conn: conn, done: done}
 	ln := &singleConnListener{
@@ -225,10 +282,10 @@ func (s *Server) serveSinglePortalConn(ctx context.Context, conn net.Conn) {
 	}
 
 	httpSrv := &http.Server{
-		Handler:           s.opts.PortalHandler,
+		Handler:           handler,
 		ReadHeaderTimeout: s.opts.PreAuthTimeout,
-		ReadTimeout:       10 * time.Second,
-		WriteTimeout:      15 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      writeTimeout,
 		MaxHeaderBytes:    DefaultMaxHeaderBytes,
 		ErrorLog:          log.New(io.Discard, "", 0),
 		BaseContext: func(net.Listener) context.Context {
