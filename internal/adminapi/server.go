@@ -20,6 +20,7 @@ import (
 	"github.com/VoxelVoid-0/vextunnel/internal/config"
 	"github.com/VoxelVoid-0/vextunnel/internal/notify"
 	"github.com/VoxelVoid-0/vextunnel/internal/store"
+	"github.com/VoxelVoid-0/vextunnel/internal/telemetry"
 )
 
 const (
@@ -44,6 +45,9 @@ type Options struct {
 	Notifier   *notify.Dispatcher
 	LogBuffer  *LogBuffer
 	Portal     config.PortalConfig
+	VLESS      config.VLESSConfig
+	Listeners  []config.ListenerConfig
+	Telemetry  *telemetry.Collector
 	Logger     *slog.Logger
 }
 
@@ -75,6 +79,9 @@ func New(opts Options) (*Server, error) {
 	}
 	if strings.TrimSpace(opts.Version) == "" {
 		opts.Version = "dev"
+	}
+	if opts.Telemetry == nil {
+		opts.Telemetry = telemetry.NewCollector()
 	}
 	logger := opts.Logger
 	if logger == nil {
@@ -226,6 +233,7 @@ func (s *Server) Shutdown(ctx context.Context) error {
 
 func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/health", s.handleHealth)
+	mux.HandleFunc("GET /v1/system", s.handleSystem)
 	mux.HandleFunc("GET /v1/users", s.handleListUsers)
 	mux.HandleFunc("POST /v1/users", s.handleCreateUser)
 	mux.HandleFunc("GET /v1/users/{name}", s.handleGetUser)
@@ -234,7 +242,10 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /v1/users/{name}", s.handleDeleteUser)
 	mux.HandleFunc("POST /v1/users/{name}/kick", s.handleKickUser)
 	mux.HandleFunc("POST /v1/users/{name}/reset-quota", s.handleResetQuota)
+	mux.HandleFunc("POST /v1/users/{name}/rotate-token", s.handleRotateToken)
+	mux.HandleFunc("POST /v1/users/{name}/rotate-uuid", s.handleRotateUUID)
 	mux.HandleFunc("GET /v1/sessions", s.handleListSessions)
+	mux.HandleFunc("DELETE /v1/sessions/{id}", s.handleKickSession)
 	mux.HandleFunc("GET /v1/usage/daily", s.handleDailyUsage)
 	mux.HandleFunc("GET /v1/audit", s.handleListAudit)
 	mux.HandleFunc("GET /v1/logs", s.handleListLogs)

@@ -735,6 +735,139 @@ body {
   min-width: 0;
 }
 
+/* Protocol Sub-Tabs & VLESS Cards */
+.proto-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px;
+  border-radius: 11px;
+  background: var(--surface-well);
+  border: 1px solid var(--border);
+  margin-bottom: 18px;
+}
+
+.proto-tab-btn {
+  padding: 7px 14px;
+  border-radius: 8px;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.proto-tab-btn:hover {
+  color: var(--ink);
+}
+
+.proto-tab-btn.is-active {
+  background: var(--accent-soft);
+  color: var(--accent-bright);
+}
+
+.proto-tab-btn:focus-visible {
+  outline: 2px solid var(--accent-bright);
+  outline-offset: 2px;
+}
+
+.vless-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.vless-card {
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: var(--surface-well);
+  border: 1px solid var(--border);
+}
+
+.vless-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.vless-card-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.875rem;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.vless-uri-preview {
+  margin-top: 10px;
+  padding: 9px 11px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-family: var(--mono);
+  font-size: 0.76rem;
+  line-height: 1.45;
+  color: var(--ink-secondary);
+  word-break: break-all;
+}
+
+.qr-drawer {
+  margin-top: 14px;
+  padding: 16px;
+  border-radius: 11px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.qr-drawer.is-hidden {
+  display: none;
+}
+
+.qr-svg {
+  width: 216px;
+  height: 216px;
+  max-width: 100%;
+  border-radius: 10px;
+  display: block;
+}
+
+.qr-caption {
+  font-size: 0.75rem;
+  color: var(--muted);
+  text-align: center;
+}
+
+.tip-box {
+  margin-top: 16px;
+  padding: 12px 14px;
+  border-radius: 11px;
+  background: var(--accent-soft);
+  border: 1px solid rgba(34, 211, 238, 0.25);
+  font-size: 0.8125rem;
+  color: var(--ink-secondary);
+  line-height: 1.5;
+}
+
+.tip-box strong {
+  color: var(--ink);
+}
+
+.tip-box code {
+  font-family: var(--mono);
+  font-size: 0.78rem;
+  color: var(--accent-bright);
+}
+
 /* Apps Tab */
 .apps-grid {
   display: grid;
@@ -1104,139 +1237,311 @@ body {
       data-active-mode="{{.ActiveEndpoint.Mode}}"
       data-active-port="{{.ActiveEndpoint.Port}}"
       data-active-tls="{{if .ActiveEndpoint.TLS}}1{{else}}0{{end}}">
-      <div class="section-block">
-        <div class="section-head">
-          <div>
-            <h2 class="section-title">Server Details</h2>
-            <span id="cfg-proto" class="section-desc">{{.ActiveEndpoint.Protocol}}</span>
+      {{if .IsCombo}}
+      <div class="proto-tabs" role="group" aria-label="Protocol switcher">
+        <button type="button" class="proto-tab-btn is-active" data-proto-group="configs" data-proto="vless">VLESS</button>
+        <button type="button" class="proto-tab-btn" data-proto-group="configs" data-proto="ssh">SSH-WS</button>
+      </div>
+      {{end}}
+
+      {{if .HasVLESS}}
+      <div id="configs-proto-vless" data-proto-panel="configs-vless">
+        <div class="section-block">
+          <div class="section-head">
+            <div>
+              <h2 class="section-title">Auto-Import Subscription URL</h2>
+              <span class="section-desc">Paste into v2rayNG, Hiddify, or Shadowrocket</span>
+            </div>
+            <button type="button" class="copy-btn is-primary" data-copy-target="vless-sub-link-val">Copy Subscription URL</button>
           </div>
-          <div class="section-actions">
-            <button id="copy-all-btn" type="button" class="copy-btn is-primary">Copy All</button>
+          <div class="sublink-row">
+            <span id="vless-sub-link-val" class="sublink-text">{{.SubPath}}</span>
           </div>
         </div>
-        {{if .HasMultipleEndpoints}}
-        <div class="endpoint-bar" role="group" aria-label="Connection endpoints">
-          {{range $i, $ep := .Endpoints}}
-          <button type="button" class="endpoint-pill{{if eq $i 0}} is-active{{end}}"
-            data-ep-mode="{{$ep.Mode}}"
-            data-ep-port="{{$ep.Port}}"
-            data-ep-tls="{{if $ep.TLS}}1{{else}}0{{end}}"
-            data-ep-label="{{$ep.Label}}"
-            data-ep-protocol="{{$ep.Protocol}}">{{$ep.Label}}</button>
-          {{end}}
+
+        <div class="section-block">
+          <div class="section-head">
+            <div>
+              <h2 class="section-title">VLESS Connection Profiles</h2>
+              <span class="section-desc">One-tap URI copy or scan QR code</span>
+            </div>
+          </div>
+          <div class="vless-list">
+            {{range $i, $link := .VLESSLinks}}
+            <div class="vless-card">
+              <div class="vless-card-head">
+                <div class="vless-card-title">
+                  <span class="tls-badge{{if not $link.TLS}} is-plain{{end}}">{{if $link.TLS}}TLS{{else}}Plain{{end}}</span>
+                  <span>{{$link.Label}}</span>
+                </div>
+                <div class="section-actions">
+                  <button type="button" class="copy-btn is-primary" data-copy-target="vless-uri-{{$i}}">Copy URI</button>
+                  {{if $link.QRSvg}}
+                  <button type="button" class="copy-btn" data-qr-toggle="vless-qr-{{$i}}" aria-expanded="false">Show QR</button>
+                  {{end}}
+                </div>
+              </div>
+              <div id="vless-uri-{{$i}}" class="vless-uri-preview">{{$link.URI}}</div>
+              {{if $link.QRSvg}}
+              <div id="vless-qr-{{$i}}" class="qr-drawer is-hidden">
+                {{$link.QRSvg}}
+                <span class="qr-caption">Scan with v2rayNG, Hiddify, or Shadowrocket</span>
+              </div>
+              {{end}}
+            </div>
+            {{end}}
+          </div>
         </div>
-        {{end}}
-        <div class="details-grid">
-          <div class="detail-item">
-            <div class="detail-info">
-              <div class="detail-label">Host</div>
-              <div id="cfg-host" class="detail-val">{{.PublicHost}}</div>
-            </div>
-            <button type="button" class="copy-btn" data-copy-target="cfg-host">Copy</button>
+
+        <div class="section-block">
+          <div class="section-head">
+            <h2 class="section-title">Manual VLESS Parameters</h2>
+            <span class="section-desc">Fingerprint: chrome · ALPN: http/1.1</span>
           </div>
-          <div class="detail-item">
-            <div class="detail-info">
-              <div class="detail-label">Port</div>
-              <div id="cfg-port" class="detail-val">{{.ActiveEndpoint.Port}}</div>
+          <div class="details-grid">
+            <div class="detail-item">
+              <div class="detail-info">
+                <div class="detail-label">UUID</div>
+                <div id="vless-uuid-val" class="detail-val">{{.VLESSUUID}}</div>
+              </div>
+              <button type="button" class="copy-btn" data-copy-target="vless-uuid-val">Copy</button>
             </div>
-            <button type="button" class="copy-btn" data-copy-target="cfg-port">Copy</button>
-          </div>
-          <div class="detail-item">
-            <div class="detail-info">
-              <div class="detail-label">TLS / SNI</div>
-              <div class="detail-val">
-                <span id="cfg-tls-badge" class="tls-badge{{if not .ActiveEndpoint.TLS}} is-plain{{end}}">{{if .ActiveEndpoint.TLS}}SSL/TLS{{else}}None{{end}}</span>
-                <span id="cfg-sni">{{if .ActiveEndpoint.TLS}}{{.ActiveEndpoint.SNI}}{{else}}Plain HTTP / Direct{{end}}</span>
+            <div class="detail-item">
+              <div class="detail-info">
+                <div class="detail-label">WebSocket Path</div>
+                <div id="vless-path-val" class="detail-val">{{.VLESSPath}}?ed=2048</div>
+              </div>
+              <button type="button" class="copy-btn" data-copy-target="vless-path-val">Copy</button>
+            </div>
+            <div class="detail-item">
+              <div class="detail-info">
+                <div class="detail-label">SNI / Host</div>
+                <div id="vless-sni-val" class="detail-val">{{if .VLESSIsIP}}Custom / Bug Host (IP-Only){{else}}{{.VLESSSNI}}{{end}}</div>
+              </div>
+              {{if not .VLESSIsIP}}
+              <button type="button" class="copy-btn" data-copy-target="vless-sni-val">Copy</button>
+              {{end}}
+            </div>
+            <div class="detail-item">
+              <div class="detail-info">
+                <div class="detail-label">uTLS Fingerprint / ALPN</div>
+                <div class="detail-val">chrome · http/1.1</div>
               </div>
             </div>
-            <button id="copy-sni-btn" type="button" class="copy-btn{{if not .ActiveEndpoint.TLS}} is-hidden{{end}}" data-copy-target="cfg-sni">Copy SNI</button>
           </div>
-          <div class="detail-item">
-            <div class="detail-info">
-              <div class="detail-label">Username</div>
-              <div id="cfg-user" class="detail-val">{{.Username}}</div>
-            </div>
-            <button type="button" class="copy-btn" data-copy-target="cfg-user">Copy</button>
+          <div class="tip-box">
+            <strong>Custom ISP Bug-Host / SNI Tip:</strong> If your mobile carrier requires a zero-rated SNI or Host header, override the imported profile's <code>SNI</code> / <code>Request Host</code> to your carrier bug host and enable <code>allowInsecure</code> only for direct VPS IP connections.
           </div>
-          <div class="detail-item">
-            <div class="detail-info">
-              <div class="detail-label">Password</div>
-              <div class="detail-val is-muted">Provided separately by your admin</div>
+        </div>
+      </div>
+      {{end}}
+
+      {{if .HasSSH}}
+      <div id="configs-proto-ssh" data-proto-panel="configs-ssh"{{if .IsCombo}} class="is-hidden"{{end}}>
+        <div class="section-block">
+          <div class="section-head">
+            <div>
+              <h2 class="section-title">Server Details</h2>
+              <span id="cfg-proto" class="section-desc">{{.ActiveEndpoint.Protocol}}</span>
+            </div>
+            <div class="section-actions">
+              <button id="copy-all-btn" type="button" class="copy-btn is-primary">Copy All</button>
             </div>
           </div>
-          {{if .UDPGWEnabled}}
-          <div class="detail-item">
-            <div class="detail-info">
-              <div class="detail-label">UDPGW (BadVPN)</div>
-              <div id="cfg-udpgw" class="detail-val">127.0.0.1:{{.UDPGWPort}}</div>
-            </div>
-            <button type="button" class="copy-btn" data-copy-target="cfg-udpgw">Copy</button>
+          {{if .HasMultipleEndpoints}}
+          <div class="endpoint-bar" role="group" aria-label="Connection endpoints">
+            {{range $i, $ep := .Endpoints}}
+            <button type="button" class="endpoint-pill{{if eq $i 0}} is-active{{end}}"
+              data-ep-mode="{{$ep.Mode}}"
+              data-ep-port="{{$ep.Port}}"
+              data-ep-tls="{{if $ep.TLS}}1{{else}}0{{end}}"
+              data-ep-label="{{$ep.Label}}"
+              data-ep-protocol="{{$ep.Protocol}}">{{$ep.Label}}</button>
+            {{end}}
           </div>
           {{end}}
+          <div class="details-grid">
+            <div class="detail-item">
+              <div class="detail-info">
+                <div class="detail-label">Host</div>
+                <div id="cfg-host" class="detail-val">{{.PublicHost}}</div>
+              </div>
+              <button type="button" class="copy-btn" data-copy-target="cfg-host">Copy</button>
+            </div>
+            <div class="detail-item">
+              <div class="detail-info">
+                <div class="detail-label">Port</div>
+                <div id="cfg-port" class="detail-val">{{.ActiveEndpoint.Port}}</div>
+              </div>
+              <button type="button" class="copy-btn" data-copy-target="cfg-port">Copy</button>
+            </div>
+            <div class="detail-item">
+              <div class="detail-info">
+                <div class="detail-label">TLS / SNI</div>
+                <div class="detail-val">
+                  <span id="cfg-tls-badge" class="tls-badge{{if not .ActiveEndpoint.TLS}} is-plain{{end}}">{{if .ActiveEndpoint.TLS}}SSL/TLS{{else}}None{{end}}</span>
+                  <span id="cfg-sni">{{if .ActiveEndpoint.TLS}}{{.ActiveEndpoint.SNI}}{{else}}Plain HTTP / Direct{{end}}</span>
+                </div>
+              </div>
+              <button id="copy-sni-btn" type="button" class="copy-btn{{if not .ActiveEndpoint.TLS}} is-hidden{{end}}" data-copy-target="cfg-sni">Copy SNI</button>
+            </div>
+            <div class="detail-item">
+              <div class="detail-info">
+                <div class="detail-label">Username</div>
+                <div id="cfg-user" class="detail-val">{{.Username}}</div>
+              </div>
+              <button type="button" class="copy-btn" data-copy-target="cfg-user">Copy</button>
+            </div>
+            <div class="detail-item">
+              <div class="detail-info">
+                <div class="detail-label">Password</div>
+                <div class="detail-val is-muted">Provided separately by your admin</div>
+              </div>
+            </div>
+            {{if .UDPGWEnabled}}
+            <div class="detail-item">
+              <div class="detail-info">
+                <div class="detail-label">UDPGW (BadVPN)</div>
+                <div id="cfg-udpgw" class="detail-val">127.0.0.1:{{.UDPGWPort}}</div>
+              </div>
+              <button type="button" class="copy-btn" data-copy-target="cfg-udpgw">Copy</button>
+            </div>
+            {{end}}
+          </div>
         </div>
-      </div>
 
-      <div id="payload-section" class="section-block{{if not .PayloadSnippet}} is-hidden{{end}}">
-        <div class="section-head">
-          <h2 class="section-title">WebSocket Payload</h2>
-          <button type="button" class="copy-btn is-primary" data-copy-target="payload-box">Copy Payload</button>
+        <div id="payload-section" class="section-block{{if not .PayloadSnippet}} is-hidden{{end}}">
+          <div class="section-head">
+            <h2 class="section-title">WebSocket Payload</h2>
+            <button type="button" class="copy-btn is-primary" data-copy-target="payload-box">Copy Payload</button>
+          </div>
+          <pre id="payload-box" class="payload-box">{{.PayloadSnippet}}</pre>
         </div>
-        <pre id="payload-box" class="payload-box">{{.PayloadSnippet}}</pre>
-      </div>
 
-      <div class="section-block">
-        <div class="section-head">
-          <h2 class="section-title">Subscription Link</h2>
-          <button type="button" class="copy-btn" data-copy-target="sub-link-val">Copy Link</button>
-        </div>
-        <div class="sublink-row">
-          <span id="sub-link-val" class="sublink-text">{{.SubPath}}</span>
+        <div class="section-block">
+          <div class="section-head">
+            <h2 class="section-title">Subscription Link</h2>
+            <button type="button" class="copy-btn" data-copy-target="sub-link-val">Copy Link</button>
+          </div>
+          <div class="sublink-row">
+            <span id="sub-link-val" class="sublink-text">{{.SubPath}}</span>
+          </div>
         </div>
       </div>
+      {{end}}
+
+      {{if and (not .HasSSH) (not .HasVLESS)}}
+      <div class="empty-state">
+        VLESS transport is currently disabled on this server. Please contact your administrator.
+      </div>
+      {{end}}
     </div>
 
     <div id="panel-apps" class="tab-panel is-hidden" role="tabpanel" aria-labelledby="tab-btn-apps">
-      <div class="section-head">
-        <h2 class="section-title">Client Setup Guides</h2>
-        <span id="apps-active-ep" class="section-desc">Active endpoint: {{.ActiveEndpoint.Label}} · Use your SSH password provided separately</span>
+      {{if .IsCombo}}
+      <div class="proto-tabs" role="group" aria-label="App guide protocol switcher">
+        <button type="button" class="proto-tab-btn is-active" data-proto-group="apps" data-proto="vless">VLESS</button>
+        <button type="button" class="proto-tab-btn" data-proto-group="apps" data-proto="ssh">SSH-WS</button>
       </div>
-      <div class="apps-grid">
-        <article class="app-card">
-          <div class="app-head">
-            <span class="app-os">Android</span>
-            <span class="app-clients">HTTP Custom / Injector / NetMod</span>
-          </div>
-          <ol class="app-steps">
-            <li>Set SSH host to <code>{{.PublicHost}}</code>, port <code class="app-port">{{.ActiveEndpoint.Port}}</code>, and username <code>{{.Username}}</code>.</li>
-            <li id="app-step-android">{{if .ActiveEndpoint.TLS}}Enable <strong>SSL/TLS (WSS)</strong>, set <strong>SNI = <code>{{.ActiveEndpoint.SNI}}</code></strong>, and paste the WebSocket payload from Configs.{{else if eq .ActiveEndpoint.Mode "ssh"}}Select Direct SSH mode (no custom HTTP/WebSocket payload needed).{{else}}Paste the WebSocket payload from the Configs tab into custom payload settings (Plain HTTP).{{end}}</li>
-            <li>{{if .UDPGWEnabled}}Enable UDP forwarding with UDPGW <code>127.0.0.1:{{.UDPGWPort}}</code>, then connect.{{else}}Enable SSH tunnel mode and connect.{{end}}</li>
-          </ol>
-        </article>
+      {{end}}
 
-        <article class="app-card">
-          <div class="app-head">
-            <span class="app-os">Windows</span>
-            <span class="app-clients">NetMod / SSH</span>
-          </div>
-          <ol class="app-steps">
-            <li>Create an SSH profile pointing to <code>{{.PublicHost}}:<span class="app-port">{{.ActiveEndpoint.Port}}</span></code> with username <code>{{.Username}}</code>.</li>
-            <li id="app-step-windows">{{if .ActiveEndpoint.TLS}}Enable <strong>SSL/TLS (WSS)</strong> with <strong>SNI = <code>{{.ActiveEndpoint.SNI}}</code></strong> and attach the WebSocket upgrade payload.{{else if eq .ActiveEndpoint.Mode "ssh"}}Connect using Direct SSH-2 (no WebSocket payload required).{{else}}Attach the HTTP WebSocket upgrade payload from the Configs tab.{{end}}</li>
-            <li>{{if .UDPGWEnabled}}Route UDP traffic via BadVPN UDPGW port <code>{{.UDPGWPort}}</code> and start the tunnel.{{else}}Start the local SOCKS5 tunnel and route system traffic.{{end}}</li>
-          </ol>
-        </article>
+      {{if .HasVLESS}}
+      <div id="apps-proto-vless" data-proto-panel="apps-vless">
+        <div class="section-head">
+          <h2 class="section-title">VLESS Client Setup Guides</h2>
+          <span class="section-desc">Auto-updates quota &amp; profiles via Subscription URL</span>
+        </div>
+        <div class="apps-grid">
+          <article class="app-card">
+            <div class="app-head">
+              <span class="app-os">Android</span>
+              <span class="app-clients">v2rayNG</span>
+            </div>
+            <ol class="app-steps">
+              <li>Open <strong>v2rayNG</strong> → menu → <strong>Subscription group</strong> → tap <code>+</code>.</li>
+              <li>Paste your <strong>Subscription URL</strong> from Configs, save, then tap <strong>Update subscription</strong>.</li>
+              <li>Select any <strong>VLESS TCP+TLS</strong> or <strong>WS+TLS</strong> profile and tap the connect button.</li>
+            </ol>
+          </article>
 
-        <article class="app-card">
-          <div class="app-head">
-            <span class="app-os">iOS</span>
-            <span class="app-clients">NapsternetV</span>
-          </div>
-          <ol class="app-steps">
-            <li>Add a new SSH configuration for host <code>{{.PublicHost}}</code> on port <code class="app-port">{{.ActiveEndpoint.Port}}</code> with username <code>{{.Username}}</code>.</li>
-            <li id="app-step-ios">{{if .ActiveEndpoint.TLS}}Turn on <strong>SSL/TLS (WSS)</strong>, set <strong>SNI = <code>{{.ActiveEndpoint.SNI}}</code></strong>, and paste the HTTP Upgrade payload from Configs.{{else if eq .ActiveEndpoint.Mode "ssh"}}Leave TLS and WebSocket disabled for Direct SSH-2.{{else}}Fill in the HTTP Upgrade payload from the Configs tab (Plain HTTP).{{end}}</li>
-            <li>{{if .UDPGWEnabled}}Set UDPGW to <code>127.0.0.1:{{.UDPGWPort}}</code> if needed and toggle VPN on.{{else}}Save the profile and toggle the VPN connection on.{{end}}</li>
-          </ol>
-        </article>
+          <article class="app-card">
+            <div class="app-head">
+              <span class="app-os">All Platforms</span>
+              <span class="app-clients">Hiddify</span>
+            </div>
+            <ol class="app-steps">
+              <li>Copy your <strong>Subscription URL</strong> (or scan a QR code) in the Configs tab.</li>
+              <li>In <strong>Hiddify</strong>, click <strong>New Profile</strong> → <strong>Add From Clipboard</strong>.</li>
+              <li>Hiddify automatically displays remaining quota and days left, then tap <strong>Connect</strong>.</li>
+            </ol>
+          </article>
+
+          <article class="app-card">
+            <div class="app-head">
+              <span class="app-os">iOS / macOS</span>
+              <span class="app-clients">Shadowrocket</span>
+            </div>
+            <ol class="app-steps">
+              <li>Open <strong>Shadowrocket</strong> → tap <code>+</code> → choose Type <strong>Subscribe</strong>.</li>
+              <li>Paste the <strong>Subscription URL</strong> (or scan an inline QR code from Configs).</li>
+              <li>Select the imported VLESS node and toggle the VPN switch on.</li>
+            </ol>
+          </article>
+        </div>
       </div>
+      {{end}}
+
+      {{if .HasSSH}}
+      <div id="apps-proto-ssh" data-proto-panel="apps-ssh"{{if .IsCombo}} class="is-hidden"{{end}}>
+        <div class="section-head">
+          <h2 class="section-title">Client Setup Guides</h2>
+          <span id="apps-active-ep" class="section-desc">Active endpoint: {{.ActiveEndpoint.Label}} · Use your SSH password provided separately</span>
+        </div>
+        <div class="apps-grid">
+          <article class="app-card">
+            <div class="app-head">
+              <span class="app-os">Android</span>
+              <span class="app-clients">HTTP Custom / Injector / NetMod</span>
+            </div>
+            <ol class="app-steps">
+              <li>Set SSH host to <code>{{.PublicHost}}</code>, port <code class="app-port">{{.ActiveEndpoint.Port}}</code>, and username <code>{{.Username}}</code>.</li>
+              <li id="app-step-android">{{if .ActiveEndpoint.TLS}}Enable <strong>SSL/TLS (WSS)</strong>, set <strong>SNI = <code>{{.ActiveEndpoint.SNI}}</code></strong>, and paste the WebSocket payload from Configs.{{else if eq .ActiveEndpoint.Mode "ssh"}}Select Direct SSH mode (no custom HTTP/WebSocket payload needed).{{else}}Paste the WebSocket payload from the Configs tab into custom payload settings (Plain HTTP).{{end}}</li>
+              <li>{{if .UDPGWEnabled}}Enable UDP forwarding with UDPGW <code>127.0.0.1:{{.UDPGWPort}}</code>, then connect.{{else}}Enable SSH tunnel mode and connect.{{end}}</li>
+            </ol>
+          </article>
+
+          <article class="app-card">
+            <div class="app-head">
+              <span class="app-os">Windows</span>
+              <span class="app-clients">NetMod / SSH</span>
+            </div>
+            <ol class="app-steps">
+              <li>Create an SSH profile pointing to <code>{{.PublicHost}}:<span class="app-port">{{.ActiveEndpoint.Port}}</span></code> with username <code>{{.Username}}</code>.</li>
+              <li id="app-step-windows">{{if .ActiveEndpoint.TLS}}Enable <strong>SSL/TLS (WSS)</strong> with <strong>SNI = <code>{{.ActiveEndpoint.SNI}}</code></strong> and attach the WebSocket upgrade payload.{{else if eq .ActiveEndpoint.Mode "ssh"}}Connect using Direct SSH-2 (no WebSocket payload required).{{else}}Attach the HTTP WebSocket upgrade payload from the Configs tab.{{end}}</li>
+              <li>{{if .UDPGWEnabled}}Route UDP traffic via BadVPN UDPGW port <code>{{.UDPGWPort}}</code> and start the tunnel.{{else}}Start the local SOCKS5 tunnel and route system traffic.{{end}}</li>
+            </ol>
+          </article>
+
+          <article class="app-card">
+            <div class="app-head">
+              <span class="app-os">iOS</span>
+              <span class="app-clients">NapsternetV</span>
+            </div>
+            <ol class="app-steps">
+              <li>Add a new SSH configuration for host <code>{{.PublicHost}}</code> on port <code class="app-port">{{.ActiveEndpoint.Port}}</code> with username <code>{{.Username}}</code>.</li>
+              <li id="app-step-ios">{{if .ActiveEndpoint.TLS}}Turn on <strong>SSL/TLS (WSS)</strong>, set <strong>SNI = <code>{{.ActiveEndpoint.SNI}}</code></strong>, and paste the HTTP Upgrade payload from Configs.{{else if eq .ActiveEndpoint.Mode "ssh"}}Leave TLS and WebSocket disabled for Direct SSH-2.{{else}}Fill in the HTTP Upgrade payload from the Configs tab (Plain HTTP).{{end}}</li>
+              <li>{{if .UDPGWEnabled}}Set UDPGW to <code>127.0.0.1:{{.UDPGWPort}}</code> if needed and toggle VPN on.{{else}}Save the profile and toggle the VPN connection on.{{end}}</li>
+            </ol>
+          </article>
+        </div>
+      </div>
+      {{end}}
+
+      {{if and (not .HasSSH) (not .HasVLESS)}}
+      <div class="empty-state">
+        VLESS transport is currently disabled on this server. Please contact your administrator.
+      </div>
+      {{end}}
     </div>
 
     <div id="panel-daily" class="tab-panel is-hidden" role="tabpanel" aria-labelledby="tab-btn-daily">
@@ -1265,7 +1570,7 @@ body {
   </section>
 
   <footer class="footbar">
-    <span>VexTunnel v2 · SSH-2 / WebSocket{{if .UDPGWEnabled}} + UDPGW{{end}}</span>
+    <span>VexTunnel v2 · {{if .IsCombo}}VLESS + SSH-2 / WebSocket{{if .UDPGWEnabled}} + UDPGW{{end}}{{else if .HasVLESS}}VLESS / Xray{{else}}SSH-2 / WebSocket{{if .UDPGWEnabled}} + UDPGW{{end}}{{end}}</span>
     <span id="sync-status">Live view ready</span>
   </footer>
 </div>
@@ -1379,9 +1684,55 @@ body {
   }
 
   function initSubLink() {
-    var el = document.getElementById('sub-link-val');
-    if (el && window.location && window.location.origin) {
-      el.textContent = window.location.origin + window.location.pathname;
+    var full = (window.location && window.location.origin) ? (window.location.origin + window.location.pathname) : '';
+    if (!full) {
+      return;
+    }
+    var ids = ['sub-link-val', 'vless-sub-link-val'];
+    for (var i = 0; i < ids.length; i++) {
+      var el = document.getElementById(ids[i]);
+      if (el) {
+        el.textContent = full;
+      }
+    }
+  }
+
+  function initProtoTabs() {
+    var btns = document.querySelectorAll('.proto-tab-btn');
+    for (var i = 0; i < btns.length; i++) {
+      btns[i].addEventListener('click', function () {
+        var group = this.getAttribute('data-proto-group');
+        var proto = this.getAttribute('data-proto');
+        if (!group || !proto) {
+          return;
+        }
+        var siblings = document.querySelectorAll('.proto-tab-btn[data-proto-group="' + group + '"]');
+        for (var j = 0; j < siblings.length; j++) {
+          siblings[j].classList.toggle('is-active', siblings[j] === this);
+        }
+        var panels = document.querySelectorAll('[data-proto-panel^="' + group + '-"]');
+        for (var k = 0; k < panels.length; k++) {
+          var active = panels[k].getAttribute('data-proto-panel') === (group + '-' + proto);
+          panels[k].classList.toggle('is-hidden', !active);
+        }
+      });
+    }
+  }
+
+  function initQRToggles() {
+    var btns = document.querySelectorAll('[data-qr-toggle]');
+    for (var i = 0; i < btns.length; i++) {
+      btns[i].addEventListener('click', function () {
+        var targetId = this.getAttribute('data-qr-toggle');
+        var drawer = targetId ? document.getElementById(targetId) : null;
+        if (!drawer) {
+          return;
+        }
+        var willShow = drawer.classList.contains('is-hidden');
+        drawer.classList.toggle('is-hidden', !willShow);
+        this.setAttribute('aria-expanded', willShow ? 'true' : 'false');
+        this.textContent = willShow ? 'Hide QR' : 'Show QR';
+      });
     }
   }
 
@@ -1752,6 +2103,8 @@ body {
   initSubLink();
   initThemeToggle();
   initTabs();
+  initProtoTabs();
+  initQRToggles();
   initEndpoints();
   initCopyButtons();
   initRefresh();

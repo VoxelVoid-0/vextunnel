@@ -110,6 +110,7 @@ func RunDoctor(ctx context.Context, opts DoctorOptions) DoctorReport {
 	checkTLSHostname(&report, cfg)
 	checkAdminAPI(ctx, &report, cfg, opts.AdminClient)
 	checkPortal(&report, cfg)
+	checkVLESSConfig(&report, cfg)
 	checkCloudflaredAccess(ctx, &report, cfg, runner)
 	checkHostAndSystemd(ctx, &report, det, runner)
 

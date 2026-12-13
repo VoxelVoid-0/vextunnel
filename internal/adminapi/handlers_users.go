@@ -1,13 +1,18 @@
 package adminapi
 
 import (
-	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/VoxelVoid-0/vextunnel/internal/accounting"
+	"github.com/VoxelVoid-0/vextunnel/internal/portal"
 	"github.com/VoxelVoid-0/vextunnel/internal/security"
 	"github.com/VoxelVoid-0/vextunnel/internal/store"
 )
@@ -17,85 +22,173 @@ var validUsernameRe = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 // UserResponse is the sanitized JSON representation of a VPN user.
 // PasswordHash is intentionally never included.
 type UserResponse struct {
-	Username       string     `json:"username"`
-	SubToken       string     `json:"sub_token"`
-	SubURL         string     `json:"sub_url,omitempty"`
-	Status         string     `json:"status"`
-	Locked         bool       `json:"locked"`
-	MaxDevices     int        `json:"max_devices"`
-	QuotaBytes     int64      `json:"quota_bytes"`
-	UsedUpBytes    int64      `json:"used_up_bytes"`
-	UsedDownBytes  int64      `json:"used_down_bytes"`
-	UsedBytes      int64      `json:"used_bytes"`
-	PendingUpBytes int64      `json:"pending_up_bytes"`
-	PendingDnBytes int64      `json:"pending_down_bytes"`
-	LiveUsedBytes  int64      `json:"live_used_bytes"`
-	ActiveSessions int        `json:"active_sessions"`
-	ExpiresAt      *time.Time `json:"expires_at,omitempty"`
-	Note           string     `json:"note,omitempty"`
-	CreatedAt      time.Time  `json:"created_at"`
-	UpdatedAt      time.Time  `json:"updated_at"`
+	Username           string     `json:"username"`
+	UUID               string     `json:"uuid"`
+	Protocols          []string   `json:"protocols"`
+	SubToken           string     `json:"sub_token"`
+	SubURL             string     `json:"sub_url,omitempty"`
+	GroupName          string     `json:"group_name,omitempty"`
+	Status             string     `json:"status"`
+	Locked             bool       `json:"locked"`
+	MaxDevices         int        `json:"max_devices"`
+	QuotaBytes         int64      `json:"quota_bytes"`
+	UsedUpBytes        int64      `json:"used_up_bytes"`
+	UsedDownBytes      int64      `json:"used_down_bytes"`
+	UsedBytes          int64      `json:"used_bytes"`
+	PendingUpBytes     int64      `json:"pending_up_bytes"`
+	PendingDnBytes     int64      `json:"pending_down_bytes"`
+	LiveUsedBytes      int64      `json:"live_used_bytes"`
+	ActiveSessions     int        `json:"active_sessions"`
+	Online             bool       `json:"online"`
+	ActiveDevices      int        `json:"active_devices"`
+	ActiveStreams      int        `json:"active_streams"`
+	LiveUpBPS          int64      `json:"live_up_bps"`
+	LiveDownBPS        int64      `json:"live_down_bps"`
+	StartAfterFirstUse bool       `json:"start_after_first_use"`
+	ExpiryDays         int        `json:"expiry_days"`
+	ExpiresAt          *time.Time `json:"expires_at,omitempty"`
+	LastConnectedAt    *time.Time `json:"last_connected_at,omitempty"`
+	LastClientIP       string     `json:"last_client_ip,omitempty"`
+	VLESSURIs          []string   `json:"vless_uris,omitempty"`
+	Note               string     `json:"note,omitempty"`
+	CreatedAt          time.Time  `json:"created_at"`
+	UpdatedAt          time.Time  `json:"updated_at"`
 }
 
 // CreateUserRequest defines the payload for creating a VPN user via Admin API.
 type CreateUserRequest struct {
-	Username   string     `json:"username"`
-	Password   string     `json:"password"`
-	MaxDevices int        `json:"max_devices"`
-	QuotaBytes int64      `json:"quota_bytes"`
-	ExpiresAt  *time.Time `json:"expires_at"`
-	Locked     bool       `json:"locked"`
-	Note       string     `json:"note"`
-}
-
-// UpdateUserRequest defines the partial-update payload for modifying a VPN user.
-type UpdateUserRequest struct {
-	Password    *string    `json:"password"`
-	MaxDevices  *int       `json:"max_devices"`
-	QuotaBytes  *int64     `json:"quota_bytes"`
-	ExpiresAt   *time.Time `json:"expires_at"`
-	ClearExpiry bool       `json:"clear_expiry"`
-	Locked      *bool      `json:"locked"`
-	Note        *string    `json:"note"`
+	Username           string     `json:"username"`
+	Password           string     `json:"password"`
+	Protocols          []string   `json:"protocols,omitempty"`
+	GroupName          string     `json:"group_name,omitempty"`
+	MaxDevices         int        `json:"max_devices"`
+	QuotaBytes         int64      `json:"quota_bytes"`
+	StartAfterFirstUse bool       `json:"start_after_first_use,omitempty"`
+	ExpiryDays         int        `json:"expiry_days,omitempty"`
+	ExpiresAt          *time.Time `json:"expires_at"`
+	Locked             bool       `json:"locked"`
+	Note               string     `json:"note"`
 }
 
 func (s *Server) toUserResponse(u *store.User) UserResponse {
-	var pendUp, pendDown int64
-	var activeSess int
+	var m accounting.UserLiveMetrics
 	if s.opts.Accounting != nil {
-		pendUp, pendDown = s.opts.Accounting.PendingUsage(u.Username)
-		activeSess = s.opts.Accounting.ActiveSessionCount(u.Username)
+		m = s.opts.Accounting.UserLiveMetrics(u.Username)
 	}
+	return s.toUserResponseWithMetrics(u, m)
+}
+
+func (s *Server) toUserResponseWithMetrics(u *store.User, m accounting.UserLiveMetrics) UserResponse {
 	var exp *time.Time
 	if !u.ExpiresAt.IsZero() {
 		t := u.ExpiresAt.UTC()
 		exp = &t
 	}
-	pendingTotal := pendUp + pendDown
+	var lastConn *time.Time
+	if !u.LastConnectedAt.IsZero() {
+		t := u.LastConnectedAt.UTC()
+		lastConn = &t
+	}
+	protos := store.SplitProtocols(u.Protocols)
+	if len(protos) == 0 {
+		protos = []string{store.ProtoSSH}
+	}
+	var vlessURIs []string
+	for _, link := range portal.BuildVLESSURIs(*u, s.opts.Portal.PublicHost, s.opts.Portal.Title, s.opts.VLESS, s.opts.Listeners) {
+		vlessURIs = append(vlessURIs, link.URI)
+	}
+
+	pendingTotal := m.PendingUp + m.PendingDown
 	effectiveStatus := u.EffectiveStatus(time.Now().UTC(), pendingTotal)
 	return UserResponse{
-		Username:       u.Username,
-		SubToken:       u.SubToken,
-		SubURL:         s.opts.Portal.SubURL(u.SubToken),
-		Status:         effectiveStatus,
-		Locked:         u.IsLocked(),
-		MaxDevices:     u.MaxDevices,
-		QuotaBytes:     u.QuotaBytes,
-		UsedUpBytes:    u.UsedUpBytes,
-		UsedDownBytes:  u.UsedDownBytes,
-		UsedBytes:      u.UsedBytes,
-		PendingUpBytes: pendUp,
-		PendingDnBytes: pendDown,
-		LiveUsedBytes:  u.UsedBytes + pendingTotal,
-		ActiveSessions: activeSess,
-		ExpiresAt:      exp,
-		Note:           u.Note,
-		CreatedAt:      u.CreatedAt,
-		UpdatedAt:      u.UpdatedAt,
+		Username:           u.Username,
+		UUID:               u.UUID,
+		Protocols:          protos,
+		SubToken:           u.SubToken,
+		SubURL:             s.opts.Portal.SubURL(u.SubToken),
+		GroupName:          u.GroupName,
+		Status:             effectiveStatus,
+		Locked:             u.IsLocked(),
+		MaxDevices:         u.MaxDevices,
+		QuotaBytes:         u.QuotaBytes,
+		UsedUpBytes:        u.UsedUpBytes,
+		UsedDownBytes:      u.UsedDownBytes,
+		UsedBytes:          u.UsedBytes,
+		PendingUpBytes:     m.PendingUp,
+		PendingDnBytes:     m.PendingDown,
+		LiveUsedBytes:      u.UsedBytes + pendingTotal,
+		ActiveSessions:     m.ActiveSessions,
+		Online:             m.ActiveSessions > 0,
+		ActiveDevices:      m.ActiveDevices,
+		ActiveStreams:      m.ActiveSessions,
+		LiveUpBPS:          m.LiveUpBPS,
+		LiveDownBPS:        m.LiveDownBPS,
+		StartAfterFirstUse: u.StartAfterFirstUse,
+		ExpiryDays:         u.ExpiryDays,
+		ExpiresAt:          exp,
+		LastConnectedAt:    lastConn,
+		LastClientIP:       u.LastClientIP,
+		VLESSURIs:          vlessURIs,
+		Note:               u.Note,
+		CreatedAt:          u.CreatedAt,
+		UpdatedAt:          u.UpdatedAt,
 	}
 }
 
 func (s *Server) handleListUsers(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	rawQ := strings.TrimSpace(q.Get("q"))
+	rawGroup := strings.TrimSpace(q.Get("group"))
+	rawStatus := strings.TrimSpace(q.Get("status"))
+	rawProto := strings.TrimSpace(q.Get("protocol"))
+	rawLimit := strings.TrimSpace(q.Get("limit"))
+	rawOffset := strings.TrimSpace(q.Get("offset"))
+
+	hasFilter := rawQ != "" || rawGroup != "" || rawStatus != "" || rawProto != "" || rawLimit != "" || rawOffset != ""
+
+	var metrics map[string]accounting.UserLiveMetrics
+	if s.opts.Accounting != nil {
+		metrics = s.opts.Accounting.AllUserLiveMetrics()
+	}
+
+	if hasFilter {
+		var limit, offset int
+		if rawLimit != "" {
+			v, err := strconv.Atoi(rawLimit)
+			if err != nil || v < 1 || v > 500 {
+				writeError(w, http.StatusBadRequest, "limit must be between 1 and 500")
+				return
+			}
+			limit = v
+		}
+		if rawOffset != "" {
+			v, err := strconv.Atoi(rawOffset)
+			if err != nil || v < 0 {
+				writeError(w, http.StatusBadRequest, "offset must be >= 0")
+				return
+			}
+			offset = v
+		}
+		page, err := s.opts.Store.ListUsersFiltered(r.Context(), store.UserFilter{
+			Query:    rawQ,
+			Group:    rawGroup,
+			Status:   rawStatus,
+			Protocol: rawProto,
+			Limit:    limit,
+			Offset:   offset,
+		})
+		if err != nil {
+			s.handleStoreError(w, "list filtered users", err)
+			return
+		}
+		out := make([]UserResponse, 0, len(page.Users))
+		for i := range page.Users {
+			out = append(out, s.toUserResponseWithMetrics(&page.Users[i], metrics[page.Users[i].Username]))
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"users": out, "total": page.Total})
+		return
+	}
+
 	users, err := s.opts.Store.ListUsers(r.Context())
 	if err != nil {
 		s.handleStoreError(w, "list users", err)
@@ -103,9 +196,9 @@ func (s *Server) handleListUsers(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]UserResponse, 0, len(users))
 	for i := range users {
-		out = append(out, s.toUserResponse(&users[i]))
+		out = append(out, s.toUserResponseWithMetrics(&users[i], metrics[users[i].Username]))
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"users": out})
+	writeJSON(w, http.StatusOK, map[string]any{"users": out, "total": len(out)})
 }
 
 func (s *Server) handleGetUser(w http.ResponseWriter, r *http.Request) {
@@ -131,16 +224,41 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid username")
 		return
 	}
-	if req.Password == "" {
-		writeError(w, http.StatusBadRequest, "password is required")
+	if req.MaxDevices < 0 || req.QuotaBytes < 0 || req.ExpiryDays < 0 {
+		writeError(w, http.StatusBadRequest, "max_devices, quota_bytes, and expiry_days must be non-negative")
 		return
 	}
-	if req.MaxDevices < 0 || req.QuotaBytes < 0 {
-		writeError(w, http.StatusBadRequest, "max_devices and quota_bytes must be non-negative")
+	if req.StartAfterFirstUse && req.ExpiryDays <= 0 {
+		writeError(w, http.StatusBadRequest, "expiry_days must be > 0 when start_after_first_use is enabled")
 		return
 	}
 
-	hash, err := security.HashPasswordArgon2id(req.Password)
+	protosInput := req.Protocols
+	if len(protosInput) == 0 {
+		protosInput = []string{store.ProtoSSH}
+	}
+	normProtos, err := store.NormalizeProtocols(protosInput)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	hasSSH := slices.Contains(store.SplitProtocols(normProtos), store.ProtoSSH)
+
+	rawPass := req.Password
+	if rawPass == "" {
+		if hasSSH {
+			writeError(w, http.StatusBadRequest, "password is required")
+			return
+		}
+		var rnd [24]byte
+		if _, err := rand.Read(rnd[:]); err != nil {
+			writeError(w, http.StatusInternalServerError, "internal server error")
+			return
+		}
+		rawPass = hex.EncodeToString(rnd[:])
+	}
+
+	hash, err := security.HashPasswordArgon2id(rawPass)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid password")
 		return
@@ -151,173 +269,24 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 		exp = req.ExpiresAt.UTC()
 	}
 	created, err := s.opts.Store.CreateUser(r.Context(), store.User{
-		Username:     username,
-		PasswordHash: hash,
-		MaxDevices:   req.MaxDevices,
-		QuotaBytes:   req.QuotaBytes,
-		ExpiresAt:    exp,
-		Locked:       req.Locked,
-		Note:         req.Note,
+		Username:           username,
+		PasswordHash:       hash,
+		Protocols:          normProtos,
+		GroupName:          req.GroupName,
+		MaxDevices:         req.MaxDevices,
+		QuotaBytes:         req.QuotaBytes,
+		StartAfterFirstUse: req.StartAfterFirstUse,
+		ExpiryDays:         req.ExpiryDays,
+		ExpiresAt:          exp,
+		Locked:             req.Locked,
+		Note:               req.Note,
 	})
 	if err != nil {
 		s.handleStoreError(w, "create user", err)
 		return
 	}
 
-	_ = s.opts.Store.RecordAudit(r.Context(), "admin_user_create", username, "", fmt.Sprintf("quota=%d max_devices=%d", created.QuotaBytes, created.MaxDevices))
+	_ = s.opts.Store.RecordAudit(r.Context(), "admin_user_create", username, "",
+		fmt.Sprintf("quota=%d max_devices=%d protocols=%s", created.QuotaBytes, created.MaxDevices, created.Protocols))
 	writeJSON(w, http.StatusCreated, s.toUserResponse(created))
-}
-
-func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
-	name, ok := parseUsernameParam(w, r)
-	if !ok {
-		return
-	}
-	var req UpdateUserRequest
-	if !decodeJSONBody(w, r, &req) {
-		return
-	}
-	if req.Password == nil && req.MaxDevices == nil && req.QuotaBytes == nil &&
-		req.ExpiresAt == nil && !req.ClearExpiry && req.Locked == nil && req.Note == nil {
-		writeError(w, http.StatusBadRequest, "no updatable fields provided")
-		return
-	}
-	if req.Password != nil && *req.Password == "" {
-		writeError(w, http.StatusBadRequest, "password must not be empty")
-		return
-	}
-	if req.MaxDevices != nil && *req.MaxDevices < 1 {
-		writeError(w, http.StatusBadRequest, "max_devices must be >= 1")
-		return
-	}
-	if req.QuotaBytes != nil && *req.QuotaBytes < 0 {
-		writeError(w, http.StatusBadRequest, "quota_bytes must be >= 0")
-		return
-	}
-
-	ctx := r.Context()
-	var (
-		upd     store.UserUpdate
-		changed []string
-	)
-	if req.Password != nil {
-		hash, err := security.HashPasswordArgon2id(*req.Password)
-		if err != nil {
-			writeError(w, http.StatusBadRequest, "invalid password")
-			return
-		}
-		upd.PasswordHash = &hash
-		changed = append(changed, "password")
-	}
-	if req.QuotaBytes != nil {
-		upd.QuotaBytes = req.QuotaBytes
-		changed = append(changed, fmt.Sprintf("quota=%d", *req.QuotaBytes))
-	}
-	if req.MaxDevices != nil {
-		upd.MaxDevices = req.MaxDevices
-		changed = append(changed, fmt.Sprintf("max_devices=%d", *req.MaxDevices))
-	}
-	if req.ClearExpiry {
-		upd.ClearExpiry = true
-		changed = append(changed, "expiry=cleared")
-	} else if req.ExpiresAt != nil {
-		exp := req.ExpiresAt.UTC()
-		upd.ExpiresAt = &exp
-		changed = append(changed, "expiry")
-	}
-	if req.Locked != nil {
-		upd.Locked = req.Locked
-		changed = append(changed, fmt.Sprintf("locked=%v", *req.Locked))
-	}
-	if req.Note != nil {
-		upd.Note = req.Note
-		changed = append(changed, "note")
-	}
-
-	updated, err := s.opts.Store.UpdateUserAtomic(ctx, name, upd, "admin_user_update", "", strings.Join(changed, ","))
-	if err != nil {
-		s.handleStoreError(w, "update user", err)
-		return
-	}
-	if s.opts.Accounting != nil {
-		s.opts.Accounting.SyncUser(updated)
-		if req.MaxDevices != nil && s.opts.Accounting.ActiveSessionCount(name) > updated.MaxDevices {
-			s.opts.Accounting.KickUser(name)
-		}
-	}
-	writeJSON(w, http.StatusOK, s.toUserResponse(updated))
-}
-
-func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
-	name, ok := parseUsernameParam(w, r)
-	if !ok {
-		return
-	}
-	if err := s.opts.Store.DeleteUser(r.Context(), name); err != nil {
-		s.handleStoreError(w, "delete user", err)
-		return
-	}
-	kicked := 0
-	if s.opts.Accounting != nil {
-		kicked = s.opts.Accounting.DeleteUserState(name)
-	}
-	_ = s.opts.Store.RecordAudit(r.Context(), "admin_user_delete", name, "", fmt.Sprintf("kicked=%d", kicked))
-	writeJSON(w, http.StatusOK, map[string]any{"status": "deleted", "kicked": kicked})
-}
-
-func (s *Server) handleKickUser(w http.ResponseWriter, r *http.Request) {
-	name, ok := parseUsernameParam(w, r)
-	if !ok {
-		return
-	}
-	if _, err := s.opts.Store.GetUser(r.Context(), name); err != nil {
-		s.handleStoreError(w, "kick user lookup", err)
-		return
-	}
-	kicked := 0
-	if s.opts.Accounting != nil {
-		kicked = s.opts.Accounting.KickUser(name)
-	}
-	_ = s.opts.Store.RecordAudit(r.Context(), "admin_user_kick", name, "", fmt.Sprintf("kicked=%d", kicked))
-	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "kicked": kicked})
-}
-
-func (s *Server) handleResetQuota(w http.ResponseWriter, r *http.Request) {
-	name, ok := parseUsernameParam(w, r)
-	if !ok {
-		return
-	}
-	ctx := r.Context()
-	persist := func(c context.Context) error {
-		return s.opts.Store.ResetUserQuota(c, name)
-	}
-	var err error
-	if s.opts.Accounting != nil {
-		err = s.opts.Accounting.ResetUserQuota(ctx, name, persist)
-	} else {
-		err = persist(ctx)
-	}
-	if err != nil {
-		s.handleStoreError(w, "reset quota", err)
-		return
-	}
-	updated, err := s.opts.Store.GetUser(ctx, name)
-	if err != nil {
-		s.handleStoreError(w, "reload user after quota reset", err)
-		return
-	}
-	if s.opts.Accounting != nil {
-		s.opts.Accounting.SyncUser(updated)
-	}
-	_ = s.opts.Store.RecordAudit(ctx, "admin_user_reset_quota", name, "", "reset to 0")
-	writeJSON(w, http.StatusOK, s.toUserResponse(updated))
-}
-
-func parseUsernameParam(w http.ResponseWriter, r *http.Request) (string, bool) {
-	name := strings.TrimSpace(r.PathValue("name"))
-	if !validUsernameRe.MatchString(name) {
-		writeError(w, http.StatusBadRequest, "invalid username")
-		return "", false
-	}
-	return name, true
 }

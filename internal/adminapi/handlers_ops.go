@@ -49,6 +49,7 @@ func (s *Server) handleListSessions(w http.ResponseWriter, _ *http.Request) {
 		ID          uint64    `json:"id"`
 		Username    string    `json:"username"`
 		ClientIP    string    `json:"client_ip"`
+		Proto       string    `json:"proto,omitempty"`
 		ConnectedAt time.Time `json:"connected_at"`
 		UpBytes     int64     `json:"up_bytes"`
 		DownBytes   int64     `json:"down_bytes"`
@@ -63,12 +64,29 @@ func (s *Server) handleListSessions(w http.ResponseWriter, _ *http.Request) {
 			ID:          sess.ID,
 			Username:    sess.Username,
 			ClientIP:    sess.ClientIP.String(),
+			Proto:       string(sess.Proto),
 			ConnectedAt: sess.ConnectedAt,
 			UpBytes:     sess.UpBytes,
 			DownBytes:   sess.DownBytes,
 		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"sessions": out})
+}
+
+func (s *Server) handleKickSession(w http.ResponseWriter, r *http.Request) {
+	rawID := strings.TrimSpace(r.PathValue("id"))
+	clean := strings.TrimPrefix(rawID, "sess-")
+	idNum, err := strconv.ParseUint(clean, 10, 64)
+	if err != nil || idNum == 0 {
+		writeError(w, http.StatusBadRequest, "invalid session id")
+		return
+	}
+	if s.opts.Accounting == nil || !s.opts.Accounting.KickSession(rawID) {
+		writeError(w, http.StatusNotFound, "session not found")
+		return
+	}
+	_ = s.opts.Store.RecordAudit(r.Context(), "admin_session_kick", "", "", "session="+rawID)
+	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "kicked": true, "id": rawID})
 }
 
 func (s *Server) handleDailyUsage(w http.ResponseWriter, r *http.Request) {

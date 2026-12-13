@@ -1,0 +1,133 @@
+package adminapi
+
+import (
+	"fmt"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/VoxelVoid-0/vextunnel/internal/security"
+	"github.com/VoxelVoid-0/vextunnel/internal/store"
+)
+
+// UpdateUserRequest defines the partial-update payload for modifying a VPN user.
+type UpdateUserRequest struct {
+	Password           *string    `json:"password"`
+	Protocols          *[]string  `json:"protocols"`
+	GroupName          *string    `json:"group_name"`
+	MaxDevices         *int       `json:"max_devices"`
+	QuotaBytes         *int64     `json:"quota_bytes"`
+	StartAfterFirstUse *bool      `json:"start_after_first_use"`
+	ExpiryDays         *int       `json:"expiry_days"`
+	ExpiresAt          *time.Time `json:"expires_at"`
+	ClearExpiry        bool       `json:"clear_expiry"`
+	Locked             *bool      `json:"locked"`
+	Note               *string    `json:"note"`
+}
+
+func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
+	name, ok := parseUsernameParam(w, r)
+	if !ok {
+		return
+	}
+	var req UpdateUserRequest
+	if !decodeJSONBody(w, r, &req) {
+		return
+	}
+	if req.Password == nil && req.Protocols == nil && req.GroupName == nil &&
+		req.MaxDevices == nil && req.QuotaBytes == nil && req.StartAfterFirstUse == nil &&
+		req.ExpiryDays == nil && req.ExpiresAt == nil && !req.ClearExpiry && req.Locked == nil && req.Note == nil {
+		writeError(w, http.StatusBadRequest, "no updatable fields provided")
+		return
+	}
+	if req.Password != nil && *req.Password == "" {
+		writeError(w, http.StatusBadRequest, "password must not be empty")
+		return
+	}
+	if req.MaxDevices != nil && *req.MaxDevices < 1 {
+		writeError(w, http.StatusBadRequest, "max_devices must be >= 1")
+		return
+	}
+	if req.QuotaBytes != nil && *req.QuotaBytes < 0 {
+		writeError(w, http.StatusBadRequest, "quota_bytes must be >= 0")
+		return
+	}
+	if req.ExpiryDays != nil && *req.ExpiryDays < 0 {
+		writeError(w, http.StatusBadRequest, "expiry_days must be >= 0")
+		return
+	}
+
+	ctx := r.Context()
+	var (
+		upd     store.UserUpdate
+		changed []string
+	)
+	if req.Password != nil {
+		hash, err := security.HashPasswordArgon2id(*req.Password)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid password")
+			return
+		}
+		upd.PasswordHash = &hash
+		changed = append(changed, "password")
+	}
+	if req.Protocols != nil {
+		norm, err := store.NormalizeProtocols(*req.Protocols)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		upd.Protocols = &norm
+		changed = append(changed, "protocols="+norm)
+	}
+	if req.GroupName != nil {
+		g := strings.TrimSpace(*req.GroupName)
+		upd.GroupName = &g
+		changed = append(changed, "group="+g)
+	}
+	if req.QuotaBytes != nil {
+		upd.QuotaBytes = req.QuotaBytes
+		changed = append(changed, fmt.Sprintf("quota=%d", *req.QuotaBytes))
+	}
+	if req.MaxDevices != nil {
+		upd.MaxDevices = req.MaxDevices
+		changed = append(changed, fmt.Sprintf("max_devices=%d", *req.MaxDevices))
+	}
+	if req.StartAfterFirstUse != nil {
+		upd.StartAfterFirstUse = req.StartAfterFirstUse
+		changed = append(changed, fmt.Sprintf("start_after_first_use=%v", *req.StartAfterFirstUse))
+	}
+	if req.ExpiryDays != nil {
+		upd.ExpiryDays = req.ExpiryDays
+		changed = append(changed, fmt.Sprintf("expiry_days=%d", *req.ExpiryDays))
+	}
+	if req.ClearExpiry {
+		upd.ClearExpiry = true
+		changed = append(changed, "expiry=cleared")
+	} else if req.ExpiresAt != nil {
+		exp := req.ExpiresAt.UTC()
+		upd.ExpiresAt = &exp
+		changed = append(changed, "expiry")
+	}
+	if req.Locked != nil {
+		upd.Locked = req.Locked
+		changed = append(changed, fmt.Sprintf("locked=%v", *req.Locked))
+	}
+	if req.Note != nil {
+		upd.Note = req.Note
+		changed = append(changed, "note")
+	}
+
+	updated, err := s.opts.Store.UpdateUserAtomic(ctx, name, upd, "admin_user_update", "", strings.Join(changed, ","))
+	if err != nil {
+		s.handleStoreError(w, "update user", err)
+		return
+	}
+	if s.opts.Accounting != nil {
+		s.opts.Accounting.SyncUser(updated)
+		if req.MaxDevices != nil && s.opts.Accounting.UserLiveMetrics(name).ActiveDevices > updated.MaxDevices {
+			s.opts.Accounting.KickUser(name)
+		}
+	}
+	writeJSON(w, http.StatusOK, s.toUserResponse(updated))
+}

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/VoxelVoid-0/vextunnel/internal/adminapi"
+	"github.com/VoxelVoid-0/vextunnel/internal/store"
 )
 
 func (a *App) cmdUsers(ctx context.Context, args []string) error {
@@ -86,7 +87,9 @@ func (a *App) cmdUsersGet(ctx context.Context, args []string) error {
 func (a *App) cmdUsersCreate(ctx context.Context, args []string) error {
 	fs := a.newFlagSet("users create")
 	username := fs.String("username", "", "VPN username")
-	password := fs.String("password", "", "VPN password (auto-generated if empty)")
+	password := fs.String("password", "", "VPN password (auto-generated if empty for SSH)")
+	protocols := fs.String("protocols", "", "comma-separated protocols (ssh,vless_tcp,vless_ws)")
+	groupName := fs.String("group", "", "user group name")
 	quotaStr := fs.String("quota-gb", "0", "monthly/total quota in GB (0 = unlimited)")
 	days := fs.Int("days", 0, "expiry in days from now (0 = never)")
 	maxDevices := fs.Int("max-devices", 1, "concurrent device limit")
@@ -109,9 +112,25 @@ func (a *App) cmdUsersCreate(ctx context.Context, args []string) error {
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrUsage, err)
 	}
+	var protoList []string
+	needSSHPass := true
+	if strings.TrimSpace(*protocols) != "" {
+		norm, err := store.NormalizeProtocols([]string{*protocols})
+		if err != nil {
+			return fmt.Errorf("%w: %v", ErrUsage, err)
+		}
+		protoList = store.SplitProtocols(norm)
+		needSSHPass = false
+		for _, p := range protoList {
+			if p == store.ProtoSSH {
+				needSSHPass = true
+				break
+			}
+		}
+	}
 	rawPass := *password
 	generated := false
-	if rawPass == "" {
+	if rawPass == "" && needSSHPass {
 		rawPass, err = GeneratePassword(16)
 		if err != nil {
 			return err
@@ -130,6 +149,8 @@ func (a *App) cmdUsersCreate(ctx context.Context, args []string) error {
 	created, err := client.CreateUser(ctx, adminapi.CreateUserRequest{
 		Username:   strings.TrimSpace(*username),
 		Password:   rawPass,
+		Protocols:  protoList,
+		GroupName:  strings.TrimSpace(*groupName),
 		MaxDevices: *maxDevices,
 		QuotaBytes: quotaBytes,
 		ExpiresAt:  exp,
@@ -152,6 +173,8 @@ func (a *App) cmdUsersCreate(ctx context.Context, args []string) error {
 func (a *App) cmdUsersUpdate(ctx context.Context, args []string) error {
 	fs := a.newFlagSet("users update")
 	password := fs.String("password", "", "new VPN password")
+	protocols := fs.String("protocols", "", "comma-separated protocols (ssh,vless_tcp,vless_ws)")
+	groupName := fs.String("group", "", "user group name")
 	quotaStr := fs.String("quota-gb", "", "new quota in GB (0 = unlimited)")
 	days := fs.Int("days", -1, "set expiry N days from now (0 clears expiry)")
 	clearExpiry := fs.Bool("clear-expiry", false, "clear account expiry")
@@ -182,6 +205,18 @@ func (a *App) cmdUsersUpdate(ctx context.Context, args []string) error {
 			return fmt.Errorf("%w: -password must not be empty", ErrUsage)
 		}
 		req.Password = password
+	}
+	if setFlags["protocols"] {
+		norm, err := store.NormalizeProtocols([]string{*protocols})
+		if err != nil {
+			return fmt.Errorf("%w: %v", ErrUsage, err)
+		}
+		list := store.SplitProtocols(norm)
+		req.Protocols = &list
+	}
+	if setFlags["group"] {
+		g := strings.TrimSpace(*groupName)
+		req.GroupName = &g
 	}
 	if setFlags["quota-gb"] {
 		qb, err := ParseQuotaGB(*quotaStr)
@@ -222,97 +257,4 @@ func (a *App) cmdUsersUpdate(ctx context.Context, args []string) error {
 	}
 	WriteUserDetail(a.out(), a.Config, updated, a.now())
 	return nil
-}
-
-func (a *App) cmdUsersSetLock(ctx context.Context, args []string, locked bool) error {
-	name := "users unlock"
-	if locked {
-		name = "users lock"
-	}
-	fs := a.newFlagSet(name)
-	username, ok, err := parseTargetUsername(fs, args)
-	if err != nil || !ok {
-		return err
-	}
-	client, err := a.requireClient()
-	if err != nil {
-		return err
-	}
-	updated, err := client.UpdateUser(ctx, username, adminapi.UpdateUserRequest{Locked: &locked})
-	if err != nil {
-		return err
-	}
-	fmt.Fprintf(a.out(), "User %s locked=%v (active sessions=%d)\n", updated.Username, updated.Locked, updated.ActiveSessions)
-	return nil
-}
-
-func (a *App) cmdUsersResetQuota(ctx context.Context, args []string) error {
-	fs := a.newFlagSet("users reset-quota")
-	username, ok, err := parseTargetUsername(fs, args)
-	if err != nil || !ok {
-		return err
-	}
-	client, err := a.requireClient()
-	if err != nil {
-		return err
-	}
-	updated, err := client.ResetQuota(ctx, username)
-	if err != nil {
-		return err
-	}
-	fmt.Fprintf(a.out(), "Quota reset for %s (live usage=%s)\n", updated.Username, FormatBytes(updated.LiveUsedBytes))
-	return nil
-}
-
-func (a *App) cmdUsersKick(ctx context.Context, args []string) error {
-	fs := a.newFlagSet("users kick")
-	username, ok, err := parseTargetUsername(fs, args)
-	if err != nil || !ok {
-		return err
-	}
-	client, err := a.requireClient()
-	if err != nil {
-		return err
-	}
-	kicked, err := client.KickUser(ctx, username)
-	if err != nil {
-		return err
-	}
-	fmt.Fprintf(a.out(), "Kicked %d active session(s) for %s\n", kicked, username)
-	return nil
-}
-
-func (a *App) cmdUsersDelete(ctx context.Context, args []string) error {
-	fs := a.newFlagSet("users delete")
-	username, ok, err := parseTargetUsername(fs, args)
-	if err != nil || !ok {
-		return err
-	}
-	client, err := a.requireClient()
-	if err != nil {
-		return err
-	}
-	kicked, err := client.DeleteUser(ctx, username)
-	if err != nil {
-		return err
-	}
-	fmt.Fprintf(a.out(), "Deleted user %s (kicked %d active session(s))\n", username, kicked)
-	return nil
-}
-
-func parseTargetUsername(fs *flag.FlagSet, args []string) (string, bool, error) {
-	if err := fs.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return "", false, nil
-		}
-		return "", false, fmt.Errorf("%w: %v", ErrUsage, err)
-	}
-	if fs.NArg() != 1 {
-		return "", false, fmt.Errorf("%w: %s requires <username>", ErrUsage, fs.Name())
-	}
-	name := strings.TrimSpace(fs.Arg(0))
-	if name == "" {
-		return "", false, fmt.Errorf("%w: username must not be empty", ErrUsage)
-	}
-	return name, true, nil
 }

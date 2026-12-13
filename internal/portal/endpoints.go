@@ -173,6 +173,17 @@ func formatStatusLabel(raw string) (string, string) {
 	return key, strings.ToUpper(key[:1]) + key[1:]
 }
 
+func formatExpiryForUser(u *store.User, now time.Time) (string, string) {
+	if u != nil && u.StartAfterFirstUse && u.ExpiresAt.IsZero() && u.ExpiryDays > 0 {
+		return fmt.Sprintf("Starts on first connect (%d days)", u.ExpiryDays), fmt.Sprintf("%d days (pending)", u.ExpiryDays)
+	}
+	var exp time.Time
+	if u != nil {
+		exp = u.ExpiresAt
+	}
+	return formatExpiry(exp, now)
+}
+
 func formatExpiry(expiresAt, now time.Time) (string, string) {
 	if expiresAt.IsZero() {
 		return "Never", "Never expires"

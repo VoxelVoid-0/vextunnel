@@ -141,10 +141,11 @@ func (a *App) menuAccessManage(ctx context.Context, sc *bufio.Scanner) error {
 	fmt.Fprintln(out, "   1. Update VPN Host / Sub Link URL Only")
 	fmt.Fprintln(out, "   2. Enable or Rotate WSS (TLS) Listener & Certificate")
 	fmt.Fprintln(out, "   3. Replace or Uninstall cloudflared Tunnel")
+	fmt.Fprintln(out, "   4. Configure VLESS Engine (Enable / WS Path)")
 	fmt.Fprintln(out, "   0. Back")
 	fmt.Fprintln(out)
 
-	choice, err := a.promptRequired(sc, "Select management action [0-3]: ")
+	choice, err := a.promptRequired(sc, "Select management action [0-4]: ")
 	if err != nil {
 		return err
 	}
@@ -155,6 +156,8 @@ func (a *App) menuAccessManage(ctx context.Context, sc *bufio.Scanner) error {
 		return a.menuAccessManageRotateCert(ctx, sc)
 	case "3":
 		return a.menuAccessManageTunnel(ctx, sc)
+	case "4":
+		return a.menuAccessManageVLESS(ctx, sc)
 	default:
 		return fmt.Errorf("invalid management choice %q", choice)
 	}

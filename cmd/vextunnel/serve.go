@@ -190,20 +190,7 @@ func runServeWithContext(ctx context.Context, args []string, stderr io.Writer) i
 			logger.Error("portal requires db_path to be configured")
 			return exitFailed
 		}
-		portalSrv, err = portal.New(portal.Options{
-			ListenAddr:      cfg.Portal.ListenAddr,
-			Title:           cfg.Portal.Title,
-			PublicHost:      cfg.Portal.PublicHost,
-			PublicPort:      cfg.Portal.PublicPort,
-			PublicBaseURL:   cfg.Portal.PublicBaseURL,
-			Listeners:       cfg.Listeners,
-			UDPGWDisabled:   !cfg.UDPGWEnabled,
-			UDPGWPort:       cfg.UDPGWPort,
-			RateLimitPerMin: cfg.Portal.RateLimitPerMin,
-			Store:           st,
-			Accounting:      acctMgr,
-			Logger:          logger,
-		})
+		portalSrv, err = newPortalServer(cfg, st, acctMgr, logger)
 		if err != nil {
 			logger.Error("failed to initialize portal", "err", err)
 			return exitFailed
@@ -254,21 +241,7 @@ func runServeWithContext(ctx context.Context, args []string, stderr io.Writer) i
 			logger.Error("admin_api requires db_path to be configured")
 			return exitFailed
 		}
-		sockMode, _ := cfg.AdminAPI.ParsedSocketMode()
-		adminSrv, err = adminapi.New(adminapi.Options{
-			SocketPath: cfg.AdminAPI.SocketPath,
-			SocketMode: sockMode,
-			ListenAddr: cfg.AdminAPI.ListenAddr,
-			AuthToken:  cfg.AdminAPI.AuthToken,
-			BackupDir:  cfg.AdminAPI.BackupDir,
-			Version:    version,
-			Store:      st,
-			Accounting: acctMgr,
-			Notifier:   notifier,
-			LogBuffer:  logBuf,
-			Portal:     cfg.Portal,
-			Logger:     logger,
-		})
+		adminSrv, err = newAdminAPIServer(cfg, version, st, acctMgr, notifier, logBuf, logger)
 		if err != nil {
 			logger.Error("failed to initialize admin api", "err", err)
 			return exitFailed

@@ -8,12 +8,15 @@ import (
 	"time"
 
 	"github.com/VoxelVoid-0/vextunnel/internal/accounting"
+	"github.com/VoxelVoid-0/vextunnel/internal/adminapi"
 	"github.com/VoxelVoid-0/vextunnel/internal/config"
 	"github.com/VoxelVoid-0/vextunnel/internal/ingress"
 	"github.com/VoxelVoid-0/vextunnel/internal/notify"
+	"github.com/VoxelVoid-0/vextunnel/internal/portal"
 	"github.com/VoxelVoid-0/vextunnel/internal/router"
 	"github.com/VoxelVoid-0/vextunnel/internal/security"
 	"github.com/VoxelVoid-0/vextunnel/internal/store"
+	"github.com/VoxelVoid-0/vextunnel/internal/telemetry"
 	"github.com/VoxelVoid-0/vextunnel/internal/vless"
 )
 
@@ -61,4 +64,51 @@ func buildVLESSHandler(
 	return func(connCtx context.Context, conn net.Conn, meta ingress.ConnMeta, proto string) {
 		vlessSrv.HandleStream(connCtx, conn, meta.ClientIP, accounting.SessionProto(proto))
 	}, nil
+}
+
+func newPortalServer(cfg config.Config, st *store.Store, acctMgr *accounting.Manager, logger *slog.Logger) (*portal.Server, error) {
+	return portal.New(portal.Options{
+		ListenAddr:      cfg.Portal.ListenAddr,
+		Title:           cfg.Portal.Title,
+		PublicHost:      cfg.Portal.PublicHost,
+		PublicPort:      cfg.Portal.PublicPort,
+		PublicBaseURL:   cfg.Portal.PublicBaseURL,
+		Listeners:       cfg.Listeners,
+		VLESS:           cfg.VLESS,
+		UDPGWDisabled:   !cfg.UDPGWEnabled,
+		UDPGWPort:       cfg.UDPGWPort,
+		RateLimitPerMin: cfg.Portal.RateLimitPerMin,
+		Store:           st,
+		Accounting:      acctMgr,
+		Logger:          logger,
+	})
+}
+
+func newAdminAPIServer(
+	cfg config.Config,
+	ver string,
+	st *store.Store,
+	acctMgr *accounting.Manager,
+	notifier *notify.Dispatcher,
+	logBuf *adminapi.LogBuffer,
+	logger *slog.Logger,
+) (*adminapi.Server, error) {
+	sockMode, _ := cfg.AdminAPI.ParsedSocketMode()
+	return adminapi.New(adminapi.Options{
+		SocketPath: cfg.AdminAPI.SocketPath,
+		SocketMode: sockMode,
+		ListenAddr: cfg.AdminAPI.ListenAddr,
+		AuthToken:  cfg.AdminAPI.AuthToken,
+		BackupDir:  cfg.AdminAPI.BackupDir,
+		Version:    ver,
+		Store:      st,
+		Accounting: acctMgr,
+		Notifier:   notifier,
+		LogBuffer:  logBuf,
+		Portal:     cfg.Portal,
+		VLESS:      cfg.VLESS,
+		Listeners:  cfg.Listeners,
+		Telemetry:  telemetry.NewCollector(),
+		Logger:     logger,
+	})
 }

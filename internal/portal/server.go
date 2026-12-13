@@ -37,6 +37,7 @@ type Options struct {
 	PublicPort      int
 	PublicBaseURL   string
 	Listeners       []config.ListenerConfig
+	VLESS           config.VLESSConfig
 	UDPGWDisabled   bool
 	UDPGWPort       int
 	RateLimitPerMin int

@@ -59,6 +59,7 @@ func (a *App) renderAccessStatusHeader(ctx context.Context) {
 	fmt.Fprintf(out, "  VPN Host        : %s\n", host)
 	fmt.Fprintf(out, "  Sub Link Base   : %s\n", subLinkBaseDisplay(cfg))
 	fmt.Fprintf(out, "  Ingress /sub/   : %s\n", ingressState)
+	fmt.Fprintf(out, "  VLESS Engine    : %s\n", formatVLESSStatusSummary(cfg.VLESS))
 
 	wssList := enabledWSSListeners(cfg)
 	if len(wssList) == 0 {

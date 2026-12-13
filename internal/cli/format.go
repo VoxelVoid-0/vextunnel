@@ -199,17 +199,38 @@ func WriteUserDetail(w io.Writer, cfg config.Config, u *adminapi.UserResponse, n
 
 	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
 	fmt.Fprintf(tw, "Username:\t%s\n", u.Username)
+	protosStr := strings.Join(u.Protocols, ", ")
+	if protosStr == "" {
+		protosStr = store.ProtoSSH
+	}
+	fmt.Fprintf(tw, "Protocols:\t%s\n", protosStr)
+	if hasVLESSProtocol(u.Protocols) && strings.TrimSpace(u.UUID) != "" {
+		fmt.Fprintf(tw, "VLESS UUID:\t%s\n", u.UUID)
+	}
 	fmt.Fprintf(tw, "Status:\t%s (locked=%v)\n", st.statusBadge(u.Status), u.Locked)
 	fmt.Fprintf(tw, "Live Usage:\t%s / %s (DB: %s, Pending: +%s)\n",
 		FormatBytes(u.LiveUsedBytes), quota, FormatBytes(u.UsedBytes),
 		FormatBytes(u.PendingUpBytes+u.PendingDnBytes))
 	fmt.Fprintf(tw, "Devices:\t%d active / %d max\n", u.ActiveSessions, u.MaxDevices)
-	fmt.Fprintf(tw, "Expiry:\t%s\n", FormatExpiry(u.ExpiresAt, now))
+	expiryStr := FormatExpiry(u.ExpiresAt, now)
+	if u.StartAfterFirstUse && (u.ExpiresAt == nil || u.ExpiresAt.IsZero()) && u.ExpiryDays > 0 {
+		expiryStr = fmt.Sprintf("starts on first connect (%dd)", u.ExpiryDays)
+	}
+	fmt.Fprintf(tw, "Expiry:\t%s\n", expiryStr)
 	fmt.Fprintf(tw, "Note:\t%s\n", fallbackDash(u.Note))
 	fmt.Fprintf(tw, "Portal URL:\t%s\n", BuildPortalURL(cfg, u.SubToken))
 	fmt.Fprintf(tw, "Ingress Endpoints:\t%s\n", fallbackDash(strings.Join(endpoints, ", ")))
 	fmt.Fprintf(tw, "UDPGW Target:\t%s\n", udpgwStr)
 	_ = tw.Flush()
+}
+
+func hasVLESSProtocol(protos []string) bool {
+	for _, p := range protos {
+		if p == store.ProtoVLESSTCP || p == store.ProtoVLESSWS {
+			return true
+		}
+	}
+	return false
 }
 
 // WriteSessionsTable renders active VPN sessions.

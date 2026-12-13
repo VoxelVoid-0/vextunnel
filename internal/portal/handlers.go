@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html/template"
 	"math"
 	"net/http"
 	"strings"
@@ -23,6 +24,7 @@ type dailyView struct {
 
 type subJSONResponse struct {
 	Username          string         `json:"username"`
+	Protocols         []string       `json:"protocols,omitempty"`
 	Status            string         `json:"status"`
 	StatusLabel       string         `json:"status_label"`
 	HasQuota          bool           `json:"has_quota"`
@@ -44,6 +46,7 @@ type subJSONResponse struct {
 	ExpiresText       string         `json:"expires_text"`
 	DaysLeftText      string         `json:"days_left_text"`
 	Endpoints         []endpointView `json:"endpoints,omitempty"`
+	VLESSLinks        []VLESSLink    `json:"vless_links,omitempty"`
 	Daily             []dailyView    `json:"daily_usage"`
 }
 
@@ -80,21 +83,30 @@ type pageView struct {
 	UDPGWPort            int
 	SubPath              string
 	PayloadSnippet       string
+	HasSSH               bool
+	HasVLESS             bool
+	HasVLESSProto        bool
+	IsCombo              bool
+	VLESSUUID            string
+	VLESSPath            string
+	VLESSSNI             string
+	VLESSIsIP            bool
+	VLESSLinks           []VLESSLink
 	Daily                []dailyView
 }
 
 type usageSummary struct {
-	hasQuota         bool
-	remaining        int64
-	pctInt           int
-	pctFloat         float64
-	pctText          string
-	ringClass        string
-	quotaHuman       string
-	remainingHuman   string
-	usedHuman        string
-	upHuman          string
-	downHuman        string
+	hasQuota       bool
+	remaining      int64
+	pctInt         int
+	pctFloat       float64
+	pctText        string
+	ringClass      string
+	quotaHuman     string
+	remainingHuman string
+	usedHuman      string
+	upHuman        string
+	downHuman      string
 }
 
 func (s *Server) handleHealthz(w http.ResponseWriter, _ *http.Request) {
@@ -127,18 +139,29 @@ func (s *Server) handleSub(w http.ResponseWriter, r *http.Request) {
 	var pendUp, pendDown int64
 	var activeSess int
 	if s.opts.Accounting != nil {
-		pendUp, pendDown = s.opts.Accounting.PendingUsage(u.Username)
-		activeSess = s.opts.Accounting.ActiveSessionCount(u.Username)
+		m := s.opts.Accounting.UserLiveMetrics(u.Username)
+		pendUp = m.PendingUp
+		pendDown = m.PendingDown
+		activeSess = m.ActiveDevices
+		if activeSess == 0 && m.ActiveSessions > 0 {
+			activeSess = m.ActiveSessions
+		}
 	}
 	totalUp := u.UsedUpBytes + pendUp
 	totalDown := u.UsedDownBytes + pendDown
 	totalUsed := u.UsedBytes + pendUp + pendDown
 
+	vlessLinks := BuildVLESSURIs(*u, s.opts.PublicHost, s.opts.Title, s.opts.VLESS, s.opts.Listeners)
+	if v2rayFmt, ok := wantsV2RaySub(r); ok {
+		serveV2RaySub(w, r, v2rayFmt, u, s.opts.Title, totalUp, totalDown, vlessLinks)
+		return
+	}
+
 	now := s.opts.Now()
 	usage := computeUsage(u.QuotaBytes, totalUp, totalDown, totalUsed)
 	effectiveStatus := u.EffectiveStatus(now, pendUp+pendDown)
 	statusKey, statusLabel := formatStatusLabel(effectiveStatus)
-	expText, daysLeftText := formatExpiry(u.ExpiresAt, now)
+	expText, daysLeftText := formatExpiryForUser(u, now)
 	endpoints := resolvePortalEndpoints(s.opts)
 	activeEp := endpoints[0]
 
@@ -147,6 +170,11 @@ func (s *Server) handleSub(w http.ResponseWriter, r *http.Request) {
 		s.logger.Warn("portal daily usage query failed", "err", err)
 	}
 	dailyViews := buildDailyViews(dailyRows)
+
+	protos := store.SplitProtocols(u.Protocols)
+	if len(protos) == 0 {
+		protos = []string{store.ProtoSSH}
+	}
 
 	if strings.EqualFold(r.URL.Query().Get("format"), "json") {
 		var exp *time.Time
@@ -158,6 +186,7 @@ func (s *Server) handleSub(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_ = json.NewEncoder(w).Encode(subJSONResponse{
 			Username:          u.Username,
+			Protocols:         protos,
 			Status:            statusKey,
 			StatusLabel:       statusLabel,
 			HasQuota:          usage.hasQuota,
@@ -179,15 +208,37 @@ func (s *Server) handleSub(w http.ResponseWriter, r *http.Request) {
 			ExpiresText:       expText,
 			DaysLeftText:      daysLeftText,
 			Endpoints:         endpoints,
+			VLESSLinks:        vlessLinks,
 			Daily:             dailyViews,
 		})
 		return
+	}
+
+	for i := range vlessLinks {
+		if svg, qrErr := RenderQRSVG(vlessLinks[i].URI); qrErr == nil {
+			vlessLinks[i].QRSvg = template.HTML(svg)
+		} else {
+			s.logger.Warn("portal qr encode failed", "id", vlessLinks[i].ID, "err", qrErr)
+		}
 	}
 
 	udpgwPort := s.opts.UDPGWPort
 	if udpgwPort <= 0 {
 		udpgwPort = 7300
 	}
+	hasSSH := u.HasProtocol(store.ProtoSSH)
+	hasVLESSProto := u.HasProtocol(store.ProtoVLESSTCP) || u.HasProtocol(store.ProtoVLESSWS)
+	hasVLESS := hasVLESSProto && len(vlessLinks) > 0
+	wsPath := strings.TrimSpace(s.opts.VLESS.WSPath)
+	if wsPath == "" {
+		wsPath = "/vless"
+	}
+	isIP := isIPv4Literal(s.opts.PublicHost)
+	vlessSNI := s.opts.PublicHost
+	if isIP {
+		vlessSNI = ""
+	}
+
 	showAlert, alertClass, alertTitle, alertBody := buildStatusBanner(statusKey, usage)
 	s.renderHTML(w, r, pageView{
 		Nonce:                nonceFromContext(r.Context()),
@@ -222,6 +273,15 @@ func (s *Server) handleSub(w http.ResponseWriter, r *http.Request) {
 		UDPGWPort:            udpgwPort,
 		SubPath:              "/sub/" + token,
 		PayloadSnippet:       activeEp.Payload,
+		HasSSH:               hasSSH,
+		HasVLESS:             hasVLESS,
+		HasVLESSProto:        hasVLESSProto,
+		IsCombo:              hasSSH && hasVLESS,
+		VLESSUUID:            u.UUID,
+		VLESSPath:            wsPath,
+		VLESSSNI:             vlessSNI,
+		VLESSIsIP:            isIP,
+		VLESSLinks:           vlessLinks,
 		Daily:                dailyViews,
 	})
 }

@@ -64,3 +64,35 @@ func checkCloudflaredAccess(ctx context.Context, report *DoctorReport, cfg confi
 	}
 	report.add("cloudflared", StatusWARN, "cloudflared service inactive for Zero Trust public_base_url")
 }
+
+func checkVLESSConfig(report *DoctorReport, cfg config.Config) {
+	if !cfg.VLESS.Enabled {
+		report.add("vless_config", StatusPASS, "VLESS engine disabled")
+		return
+	}
+	wsPath := strings.TrimSpace(cfg.VLESS.WSPath)
+	if wsPath == "" || !strings.HasPrefix(wsPath, "/") || wsPath == "/" || strings.HasPrefix(wsPath, "/sub/") {
+		report.add("vless_config", StatusFAIL, fmt.Sprintf("invalid vless.ws_path %q", cfg.VLESS.WSPath))
+		return
+	}
+	hasWSS := false
+	for _, ln := range cfg.Listeners {
+		if !ln.Enabled || ln.Mode != config.ModeWSS {
+			continue
+		}
+		if (cfg.VLESS.AllowTCPTLS && ln.AllowsProtocol(config.ProtoVLESSTCP)) ||
+			(cfg.VLESS.AllowWSTLS && ln.AllowsProtocol(config.ProtoVLESSWS)) {
+			hasWSS = true
+			break
+		}
+	}
+	if (cfg.VLESS.AllowTCPTLS || cfg.VLESS.AllowWSTLS) && !hasWSS {
+		report.add("vless_config", StatusFAIL, "VLESS TLS transport enabled without an active wss listener")
+		return
+	}
+	if cfg.VLESS.AllowWSPlain {
+		report.add("vless_config", StatusWARN, fmt.Sprintf("allow_ws_plain=true exposes VLESS WS without TLS (ws_path=%s)", wsPath))
+		return
+	}
+	report.add("vless_config", StatusPASS, fmt.Sprintf("enabled (ws_path=%s, tcp_tls=%v, ws_tls=%v)", wsPath, cfg.VLESS.AllowTCPTLS, cfg.VLESS.AllowWSTLS))
+}
