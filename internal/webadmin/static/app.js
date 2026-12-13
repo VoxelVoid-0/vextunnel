@@ -365,6 +365,7 @@
         setText('hc-expired', db.expired_users || 0);
         setText('hc-locked', db.locked_users || 0);
         setText('nav-users-count', db.total_users || 0);
+        setText('nav-sessions-count', sys.active_sessions || 0);
 
         renderListenersBadges(sys.listeners || []);
         renderVLESSBadges(sys.vless, sys.version);

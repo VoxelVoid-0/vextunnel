@@ -22,8 +22,8 @@ const (
 	defaultDialTimeout       = 10 * time.Second
 	defaultUDPIdleTimeout    = 90 * time.Second
 	defaultUDPDNSTimeout     = 15 * time.Second
-	defaultMaxStreamsPerUser = 128
-	maxUDPCapCeiling         = 64
+	defaultMaxStreamsPerUser = 512
+	maxUDPCapCeiling         = 128
 	authDBTimeout            = 3 * time.Second
 	touchDBIntervalSec       = 60
 	maxTouchCacheEntries     = 4096

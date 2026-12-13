@@ -38,8 +38,8 @@ const (
 	maxUDPGWConnsPerClient        = 4096
 	maxUDPGWTimeoutSec            = 3600
 
-	defaultMaxConcurrentConns = 4096
-	defaultMaxConnsPerIP      = 64
+	defaultMaxConcurrentConns = 8192
+	defaultMaxConnsPerIP      = 512
 	maxConcurrentConnsLimit   = 1000000
 	maxConnsPerIPLimit        = 65535
 )

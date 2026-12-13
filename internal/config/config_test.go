@@ -20,7 +20,7 @@ func TestDefaultValidates(t *testing.T) {
 	if !cfg.AllowNonWSPayloads || !cfg.Send100Continue || cfg.LegacySSHCompat {
 		t.Fatalf("unexpected default toggles: %+v", cfg)
 	}
-	if cfg.MaxConcurrentConns != defaultMaxConcurrentConns || cfg.MaxConnsPerIP != defaultMaxConnsPerIP {
+	if cfg.MaxConcurrentConns != 8192 || cfg.MaxConnsPerIP != 512 {
 		t.Fatalf("unexpected default admission limits: max_concurrent=%d max_per_ip=%d", cfg.MaxConcurrentConns, cfg.MaxConnsPerIP)
 	}
 	if cfg.HostKeyDir != defaultHostKeyDir {

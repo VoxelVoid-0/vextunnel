@@ -251,3 +251,72 @@ func TestV22AdminAPIProtocolRemovalKickAndInvalidFirstUse(t *testing.T) {
 		t.Fatalf("expected 400 for start_after_first_use=true with expiry_days=0, got %v", err)
 	}
 }
+
+func TestSystemEndpointExposesActiveSessionsForSidebarSync(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	cli, st, acct := newV22TestFixture(t)
+
+	sys0, err := cli.System(ctx)
+	if err != nil {
+		t.Fatalf("System(initial): %v", err)
+	}
+	if sys0.ActiveSessions != 0 {
+		t.Fatalf("initial ActiveSessions = %d, want 0", sys0.ActiveSessions)
+	}
+
+	_, err = cli.CreateUser(ctx, CreateUserRequest{
+		Username:   "sidebar_sync_u",
+		Password:   "StrongPass123!",
+		Protocols:  []string{store.ProtoSSH, store.ProtoVLESSTCP, store.ProtoVLESSWS},
+		MaxDevices: 2,
+	})
+	if err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+	dbUser, err := st.GetUser(ctx, "sidebar_sync_u")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	s1, err := acct.RegisterSessionWithProto(dbUser, "198.51.100.10", accounting.ProtoVLESSWS, func() {}, func() {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s2, err := acct.RegisterSessionWithProto(dbUser, "198.51.100.10", accounting.ProtoVLESSTCP, func() {}, func() {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s3, err := acct.RegisterSessionWithProto(dbUser, "198.51.100.11", accounting.ProtoSSH, func() {}, func() {})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	sys, err := cli.System(ctx)
+	if err != nil {
+		t.Fatalf("System(active): %v", err)
+	}
+	sessions, err := cli.ListSessions(ctx)
+	if err != nil {
+		t.Fatalf("ListSessions(active): %v", err)
+	}
+	if sys.ActiveSessions != 3 || sys.ActiveSessions != len(sessions) {
+		t.Fatalf("ActiveSessions=%d len(/v1/sessions)=%d, want 3==3", sys.ActiveSessions, len(sessions))
+	}
+
+	acct.UnregisterSession(s1)
+	sys2, err := cli.System(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessions2, err := cli.ListSessions(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sys2.ActiveSessions != 2 || sys2.ActiveSessions != len(sessions2) {
+		t.Fatalf("after unregister ActiveSessions=%d len(/v1/sessions)=%d, want 2==2", sys2.ActiveSessions, len(sessions2))
+	}
+
+	acct.UnregisterSession(s2)
+	acct.UnregisterSession(s3)
+}

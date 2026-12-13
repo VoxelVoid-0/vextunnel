@@ -75,13 +75,13 @@ func TestDetectorAndRecommendGOMEMLIMIT(t *testing.T) {
 	sys := filepath.Join(tmp, "sys")
 
 	files := map[string]string{
-		filepath.Join(proc, "meminfo"):                                         "MemTotal:        4194304 kB\nMemFree: 1000 kB\n",
-		filepath.Join(proc, "sys", "kernel", "osrelease"):                      "6.8.0-oracle\n",
-		filepath.Join(proc, "sys", "net", "ipv4", "tcp_congestion_control"):    "bbr\n",
+		filepath.Join(proc, "meminfo"):                                                "MemTotal:        4194304 kB\nMemFree: 1000 kB\n",
+		filepath.Join(proc, "sys", "kernel", "osrelease"):                             "6.8.0-oracle\n",
+		filepath.Join(proc, "sys", "net", "ipv4", "tcp_congestion_control"):           "bbr\n",
 		filepath.Join(proc, "sys", "net", "ipv4", "tcp_available_congestion_control"): "reno cubic bbr\n",
-		filepath.Join(proc, "sys", "net", "core", "default_qdisc"):             "fq\n",
-		filepath.Join(proc, "sys", "net", "mptcp", "enabled"):                  "0\n",
-		filepath.Join(sys, "class", "net", "ens3", "mtu"):                      "1500\n",
+		filepath.Join(proc, "sys", "net", "core", "default_qdisc"):                    "fq\n",
+		filepath.Join(proc, "sys", "net", "mptcp", "enabled"):                         "0\n",
+		filepath.Join(sys, "class", "net", "ens3", "mtu"):                             "1500\n",
 	}
 	for path, content := range files {
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -180,8 +180,15 @@ func TestRecommendProfileAndSysctlApply(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(raw), "net.mptcp.enabled = 0") || !strings.Contains(string(raw), "net.ipv4.tcp_congestion_control = bbr") {
-		t.Fatalf("unexpected sysctl content:\n%s", string(raw))
+	for _, want := range []string{
+		"net.mptcp.enabled = 0", "net.ipv4.tcp_congestion_control = bbr",
+		"net.ipv4.tcp_mtu_probing = 1", "net.core.somaxconn = 4096", "net.ipv4.tcp_max_syn_backlog = 4096",
+		"net.core.netdev_max_backlog = 16384", "net.ipv4.tcp_fin_timeout = 15",
+		"net.ipv4.tcp_keepalive_time = 30", "net.ipv4.tcp_keepalive_intvl = 5", "net.ipv4.tcp_keepalive_probes = 3",
+	} {
+		if !strings.Contains(string(raw), want) {
+			t.Fatalf("sysctl missing %q:\n%s", want, string(raw))
+		}
 	}
 
 	if err := ApplyCAKE(context.Background(), runner, "eth0", "180mbit", "50ms"); err != nil {
@@ -216,18 +223,25 @@ func TestFirewallFail2banAndSystemdTemplates(t *testing.T) {
 	if err := ApplyFirewall(context.Background(), iptRunner, FirewallIPTables, ports); err != nil {
 		t.Fatalf("ApplyFirewall(iptables): %v", err)
 	}
-	var sawMetadataDrop bool
+	var sawPMTUD, sawTCPPort, sawMetadataDrop bool
 	for _, c := range iptRunner.calls {
 		if strings.Contains(c.name, "netfilter-persistent") {
 			t.Fatalf("forbidden netfilter-persistent call: %+v", c)
 		}
-		joined := strings.Join(c.args, " ")
-		if strings.Contains(joined, "-A VEXTUNNEL_OUT -m owner --uid-owner vextunnel -d 169.254.0.0/16 -j DROP") {
+		switch joined := strings.Join(c.args, " "); {
+		case strings.Contains(joined, "-A VEXTUNNEL_IN -p icmp --icmp-type fragmentation-needed -j ACCEPT"):
+			if sawTCPPort {
+				t.Fatal("PMTUD ICMP rule must precede TCP port rules in VEXTUNNEL_IN")
+			}
+			sawPMTUD = true
+		case strings.Contains(joined, "-A VEXTUNNEL_IN -p tcp --dport"):
+			sawTCPPort = true
+		case strings.Contains(joined, "-A VEXTUNNEL_OUT -m owner --uid-owner vextunnel -d 169.254.0.0/16 -j DROP"):
 			sawMetadataDrop = true
 		}
 	}
-	if !sawMetadataDrop {
-		t.Fatal("missing VEXTUNNEL_OUT metadata drop rule")
+	if !sawPMTUD || !sawMetadataDrop {
+		t.Fatalf("missing firewall rules: sawPMTUD=%v sawMetadataDrop=%v", sawPMTUD, sawMetadataDrop)
 	}
 
 	// fail2ban installation writes filter & jail including Cloudflare IPv4 CIDRs.

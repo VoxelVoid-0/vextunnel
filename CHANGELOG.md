@@ -4,6 +4,24 @@ All notable changes to VexTunnel are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.3.1] - 2026-12-14
+
+### Fixed & Improved
+
+- **VLESS/SSH Relay Fast-Reap & Bidirectional Deadlines (`internal/router`):**
+  - Split relay lifecycle into `internal/router/relay.go` (`< 220` lines) alongside BitTorrent/tracker inspection in `internal/router/sniffer.go`.
+  - Lowered default stream `idleTimeout` from `300s` to `120s` with monotonic bidirectional activity tracking (preventing unidirectional stream starvation), added `writeTimeout = 30s` via SSH-safe `SetWriteDeadline` interface checks so blackholed TLS/WS clients cannot stall `SO_SNDBUF`, added symmetric half-close drain timers (`downlinkOnlyTimeout = 5s` on client `EOF`, `uplinkOnlyTimeout = 2s` on target `EOF`), and enforced immediate full teardown on any non-`EOF` uplink error.
+- **Kernel Dead-Peer Detection (`internal/ingress`, `internal/security`):**
+  - Configured Go stdlib `net.KeepAliveConfig{Enable: true, Idle: 15s, Interval: 5s, Count: 3}` (`30s` dead-peer detection) across ingress `net.ListenConfig`, accepted `*net.TCPConn`, and outbound `SafeDialer`.
+  - Added Linux `TCP_USER_TIMEOUT = 30000` (`30s`) on accepted ingress TCP sockets (`internal/ingress/tcp_tune_linux.go`) to abort sockets with un-ACKed TX segments in `30s` instead of `15.4m`.
+- **CGNAT Ingress & VLESS Concurrency Defaults (`internal/config`, `internal/ingress`, `internal/vless`, `internal/accounting`):**
+  - Raised defaults for modern mobile CGNAT and multi-tab VLESS workloads: `max_conns_per_ip` `64` -> `512`, `max_concurrent_conns` `4096` -> `8192`, `vless.max_streams_per_user` `128` -> `512`, and per-user VLESS UDP stream ceiling `64` -> `128`.
+- **PMTUD & Kernel Backlog Hardening (`internal/sysops`):**
+  - Added `net.ipv4.tcp_mtu_probing = 1`, `net.core.somaxconn = 4096`, `net.ipv4.tcp_max_syn_backlog = 4096`, `net.core.netdev_max_backlog = 16384`, `net.ipv4.tcp_fin_timeout = 15`, and `30s`/`5s`/`3` kernel TCP keepalive tuning to `RenderSysctlConf`.
+  - Prepended `-p icmp --icmp-type fragmentation-needed -j ACCEPT` to `VEXTUNNEL_IN` in `applyIPTables` so hardened firewalls never blackhole Path MTU Discovery packets.
+- **Web Admin Sidebar `Live Sessions` Badge Sync (`internal/adminapi`, `internal/webadmin`):**
+  - Added `active_sessions` to `GET /v1/system` (`SystemResponse`) matching `len(GET /v1/sessions)` `1:1` and synced `#nav-sessions-count` on every 3s Overview poll in `internal/webadmin/static/app.js`.
+
 ## [2.3.0] - 2026-12-13
 
 ### Added & Improved

@@ -10,9 +10,9 @@ import (
 
 const (
 	// DefaultMaxConcurrentConns is the default global concurrent ingress connection cap.
-	DefaultMaxConcurrentConns = 4096
+	DefaultMaxConcurrentConns = 8192
 	// DefaultMaxConnsPerIP is the default per-IP concurrent ingress connection cap.
-	DefaultMaxConnsPerIP = 64
+	DefaultMaxConnsPerIP = 512
 
 	defaultAdmissionLogInterval = 5 * time.Second
 )

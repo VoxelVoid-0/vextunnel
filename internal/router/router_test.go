@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"runtime"
 	"testing"
 	"time"
 
@@ -75,18 +76,9 @@ func TestRelayDropsBitTorrentHandshakeSingleAndSplit(t *testing.T) {
 		name   string
 		chunks [][]byte
 	}{
-		{
-			name:   "single write handshake",
-			chunks: [][]byte{append([]byte(BitTorrentProtocolHeader), []byte("1234567890")...)},
-		},
-		{
-			name:   "split writes handshake",
-			chunks: [][]byte{[]byte("\x13"), []byte("BitT"), []byte("orrent "), []byte("protocolPEERID")},
-		},
-		{
-			name:   "http announce tracker",
-			chunks: [][]byte{[]byte("GET /announce?info_hash=%aa%bb&peer_id=1 HTTP/1.1\r\nHost: tracker.example\r\n\r\n")},
-		},
+		{"single write handshake", [][]byte{append([]byte(BitTorrentProtocolHeader), []byte("1234567890")...)}},
+		{"split writes handshake", [][]byte{[]byte("\x13"), []byte("BitT"), []byte("orrent "), []byte("protocolPEERID")}},
+		{"http announce tracker", [][]byte{[]byte("GET /announce?info_hash=%aa%bb&peer_id=1 HTTP/1.1\r\nHost: tracker.example\r\n\r\n")}},
 	}
 
 	for _, tc := range cases {
@@ -99,15 +91,9 @@ func TestRelayDropsBitTorrentHandshakeSingleAndSplit(t *testing.T) {
 			defer targetApp.Close()
 
 			targetReceived := make(chan []byte, 1)
-			go func() {
-				b, _ := io.ReadAll(targetApp)
-				targetReceived <- b
-			}()
-
+			go func() { b, _ := io.ReadAll(targetApp); targetReceived <- b }()
 			relayErrCh := make(chan error, 1)
-			go func() {
-				relayErrCh <- r.Relay(context.Background(), clientSide, targetSide)
-			}()
+			go func() { relayErrCh <- r.Relay(context.Background(), clientSide, targetSide) }()
 
 			for _, c := range tc.chunks {
 				if _, err := clientApp.Write(c); err != nil {
@@ -136,18 +122,9 @@ func TestRelayPassesThroughHTTPAndTLSAndPrefixMismatch(t *testing.T) {
 		name   string
 		chunks [][]byte
 	}{
-		{
-			name:   "normal HTTP GET",
-			chunks: [][]byte{[]byte("GET /index.html HTTP/1.1\r\nHost: example.com\r\n\r\n")},
-		},
-		{
-			name:   "TLS ClientHello",
-			chunks: [][]byte{[]byte{0x16, 0x03, 0x01, 0x00, 0x2f, 'h', 'e', 'l', 'l', 'o'}},
-		},
-		{
-			name:   "0x13 prefix non-bittorrent",
-			chunks: [][]byte{[]byte("\x13Bit"), []byte("Coin-Protocol-Hello")},
-		},
+		{"normal HTTP GET", [][]byte{[]byte("GET /index.html HTTP/1.1\r\nHost: example.com\r\n\r\n")}},
+		{"TLS ClientHello", [][]byte{[]byte{0x16, 0x03, 0x01, 0x00, 0x2f, 'h', 'e', 'l', 'l', 'o'}}},
+		{"0x13 prefix non-bittorrent", [][]byte{[]byte("\x13Bit"), []byte("Coin-Protocol-Hello")}},
 	}
 
 	for _, tc := range cases {
@@ -270,5 +247,102 @@ func TestRelayUnblocksOnDownlinkIdleTimeoutWhileUplinkIdle(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("Relay() deadlocked when downlink timed out while uplink remained idle")
+	}
+}
+
+func tcpLoopbackPair(t *testing.T) (*net.TCPConn, *net.TCPConn) {
+	t.Helper()
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen tcp4: %v", err)
+	}
+	defer ln.Close()
+	accepted := make(chan net.Conn, 1)
+	go func() { c, _ := ln.Accept(); accepted <- c }()
+	cli, err := net.Dial("tcp4", ln.Addr().String())
+	if err != nil {
+		t.Fatalf("dial tcp4: %v", err)
+	}
+	srv := <-accepted
+	t.Cleanup(func() { _ = cli.Close(); _ = srv.Close() })
+	return cli.(*net.TCPConn), srv.(*net.TCPConn)
+}
+
+func TestRelayClientHalfCloseDrainsUnderDownlinkOnlyTimeout(t *testing.T) {
+	t.Parallel()
+	r := New(Options{IdleTimeout: 5 * time.Second, DownlinkOnlyTimeout: 100 * time.Millisecond})
+	clientApp, clientSide := tcpLoopbackPair(t)
+	targetSide, targetApp := tcpLoopbackPair(t)
+
+	relayDone := make(chan error, 1)
+	start := time.Now()
+	go func() { relayDone <- r.Relay(context.Background(), clientSide, targetSide) }()
+
+	if _, err := clientApp.Write([]byte("GET / HTTP/1.1\r\n\r\n")); err != nil {
+		t.Fatalf("clientApp.Write: %v", err)
+	}
+	_ = clientApp.CloseWrite()
+	if got, err := io.ReadAll(targetApp); err != nil || string(got) != "GET / HTTP/1.1\r\n\r\n" {
+		t.Fatalf("targetApp read = (%q, %v)", got, err)
+	}
+	// targetApp stays open in silent CLOSE_WAIT; Relay must reap under DownlinkOnlyTimeout.
+	if err := <-relayDone; err != nil {
+		t.Fatalf("Relay() error = %v, want nil", err)
+	}
+	if elapsed := time.Since(start); elapsed >= 300*time.Millisecond {
+		t.Fatalf("Relay() took %v, want < 300ms", elapsed)
+	}
+}
+
+type abruptErrConn struct{ net.Conn }
+
+func (c *abruptErrConn) Read([]byte) (int, error) { return 0, io.ErrUnexpectedEOF }
+
+func TestRelayAbruptClientErrorTearsDownTargetImmediately(t *testing.T) {
+	t.Parallel()
+	r := New(Options{IdleTimeout: 5 * time.Second, DownlinkOnlyTimeout: 5 * time.Second})
+	clientApp, clientSide := net.Pipe()
+	targetSide, targetApp := net.Pipe()
+	defer clientApp.Close()
+	defer targetApp.Close()
+
+	start := time.Now()
+	if err := r.Relay(context.Background(), &abruptErrConn{Conn: clientSide}, targetSide); err != nil {
+		t.Fatalf("Relay() error = %v, want nil", err)
+	}
+	if elapsed := time.Since(start); elapsed >= 50*time.Millisecond {
+		t.Fatalf("Relay() took %v on abrupt client error, want < 50ms", elapsed)
+	}
+}
+
+func TestRelayBlackholedClientWriteTimeoutReapsStream(t *testing.T) {
+	before := runtime.NumGoroutine()
+	r := New(Options{IdleTimeout: 5 * time.Second, WriteTimeout: 60 * time.Millisecond})
+	clientApp, clientSide := net.Pipe()
+	targetSide, targetApp := net.Pipe()
+
+	writerDone := make(chan struct{})
+	go func() {
+		defer close(writerDone)
+		_, _ = targetApp.Write([]byte("downlink-blocked-payload"))
+	}()
+
+	start := time.Now()
+	if err := r.Relay(context.Background(), clientSide, targetSide); err != nil {
+		t.Fatalf("Relay() error = %v, want nil", err)
+	}
+	if elapsed := time.Since(start); elapsed >= 300*time.Millisecond {
+		t.Fatalf("Relay() took %v on blackholed client write, want < 300ms", elapsed)
+	}
+	_ = clientApp.Close()
+	_ = targetApp.Close()
+	<-writerDone
+	for deadline := time.Now().Add(200 * time.Millisecond); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+		if runtime.NumGoroutine() <= before {
+			return
+		}
+	}
+	if got := runtime.NumGoroutine(); got > before {
+		t.Fatalf("goroutine leak after write timeout: before=%d after=%d", before, got)
 	}
 }

@@ -100,7 +100,7 @@ func (s *Server) Listen(ctx context.Context) error {
 		return errors.New("ingress: server already listening")
 	}
 
-	lc := net.ListenConfig{KeepAlive: 30 * time.Second}
+	lc := net.ListenConfig{KeepAliveConfig: ingressKeepAliveConfig}
 	lc.SetMultipathTCP(false)
 
 	bound := make([]activeListener, 0, len(s.opts.Listeners))
@@ -273,10 +273,7 @@ func (s *Server) handleConn(ctx context.Context, al activeListener, rawConn net.
 	stopClose := context.AfterFunc(ctx, closeConn)
 	defer stopClose()
 
-	if tc, ok := rawConn.(*net.TCPConn); ok {
-		_ = tc.SetKeepAlive(true)
-		_ = tc.SetKeepAlivePeriod(30 * time.Second)
-	}
+	configureAcceptedTCP(rawConn)
 
 	peerIP := security.PeerIP(rawConn.RemoteAddr())
 	baseMeta := ConnMeta{

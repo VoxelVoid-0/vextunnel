@@ -13,9 +13,12 @@ import (
 )
 
 const (
-	defaultDialTimeout = 10 * time.Second
-	defaultIdleTimeout = 300 * time.Second
-	relayBufferSize    = 32 * 1024
+	defaultDialTimeout         = 10 * time.Second
+	defaultIdleTimeout         = 120 * time.Second
+	defaultWriteTimeout        = 30 * time.Second
+	defaultUplinkOnlyTimeout   = 2 * time.Second
+	defaultDownlinkOnlyTimeout = 5 * time.Second
+	relayBufferSize            = 32 * 1024
 )
 
 // Dialer abstracts outbound IPv4 TCP dialing (production uses security.SafeDialer).
@@ -25,20 +28,26 @@ type Dialer interface {
 
 // Options configures an outbound Router.
 type Options struct {
-	Dialer       Dialer
-	DialTimeout  time.Duration
-	IdleTimeout  time.Duration
-	BlockTorrent bool
+	Dialer              Dialer
+	DialTimeout         time.Duration
+	IdleTimeout         time.Duration
+	WriteTimeout        time.Duration
+	UplinkOnlyTimeout   time.Duration
+	DownlinkOnlyTimeout time.Duration
+	BlockTorrent        bool
 }
 
 // Router coordinates outbound dialing, anti-abuse/BitTorrent policy checks, and
-// half-closed TCP stream relaying between sshserver and security.
+// half-closed TCP stream relaying between sshserver/vless and security.
 type Router struct {
-	dialer      Dialer
-	policy      Policy
-	dialTimeout time.Duration
-	idleTimeout time.Duration
-	bufPool     sync.Pool
+	dialer              Dialer
+	policy              Policy
+	dialTimeout         time.Duration
+	idleTimeout         time.Duration
+	writeTimeout        time.Duration
+	uplinkOnlyTimeout   time.Duration
+	downlinkOnlyTimeout time.Duration
+	bufPool             sync.Pool
 }
 
 // New constructs a Router with SSRF-guarded IPv4 dialing and configured policy.
@@ -51,15 +60,30 @@ func New(opts Options) *Router {
 	if idleTimeout <= 0 {
 		idleTimeout = defaultIdleTimeout
 	}
+	writeTimeout := opts.WriteTimeout
+	if writeTimeout <= 0 {
+		writeTimeout = defaultWriteTimeout
+	}
+	uplinkOnlyTimeout := opts.UplinkOnlyTimeout
+	if uplinkOnlyTimeout <= 0 {
+		uplinkOnlyTimeout = defaultUplinkOnlyTimeout
+	}
+	downlinkOnlyTimeout := opts.DownlinkOnlyTimeout
+	if downlinkOnlyTimeout <= 0 {
+		downlinkOnlyTimeout = defaultDownlinkOnlyTimeout
+	}
 	dialer := opts.Dialer
 	if dialer == nil {
 		dialer = security.NewSafeDialer(dialTimeout)
 	}
 	return &Router{
-		dialer:      dialer,
-		policy:      Policy{BlockTorrent: opts.BlockTorrent},
-		dialTimeout: dialTimeout,
-		idleTimeout: idleTimeout,
+		dialer:              dialer,
+		policy:              Policy{BlockTorrent: opts.BlockTorrent},
+		dialTimeout:         dialTimeout,
+		idleTimeout:         idleTimeout,
+		writeTimeout:        writeTimeout,
+		uplinkOnlyTimeout:   uplinkOnlyTimeout,
+		downlinkOnlyTimeout: downlinkOnlyTimeout,
 		bufPool: sync.Pool{
 			New: func() any {
 				b := make([]byte, relayBufferSize)

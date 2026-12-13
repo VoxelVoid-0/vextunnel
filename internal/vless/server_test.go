@@ -8,7 +8,6 @@ import (
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
-	"encoding/binary"
 	"io"
 	"log/slog"
 	"math/big"
@@ -17,6 +16,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -46,7 +46,6 @@ func (b *syncBuffer) Write(p []byte) (int, error) {
 	defer b.mu.Unlock()
 	return b.buf.Write(p)
 }
-
 func (b *syncBuffer) String() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -56,16 +55,11 @@ func (b *syncBuffer) String() string {
 type loopbackDialer struct{}
 
 func (loopbackDialer) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
-	var d net.Dialer
-	return d.DialContext(ctx, network, address)
+	return (&net.Dialer{}).DialContext(ctx, network, address)
 }
 
-func startEchoTCP(t *testing.T) net.Listener {
+func serveLn(t *testing.T, ln net.Listener, wg *sync.WaitGroup, fn func(net.Conn)) net.Listener {
 	t.Helper()
-	ln, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("listen echo: %v", err)
-	}
 	t.Cleanup(func() { _ = ln.Close() })
 	go func() {
 		for {
@@ -73,58 +67,86 @@ func startEchoTCP(t *testing.T) net.Listener {
 			if err != nil {
 				return
 			}
+			if wg != nil {
+				wg.Add(1)
+			}
 			go func(conn net.Conn) {
-				defer func() { _ = conn.Close() }()
-				_, _ = io.Copy(conn, conn)
+				if wg != nil {
+					defer wg.Done()
+				}
+				fn(conn)
 			}(c)
 		}
 	}()
 	return ln
 }
 
+func mustListenTCP(t *testing.T, wg *sync.WaitGroup, fn func(net.Conn)) net.Listener {
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return serveLn(t, ln, wg, fn)
+}
+
 func newTestFixture(t *testing.T, maxFailures int, allowLoopback bool) *testFixture {
+	var rtrOpts router.Options
+	if allowLoopback {
+		rtrOpts.Dialer = loopbackDialer{}
+	}
+	return newTestFixtureWithOpts(t, maxFailures, 16, rtrOpts)
+}
+
+func newTestFixtureWithOpts(t *testing.T, maxFailures, maxStreams int, rtrOpts router.Options) *testFixture {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-
 	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "vless.db"))
 	if err != nil {
 		t.Fatalf("store.Open: %v", err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-
 	acct := accounting.NewManager(accounting.ManagerConfig{
-		Store:               st,
-		MultiLoginPolicy:    accounting.PolicyStrictReject,
-		MaxStreamsPerUser:   16,
-		ExpiryCheckInterval: 50 * time.Millisecond,
+		Store: st, MultiLoginPolicy: accounting.PolicyStrictReject, MaxStreamsPerUser: maxStreams, ExpiryCheckInterval: 50 * time.Millisecond,
 	})
 	acct.Start(ctx)
 	t.Cleanup(func() { _ = acct.Shutdown(context.Background()) })
-
-	var rtrOpts router.Options
-	if allowLoopback {
-		rtrOpts.Dialer = loopbackDialer{}
-	}
-	rtr := router.New(rtrOpts)
-
 	logs := &syncBuffer{}
-	logger := slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	limiter := security.NewAuthRateLimiter(maxFailures, 5*time.Minute)
-
 	srv, err := New(Options{
-		Store:             st,
-		Accounting:        acct,
-		Router:            rtr,
-		AuthRateLimiter:   limiter,
-		UDPEnabled:        true,
-		MaxStreamsPerUser: 16,
-		Logger:            logger,
+		Store: st, Accounting: acct, Router: router.New(rtrOpts), AuthRateLimiter: limiter, UDPEnabled: true, MaxStreamsPerUser: maxStreams,
+		Logger: slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelInfo})),
 	})
 	if err != nil {
 		t.Fatalf("vless.New: %v", err)
 	}
-	return &testFixture{st: st, acct: acct, limiter: limiter, logs: logs, srv: srv, echo: startEchoTCP(t)}
+	echo := mustListenTCP(t, nil, func(conn net.Conn) { defer conn.Close(); _, _ = io.Copy(conn, conn) })
+	return &testFixture{st: st, acct: acct, limiter: limiter, logs: logs, srv: srv, echo: echo}
+}
+
+func (f *testFixture) mustUserHeader(t *testing.T, u store.User, addr *net.TCPAddr) ([16]byte, []byte) {
+	t.Helper()
+	if u.PasswordHash == "" {
+		u.PasswordHash, _ = security.HashPasswordArgon2id("pw")
+	}
+	created, err := f.st.CreateUser(context.Background(), u)
+	if err != nil {
+		t.Fatalf("CreateUser(%s): %v", u.Username, err)
+	}
+	uid, _ := store.ParseUUID(created.UUID)
+	return uid, buildVLESSRequest(uid, nil, CmdTCP, uint16(addr.Port), AtypIPv4, addr.IP.To4())
+}
+
+func (f *testFixture) drainPipeStream(ctx context.Context, ip netip.Addr, payloads ...[]byte) {
+	sA, cB := net.Pipe()
+	done := make(chan struct{})
+	go func() { defer close(done); f.srv.HandleStream(ctx, sA, ip, accounting.ProtoVLESSTCP) }()
+	for _, p := range payloads {
+		_, _ = cB.Write(p)
+	}
+	_, _ = io.ReadAll(cB)
+	_ = cB.Close()
+	<-done
 }
 
 func selfSignedTLSConfig(t *testing.T) *tls.Config {
@@ -134,10 +156,8 @@ func selfSignedTLSConfig(t *testing.T) *tls.Config {
 		t.Fatal(err)
 	}
 	tmpl := &x509.Certificate{
-		SerialNumber: big.NewInt(1),
-		NotBefore:    time.Now().Add(-time.Hour),
-		NotAfter:     time.Now().Add(time.Hour),
-		IPAddresses:  []net.IP{net.ParseIP("127.0.0.1")},
+		SerialNumber: big.NewInt(1), NotBefore: time.Now().Add(-time.Hour),
+		NotAfter: time.Now().Add(time.Hour), IPAddresses: []net.IP{net.ParseIP("127.0.0.1")},
 	}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
 	if err != nil {
@@ -150,37 +170,18 @@ func TestVLESSTCPAndWSWithEarlyDataEndToEnd(t *testing.T) {
 	t.Parallel()
 	fix := newTestFixture(t, 5, true)
 	ctx := context.Background()
-
 	hash, _ := security.HashPasswordArgon2id("pw")
-	u, err := fix.st.CreateUser(ctx, store.User{
-		Username:   "alice",
-		PasswordHash: hash,
-		Protocols:  "vless_tcp,vless_ws",
-		MaxDevices: 1,
-		QuotaBytes: 1 << 20,
-	})
-	if err != nil {
-		t.Fatalf("CreateUser: %v", err)
-	}
-	uuidBytes, _ := store.ParseUUID(u.UUID)
-	echoAddr := fix.echo.Addr().(*net.TCPAddr)
-	reqHdr := buildVLESSRequest(uuidBytes, nil, CmdTCP, uint16(echoAddr.Port), AtypIPv4, echoAddr.IP.To4())
+	_, reqHdr := fix.mustUserHeader(t, store.User{
+		Username: "alice", PasswordHash: hash, Protocols: "vless_tcp,vless_ws", MaxDevices: 1, QuotaBytes: 1 << 20,
+	}, fix.echo.Addr().(*net.TCPAddr))
 
-	// 1. VLESS TCP+TLS round-trip.
-	tlsLn, err := tls.Listen("tcp4", "127.0.0.1:0", selfSignedTLSConfig(t))
+	rawTLS, err := tls.Listen("tcp4", "127.0.0.1:0", selfSignedTLSConfig(t))
 	if err != nil {
 		t.Fatalf("tls.Listen: %v", err)
 	}
-	defer func() { _ = tlsLn.Close() }()
-	go func() {
-		for {
-			c, err := tlsLn.Accept()
-			if err != nil {
-				return
-			}
-			go fix.srv.HandleStream(ctx, c, netip.MustParseAddr("198.51.100.10"), accounting.ProtoVLESSTCP)
-		}
-	}()
+	tlsLn := serveLn(t, rawTLS, nil, func(c net.Conn) {
+		fix.srv.HandleStream(ctx, c, netip.MustParseAddr("198.51.100.10"), accounting.ProtoVLESSTCP)
+	})
 
 	cli, err := tls.Dial("tcp4", tlsLn.Addr().String(), &tls.Config{InsecureSkipVerify: true})
 	if err != nil {
@@ -189,22 +190,17 @@ func TestVLESSTCPAndWSWithEarlyDataEndToEnd(t *testing.T) {
 	_, _ = cli.Write(append(reqHdr, []byte("ping-tcp")...))
 	buf := make([]byte, 32)
 	_ = cli.SetReadDeadline(time.Now().Add(2 * time.Second))
-	n, err := io.ReadAtLeast(cli, buf, 10)
-	if err != nil || string(buf[:n]) != "\x00\x00ping-tcp" {
+	if n, err := io.ReadAtLeast(cli, buf, 10); err != nil || string(buf[:n]) != "\x00\x00ping-tcp" {
 		t.Fatalf("tcp echo = (%q, %v)", buf[:n], err)
 	}
 	_ = cli.Close()
 
-	// 2. VLESS WS with ?ed=2048 early data.
 	c1, c2 := net.Pipe()
 	early := append(append([]byte(nil), reqHdr...), []byte("ping-ws-ed")...)
-	wsSrv := ingress.NewStrictWSConn(c1, early)
-	go fix.srv.HandleStream(ctx, wsSrv, netip.MustParseAddr("198.51.100.10"), accounting.ProtoVLESSWS)
-
+	go fix.srv.HandleStream(ctx, ingress.NewStrictWSConn(c1, early), netip.MustParseAddr("198.51.100.10"), accounting.ProtoVLESSWS)
 	wsCli := ingress.NewWSConn(c2)
 	_ = wsCli.SetReadDeadline(time.Now().Add(2 * time.Second))
-	n, err = io.ReadAtLeast(wsCli, buf, 12)
-	if err != nil || string(buf[:n]) != "\x00\x00ping-ws-ed" {
+	if n, err := io.ReadAtLeast(wsCli, buf, 12); err != nil || string(buf[:n]) != "\x00\x00ping-ws-ed" {
 		t.Fatalf("ws ed echo = (%q, %v)", buf[:n], err)
 	}
 	_ = wsCli.Close()
@@ -217,33 +213,14 @@ func TestVLESSQuotaCutDevicesFirstUseAndFail2banContract(t *testing.T) {
 	echoAddr := fix.echo.Addr().(*net.TCPAddr)
 	hash, _ := security.HashPasswordArgon2id("pw")
 
-	// 1. Quota cut mid-stream.
-	uQuota, _ := fix.st.CreateUser(ctx, store.User{
+	_, qHdr := fix.mustUserHeader(t, store.User{
 		Username: "quota_u", PasswordHash: hash, Protocols: "vless_tcp", QuotaBytes: 80, MaxDevices: 2,
-	})
-	qUUID, _ := store.ParseUUID(uQuota.UUID)
-	qHdr := buildVLESSRequest(qUUID, nil, CmdTCP, uint16(echoAddr.Port), AtypIPv4, echoAddr.IP.To4())
+	}, echoAddr)
+	fix.drainPipeStream(ctx, netip.MustParseAddr("198.51.100.20"), qHdr, bytes.Repeat([]byte("A"), 128))
 
-	c1, c2 := net.Pipe()
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		fix.srv.HandleStream(ctx, c1, netip.MustParseAddr("198.51.100.20"), accounting.ProtoVLESSTCP)
-	}()
-	_, _ = c2.Write(qHdr)
-	_, _ = c2.Write(bytes.Repeat([]byte("A"), 128))
-	_, _ = io.ReadAll(c2)
-	_ = c2.Close()
-	<-done
-
-	// 2. Unique-IP max_devices=1 allows multiple concurrent streams from IP1, denies IP2 with session_denied.
-	uDev, _ := fix.st.CreateUser(ctx, store.User{
-		Username: "dev_u", PasswordHash: hash, Protocols: "vless_tcp", MaxDevices: 1,
-		StartAfterFirstUse: true, ExpiryDays: 7,
-	})
-	dUUID, _ := store.ParseUUID(uDev.UUID)
-	dHdr := buildVLESSRequest(dUUID, nil, CmdTCP, uint16(echoAddr.Port), AtypIPv4, echoAddr.IP.To4())
-
+	dUUID, dHdr := fix.mustUserHeader(t, store.User{
+		Username: "dev_u", PasswordHash: hash, Protocols: "vless_tcp", MaxDevices: 1, StartAfterFirstUse: true, ExpiryDays: 7,
+	}, echoAddr)
 	s1A, s1B := net.Pipe()
 	s2A, s2B := net.Pipe()
 	go fix.srv.HandleStream(ctx, s1A, netip.MustParseAddr("198.51.100.30"), accounting.ProtoVLESSTCP)
@@ -257,60 +234,114 @@ func TestVLESSQuotaCutDevicesFirstUseAndFail2banContract(t *testing.T) {
 	if n, err := io.ReadAtLeast(s2B, buf, 4); err != nil || string(buf[:n]) != "\x00\x00s2" {
 		t.Fatalf("stream 2 from same IP failed: (%q, %v)", buf[:n], err)
 	}
-
-	// Verify start_after_first_use activated expiry.
-	activated, err := fix.st.GetUser(ctx, "dev_u")
-	if err != nil || activated.ExpiresAt.IsZero() {
+	if activated, err := fix.st.GetUser(ctx, "dev_u"); err != nil || activated.ExpiresAt.IsZero() {
 		t.Fatalf("start_after_first_use did not activate expiry: user=%+v err=%v", activated, err)
 	}
 
-	// 2nd IP must be denied as vless_session_denied (never banned).
 	ip2 := netip.MustParseAddr("198.51.100.31")
-	for i := 0; i < 3; i++ {
-		dA, dB := net.Pipe()
-		go fix.srv.HandleStream(ctx, dA, ip2, accounting.ProtoVLESSTCP)
-		_, _ = dB.Write(dHdr)
-		_, _ = io.ReadAll(dB)
-		_ = dB.Close()
+	for range 3 {
+		fix.drainPipeStream(ctx, ip2, dHdr)
 	}
 	_ = s1B.Close()
 	_ = s2B.Close()
 	if fix.limiter.IsBanned(ip2) {
-		t.Fatalf("ip2 should NOT be banned on max_devices denial")
+		t.Fatal("ip2 should NOT be banned on max_devices denial")
 	}
-
-	// 3. XTLS flow addon on valid UUID -> vless_session_denied, never banned.
 	flow := "xtls-rprx-vision"
-	flowHdr := buildVLESSRequest(dUUID, append([]byte{0x0a, byte(len(flow))}, flow...), CmdTCP, 443, AtypIPv4, []byte{1, 1, 1, 1})
-	fA, fB := net.Pipe()
-	go fix.srv.HandleStream(ctx, fA, ip2, accounting.ProtoVLESSTCP)
-	_, _ = fB.Write(flowHdr)
-	_, _ = io.ReadAll(fB)
-	_ = fB.Close()
+	fix.drainPipeStream(ctx, ip2, buildVLESSRequest(dUUID, append([]byte{0x0a, byte(len(flow))}, flow...), CmdTCP, 443, AtypIPv4, []byte{1, 1, 1, 1}))
 	if fix.limiter.IsBanned(ip2) {
-		t.Fatalf("ip2 should NOT be banned on XTLS flow rejection")
+		t.Fatal("ip2 should NOT be banned on XTLS flow rejection")
 	}
-
-	// 4. Unknown UUID -> vless_auth_failed + rate-limiter ban after 2 tries.
 	badIP := netip.MustParseAddr("203.0.113.99")
 	badHdr := buildVLESSRequest([16]byte{0xff, 0xee}, nil, CmdTCP, 443, AtypIPv4, []byte{1, 1, 1, 1})
-	for i := 0; i < 2; i++ {
-		bA, bB := net.Pipe()
-		go fix.srv.HandleStream(ctx, bA, badIP, accounting.ProtoVLESSTCP)
-		_, _ = bB.Write(badHdr)
-		_, _ = io.ReadAll(bB)
-		_ = bB.Close()
+	for range 2 {
+		fix.drainPipeStream(ctx, badIP, badHdr)
 	}
 	if !fix.limiter.IsBanned(badIP) {
-		t.Fatalf("badIP should be banned after 2 unknown UUID attempts")
+		t.Fatal("badIP should be banned after 2 unknown UUID attempts")
 	}
 
 	logs := fix.logs.String()
 	if !strings.Contains(logs, "event=vless_session_denied") || !strings.Contains(logs, "event=vless_auth_failed") {
 		t.Fatalf("missing expected log events:\n%s", logs)
 	}
-	if strings.Contains(logs, "ip=198.51.100.31") && strings.Contains(logs, "event=vless_auth_failed ip=198.51.100.31") {
+	if strings.Contains(logs, "event=vless_auth_failed ip=198.51.100.31") {
 		t.Fatalf("unexpected vless_auth_failed for ip2:\n%s", logs)
 	}
-	_ = binary.BigEndian
+}
+
+func TestVLESSRapid200StreamsNeverExhaustMaxStreamsPerUser(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	fix := newTestFixtureWithOpts(t, 10, 128, router.Options{
+		Dialer: loopbackDialer{}, IdleTimeout: 250 * time.Millisecond,
+		WriteTimeout: 100 * time.Millisecond, UplinkOnlyTimeout: 30 * time.Millisecond, DownlinkOnlyTimeout: 40 * time.Millisecond,
+	})
+
+	targetLn := mustListenTCP(t, nil, func(conn net.Conn) {
+		defer conn.Close()
+		var mode [1]byte
+		if _, err := io.ReadFull(conn, mode[:]); err == nil {
+			if mode[0] == 'N' {
+				_, _ = conn.Write([]byte("ok"))
+				return
+			}
+			if mode[0] == 'L' {
+				_, _ = io.Copy(io.Discard, conn)
+			}
+			<-ctx.Done()
+		}
+	})
+
+	_, hdr := fix.mustUserHeader(t, store.User{Username: "rapid_u", Protocols: "vless_tcp", MaxDevices: 2}, targetLn.Addr().(*net.TCPAddr))
+	clientIP := netip.MustParseAddr("198.51.100.88")
+	var srvWG sync.WaitGroup
+	vlessLn := mustListenTCP(t, &srvWG, func(c net.Conn) {
+		fix.srv.HandleStream(ctx, c, clientIP, accounting.ProtoVLESSTCP)
+	})
+
+	var wg sync.WaitGroup
+	var badEcho atomic.Int32
+	sem := make(chan struct{}, 48)
+	for i := 0; i < 200; i++ {
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(idx int) {
+			defer func() { <-sem; wg.Done() }()
+			cli, err := net.Dial("tcp4", vlessLn.Addr().String())
+			if err != nil {
+				badEcho.Add(1)
+				return
+			}
+			tc := cli.(*net.TCPConn)
+			_, _ = tc.Write(append(append([]byte(nil), hdr...), "NLA"[idx%3]))
+			switch idx % 3 {
+			case 0:
+				var resp [4]byte
+				if _, err := io.ReadFull(tc, resp[:]); err != nil || string(resp[:]) != "\x00\x00ok" {
+					badEcho.Add(1)
+				}
+			case 1:
+				_ = tc.CloseWrite()
+				_, _ = io.ReadAll(tc)
+			default:
+				_ = tc.SetLinger(0)
+			}
+			_ = tc.Close()
+		}(i)
+	}
+	wg.Wait()
+	_ = vlessLn.Close()
+	srvWG.Wait()
+
+	if badEcho.Load() != 0 {
+		t.Fatalf("normal VLESS streams failed: %d", badEcho.Load())
+	}
+	if strings.Contains(fix.logs.String(), accounting.ErrMaxStreamsReached.Error()) || strings.Contains(fix.logs.String(), "vless_session_denied") {
+		t.Fatalf("unexpected stream exhaustion denial:\n%s", fix.logs.String())
+	}
+	if active := fix.acct.UserLiveMetrics("rapid_u").ActiveSessions; active != 0 {
+		t.Fatalf("active sessions after 200 streams = %d, want 0", active)
+	}
 }

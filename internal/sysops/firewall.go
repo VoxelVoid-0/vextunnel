@@ -106,6 +106,11 @@ func applyIPTables(ctx context.Context, runner Runner, ports []int) error {
 	if _, err := runner.Run(ctx, "iptables", "-F", chainInput); err != nil {
 		return err
 	}
+	if _, err := runner.Run(ctx, "iptables", "-A", chainInput,
+		"-p", "icmp", "--icmp-type", "fragmentation-needed", "-j", "ACCEPT",
+	); err != nil {
+		return err
+	}
 
 	for _, p := range ports {
 		portStr := strconv.Itoa(p)

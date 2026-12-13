@@ -21,8 +21,8 @@ func TestVLESSDefaultsAndLegacyLoad(t *testing.T) {
 	if !cfg.VLESS.AllowWSTLS || !cfg.VLESS.AllowTCPTLS || cfg.VLESS.AllowWSPlain || !cfg.VLESS.UDPEnabled {
 		t.Fatalf("unexpected default VLESS flags: %+v", cfg.VLESS)
 	}
-	if cfg.VLESS.MaxStreamsPerUser != 128 {
-		t.Fatalf("default VLESS.MaxStreamsPerUser = %d, want 128", cfg.VLESS.MaxStreamsPerUser)
+	if cfg.VLESS.MaxStreamsPerUser != 512 {
+		t.Fatalf("default VLESS.MaxStreamsPerUser = %d, want 512", cfg.VLESS.MaxStreamsPerUser)
 	}
 
 	// Legacy JSON without a "vless" block or listener protocols must load cleanly with defaults.

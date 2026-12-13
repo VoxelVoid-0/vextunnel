@@ -35,6 +35,7 @@ type SystemResponse struct {
 	UptimeSec        int64                    `json:"uptime_sec"`
 	Host             telemetry.Snapshot       `json:"host"`
 	ActiveDevices    int                      `json:"active_devices"`
+	ActiveSessions   int                      `json:"active_sessions"`
 	ActiveTCPConns   int64                    `json:"active_tcp_conns"`
 	ActiveUDPStreams int64                    `json:"active_udp_streams"`
 	LiveUpBPS        int64                    `json:"live_up_bps"`
@@ -58,6 +59,7 @@ func (s *Server) handleSystem(w http.ResponseWriter, r *http.Request) {
 
 	var (
 		activeDevices    int
+		activeSessions   int
 		activeTCPConns   int64
 		activeUDPStreams int64
 		liveUpBPS        int64
@@ -66,6 +68,7 @@ func (s *Server) handleSystem(w http.ResponseWriter, r *http.Request) {
 	if s.opts.Accounting != nil {
 		for _, m := range s.opts.Accounting.AllUserLiveMetrics() {
 			activeDevices += m.ActiveDevices
+			activeSessions += m.ActiveSessions
 		}
 		activeTCPConns = s.opts.Accounting.ActiveTCPConns()
 		activeUDPStreams = s.opts.Accounting.ActiveUDPStreams()
@@ -104,6 +107,7 @@ func (s *Server) handleSystem(w http.ResponseWriter, r *http.Request) {
 		UptimeSec:        uptime,
 		Host:             hostSnap,
 		ActiveDevices:    activeDevices,
+		ActiveSessions:   activeSessions,
 		ActiveTCPConns:   activeTCPConns,
 		ActiveUDPStreams: activeUDPStreams,
 		LiveUpBPS:        liveUpBPS,

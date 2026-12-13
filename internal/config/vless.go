@@ -15,7 +15,7 @@ const (
 	ProtoVLESSWS = "vless_ws"
 
 	defaultVLESSWSPath        = "/vless"
-	defaultVLESSMaxStreams    = 128
+	defaultVLESSMaxStreams    = 512
 	minVLESSMaxStreamsPerUser = 8
 	maxVLESSMaxStreamsPerUser = 4096
 	maxVLESSWSPathLen         = 64

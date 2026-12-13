@@ -25,15 +25,15 @@ var (
 )
 
 var blockedIPv4CIDRs = []netip.Prefix{
-	netip.MustParsePrefix("0.0.0.0/8"),       // Unspecified / "this" network
-	netip.MustParsePrefix("10.0.0.0/8"),      // RFC 1918 private
-	netip.MustParsePrefix("100.64.0.0/10"),   // CGNAT (RFC 6598)
-	netip.MustParsePrefix("127.0.0.0/8"),     // Loopback
-	netip.MustParsePrefix("169.254.0.0/16"),  // Link-local & cloud metadata
-	netip.MustParsePrefix("172.16.0.0/12"),   // RFC 1918 private
-	netip.MustParsePrefix("192.168.0.0/16"),  // RFC 1918 private
-	netip.MustParsePrefix("224.0.0.0/4"),     // Multicast
-	netip.MustParsePrefix("240.0.0.0/4"),     // Reserved / future use
+	netip.MustParsePrefix("0.0.0.0/8"),          // Unspecified / "this" network
+	netip.MustParsePrefix("10.0.0.0/8"),         // RFC 1918 private
+	netip.MustParsePrefix("100.64.0.0/10"),      // CGNAT (RFC 6598)
+	netip.MustParsePrefix("127.0.0.0/8"),        // Loopback
+	netip.MustParsePrefix("169.254.0.0/16"),     // Link-local & cloud metadata
+	netip.MustParsePrefix("172.16.0.0/12"),      // RFC 1918 private
+	netip.MustParsePrefix("192.168.0.0/16"),     // RFC 1918 private
+	netip.MustParsePrefix("224.0.0.0/4"),        // Multicast
+	netip.MustParsePrefix("240.0.0.0/4"),        // Reserved / future use
 	netip.MustParsePrefix("255.255.255.255/32"), // Limited broadcast
 }
 
@@ -173,10 +173,15 @@ func NewSafeDialer(timeout time.Duration) *SafeDialer {
 	}
 
 	d := &net.Dialer{
-		Timeout:   timeout,
-		KeepAlive: 30 * time.Second,
-		Control:   SafeDialControl,
-		Resolver:  resolver,
+		Timeout: timeout,
+		KeepAliveConfig: net.KeepAliveConfig{
+			Enable:   true,
+			Idle:     15 * time.Second,
+			Interval: 5 * time.Second,
+			Count:    3,
+		},
+		Control:  SafeDialControl,
+		Resolver: resolver,
 	}
 	d.SetMultipathTCP(false)
 

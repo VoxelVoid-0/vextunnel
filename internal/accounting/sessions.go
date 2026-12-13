@@ -16,7 +16,7 @@ const (
 	defaultExpiryCheckInterval  = time.Second
 	disconnectFlushTimeout      = 3 * time.Second
 	disconnectFlushCooldownSec  = 3
-	defaultMaxStreamsPerUserCap = 128
+	defaultMaxStreamsPerUserCap = 512
 )
 
 // UsageStore persists aggregated per-user RX/TX usage increments.
