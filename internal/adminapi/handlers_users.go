@@ -1,6 +1,7 @@
 package adminapi
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
@@ -70,15 +71,20 @@ type CreateUserRequest struct {
 	Note               string     `json:"note"`
 }
 
-func (s *Server) toUserResponse(u *store.User) UserResponse {
+func (s *Server) activePortalTitle(ctx context.Context) string {
+	title, _ := portal.ResolvePortalBranding(ctx, s.opts.Store, s.opts.Portal.Title, "")
+	return title
+}
+
+func (s *Server) toUserResponse(ctx context.Context, u *store.User) UserResponse {
 	var m accounting.UserLiveMetrics
 	if s.opts.Accounting != nil {
 		m = s.opts.Accounting.UserLiveMetrics(u.Username)
 	}
-	return s.toUserResponseWithMetrics(u, m)
+	return s.toUserResponseWithMetrics(u, m, s.activePortalTitle(ctx))
 }
 
-func (s *Server) toUserResponseWithMetrics(u *store.User, m accounting.UserLiveMetrics) UserResponse {
+func (s *Server) toUserResponseWithMetrics(u *store.User, m accounting.UserLiveMetrics, portalTitle string) UserResponse {
 	var exp *time.Time
 	if !u.ExpiresAt.IsZero() {
 		t := u.ExpiresAt.UTC()
@@ -94,7 +100,7 @@ func (s *Server) toUserResponseWithMetrics(u *store.User, m accounting.UserLiveM
 		protos = []string{store.ProtoSSH}
 	}
 	var vlessURIs []string
-	for _, link := range portal.BuildVLESSURIs(*u, s.opts.Portal.PublicHost, s.opts.Portal.Title, s.opts.VLESS, s.opts.Listeners) {
+	for _, link := range portal.BuildVLESSURIs(*u, s.opts.Portal.PublicHost, portalTitle, s.opts.VLESS, s.opts.Listeners) {
 		vlessURIs = append(vlessURIs, link.URI)
 	}
 
@@ -135,6 +141,18 @@ func (s *Server) toUserResponseWithMetrics(u *store.User, m accounting.UserLiveM
 	}
 }
 
+func (s *Server) handleListGroups(w http.ResponseWriter, r *http.Request) {
+	groups, err := s.opts.Store.ListUserGroups(r.Context())
+	if err != nil {
+		s.handleStoreError(w, "list user groups", err)
+		return
+	}
+	if groups == nil {
+		groups = []store.GroupSummary{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"groups": groups})
+}
+
 func (s *Server) handleListUsers(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	rawQ := strings.TrimSpace(q.Get("q"))
@@ -145,6 +163,7 @@ func (s *Server) handleListUsers(w http.ResponseWriter, r *http.Request) {
 	rawOffset := strings.TrimSpace(q.Get("offset"))
 
 	hasFilter := rawQ != "" || rawGroup != "" || rawStatus != "" || rawProto != "" || rawLimit != "" || rawOffset != ""
+	portalTitle := s.activePortalTitle(r.Context())
 
 	var metrics map[string]accounting.UserLiveMetrics
 	if s.opts.Accounting != nil {
@@ -183,7 +202,7 @@ func (s *Server) handleListUsers(w http.ResponseWriter, r *http.Request) {
 		}
 		out := make([]UserResponse, 0, len(page.Users))
 		for i := range page.Users {
-			out = append(out, s.toUserResponseWithMetrics(&page.Users[i], metrics[page.Users[i].Username]))
+			out = append(out, s.toUserResponseWithMetrics(&page.Users[i], metrics[page.Users[i].Username], portalTitle))
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"users": out, "total": page.Total})
 		return
@@ -196,7 +215,7 @@ func (s *Server) handleListUsers(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]UserResponse, 0, len(users))
 	for i := range users {
-		out = append(out, s.toUserResponseWithMetrics(&users[i], metrics[users[i].Username]))
+		out = append(out, s.toUserResponseWithMetrics(&users[i], metrics[users[i].Username], portalTitle))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"users": out, "total": len(out)})
 }
@@ -211,7 +230,7 @@ func (s *Server) handleGetUser(w http.ResponseWriter, r *http.Request) {
 		s.handleStoreError(w, "get user", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, s.toUserResponse(u))
+	writeJSON(w, http.StatusOK, s.toUserResponse(r.Context(), u))
 }
 
 func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
@@ -286,7 +305,7 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	_ = s.opts.Store.RecordAudit(r.Context(), "admin_user_create", username, "",
+	_ = s.opts.Store.RecordAudit(r.Context(), "admin_user_create", username, auditClientIP(r.Context()),
 		fmt.Sprintf("quota=%d max_devices=%d protocols=%s", created.QuotaBytes, created.MaxDevices, created.Protocols))
-	writeJSON(w, http.StatusCreated, s.toUserResponse(created))
+	writeJSON(w, http.StatusCreated, s.toUserResponse(r.Context(), created))
 }

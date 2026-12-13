@@ -85,7 +85,7 @@ func (s *Server) handleKickSession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "session not found")
 		return
 	}
-	_ = s.opts.Store.RecordAudit(r.Context(), "admin_session_kick", "", "", "session="+rawID)
+	_ = s.opts.Store.RecordAudit(r.Context(), "admin_session_kick", "", auditClientIP(r.Context()), "session="+rawID)
 	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "kicked": true, "id": rawID})
 }
 
@@ -185,7 +185,7 @@ func (s *Server) handleBackup(w http.ResponseWriter, r *http.Request) {
 		s.handleStoreError(w, "backup store", err)
 		return
 	}
-	_ = s.opts.Store.RecordAudit(r.Context(), "admin_backup", "", "", name)
+	_ = s.opts.Store.RecordAudit(r.Context(), "admin_backup", "", auditClientIP(r.Context()), name)
 	if s.opts.Notifier != nil {
 		s.opts.Notifier.Notify(notify.Event{
 			Type:     notify.EventBackupComplete,

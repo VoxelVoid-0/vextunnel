@@ -19,19 +19,29 @@ type VLESSRuntimeSummary struct {
 	MaxStreamsPerUser int    `json:"max_streams_per_user"`
 }
 
+// ListenerRuntimeSummary describes a configured ingress listener reported by GET /v1/system.
+type ListenerRuntimeSummary struct {
+	Addr      string   `json:"addr"`
+	Mode      string   `json:"mode"`
+	Enabled   bool     `json:"enabled"`
+	Label     string   `json:"label,omitempty"`
+	Protocols []string `json:"protocols,omitempty"`
+}
+
 // SystemResponse represents the typed payload returned by GET /v1/system.
 type SystemResponse struct {
-	Status           string              `json:"status"`
-	Version          string              `json:"version"`
-	UptimeSec        int64               `json:"uptime_sec"`
-	Host             telemetry.Snapshot  `json:"host"`
-	ActiveDevices    int                 `json:"active_devices"`
-	ActiveTCPConns   int64               `json:"active_tcp_conns"`
-	ActiveUDPStreams int64               `json:"active_udp_streams"`
-	LiveUpBPS        int64               `json:"live_up_bps"`
-	LiveDownBPS      int64               `json:"live_down_bps"`
-	VLESS            VLESSRuntimeSummary `json:"vless"`
-	DB               store.DBStats       `json:"db"`
+	Status           string                   `json:"status"`
+	Version          string                   `json:"version"`
+	UptimeSec        int64                    `json:"uptime_sec"`
+	Host             telemetry.Snapshot       `json:"host"`
+	ActiveDevices    int                      `json:"active_devices"`
+	ActiveTCPConns   int64                    `json:"active_tcp_conns"`
+	ActiveUDPStreams int64                    `json:"active_udp_streams"`
+	LiveUpBPS        int64                    `json:"live_up_bps"`
+	LiveDownBPS      int64                    `json:"live_down_bps"`
+	Listeners        []ListenerRuntimeSummary `json:"listeners"`
+	VLESS            VLESSRuntimeSummary      `json:"vless"`
+	DB               store.DBStats            `json:"db"`
 }
 
 func (s *Server) handleSystem(w http.ResponseWriter, r *http.Request) {
@@ -73,6 +83,21 @@ func (s *Server) handleSystem(w http.ResponseWriter, r *http.Request) {
 		wsPath = "/vless"
 	}
 
+	listeners := make([]ListenerRuntimeSummary, 0, len(s.opts.Listeners))
+	for _, ln := range s.opts.Listeners {
+		var protos []string
+		if len(ln.Protocols) > 0 {
+			protos = append([]string(nil), ln.Protocols...)
+		}
+		listeners = append(listeners, ListenerRuntimeSummary{
+			Addr:      ln.Addr,
+			Mode:      ln.Mode,
+			Enabled:   ln.Enabled,
+			Label:     ln.Label,
+			Protocols: protos,
+		})
+	}
+
 	writeJSON(w, http.StatusOK, SystemResponse{
 		Status:           "ok",
 		Version:          s.opts.Version,
@@ -83,6 +108,7 @@ func (s *Server) handleSystem(w http.ResponseWriter, r *http.Request) {
 		ActiveUDPStreams: activeUDPStreams,
 		LiveUpBPS:        liveUpBPS,
 		LiveDownBPS:      liveDownBPS,
+		Listeners:        listeners,
 		VLESS: VLESSRuntimeSummary{
 			Enabled:           s.opts.VLESS.Enabled,
 			WSPath:            wsPath,

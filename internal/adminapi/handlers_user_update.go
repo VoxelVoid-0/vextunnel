@@ -125,7 +125,7 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	updated, err := s.opts.Store.UpdateUserAtomic(ctx, name, upd, "admin_user_update", "", strings.Join(changed, ","))
+	updated, err := s.opts.Store.UpdateUserAtomic(ctx, name, upd, "admin_user_update", auditClientIP(ctx), strings.Join(changed, ","))
 	if err != nil {
 		s.handleStoreError(w, "update user", err)
 		return
@@ -140,7 +140,7 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 			s.opts.Accounting.KickUser(name)
 		}
 	}
-	writeJSON(w, http.StatusOK, s.toUserResponse(updated))
+	writeJSON(w, http.StatusOK, s.toUserResponse(ctx, updated))
 }
 
 func protocolsRemoved(prevProtos string, updated *store.User) bool {

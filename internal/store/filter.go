@@ -30,6 +30,43 @@ type UserListPage struct {
 	Total int    `json:"total"`
 }
 
+// GroupSummary holds a non-empty user group name and its member count.
+type GroupSummary struct {
+	Name  string `json:"name"`
+	Count int    `json:"count"`
+}
+
+// ListUserGroups returns non-empty user group names and member counts ordered alphabetically.
+func (s *Store) ListUserGroups(ctx context.Context) ([]GroupSummary, error) {
+	if s == nil {
+		return nil, fmt.Errorf("%w: nil store", ErrInvalidInput)
+	}
+	rows, err := s.readDB.QueryContext(ctx, `
+		SELECT group_name, COUNT(*)
+		FROM users
+		WHERE group_name != ''
+		GROUP BY group_name
+		ORDER BY group_name ASC`,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("store: list user groups: %w", err)
+	}
+	defer rows.Close()
+
+	groups := make([]GroupSummary, 0)
+	for rows.Next() {
+		var g GroupSummary
+		if err := rows.Scan(&g.Name, &g.Count); err != nil {
+			return nil, fmt.Errorf("store: scan user group: %w", err)
+		}
+		groups = append(groups, g)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: iterate user groups: %w", err)
+	}
+	return groups, nil
+}
+
 // ListUsersFiltered queries users matching f ordered alphabetically by username.
 func (s *Store) ListUsersFiltered(ctx context.Context, f UserFilter) (UserListPage, error) {
 	if s == nil {

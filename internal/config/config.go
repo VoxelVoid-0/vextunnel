@@ -87,6 +87,7 @@ type Config struct {
 	Portal                 PortalConfig      `json:"portal"`
 	Notify                 NotifyConfig      `json:"notify"`
 	VLESS                  VLESSConfig       `json:"vless"`
+	WebAdmin               WebAdminConfig    `json:"web_admin"`
 }
 
 // Default returns sane defaults for VexTunnel v2.
@@ -121,6 +122,7 @@ func Default() Config {
 		Portal:                 defaultPortalConfig(),
 		Notify:                 defaultNotifyConfig(),
 		VLESS:                  defaultVLESSConfig(),
+		WebAdmin:               defaultWebAdminConfig(),
 	}
 }
 
@@ -208,6 +210,9 @@ func (c Config) Validate() error {
 		return err
 	}
 	if err := c.validateVLESS(); err != nil {
+		return err
+	}
+	if err := c.validateWebAdmin(); err != nil {
 		return err
 	}
 	return nil

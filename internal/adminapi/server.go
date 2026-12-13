@@ -32,6 +32,25 @@ const (
 
 var validBackupFileRe = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}\.db$`)
 
+type auditClientIPKey struct{}
+
+// WithAuditClientIP attaches a caller IP to ctx so Admin API mutations record
+// the real client IP in audit_logs.client_ip.
+func WithAuditClientIP(ctx context.Context, ip string) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, auditClientIPKey{}, strings.TrimSpace(ip))
+}
+
+func auditClientIP(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	ip, _ := ctx.Value(auditClientIPKey{}).(string)
+	return ip
+}
+
 // Options configures the Admin HTTP API server.
 type Options struct {
 	SocketPath string
@@ -54,12 +73,13 @@ type Options struct {
 // Server exposes the local management HTTP REST API over a Unix domain socket
 // or a hardened TCP4 listener.
 type Server struct {
-	opts      Options
-	authHash  [32]byte
-	hasAuth   bool
-	startedAt time.Time
-	httpSrv   *http.Server
-	logger    *slog.Logger
+	opts        Options
+	authHash    [32]byte
+	hasAuth     bool
+	startedAt   time.Time
+	coreHandler http.Handler
+	httpSrv     *http.Server
+	logger      *slog.Logger
 
 	mu         sync.Mutex
 	ln         net.Listener
@@ -103,9 +123,10 @@ func New(opts Options) (*Server, error) {
 
 	mux := http.NewServeMux()
 	s.registerRoutes(mux)
+	s.coreHandler = s.jsonHeadersMiddleware(mux)
 
 	s.httpSrv = &http.Server{
-		Handler:           s.securityMiddleware(mux),
+		Handler:           s.jsonHeadersMiddleware(s.bearerAuthMiddleware(mux)),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      30 * time.Second,
@@ -113,6 +134,12 @@ func New(opts Options) (*Server, error) {
 		MaxHeaderBytes:    16 << 10,
 	}
 	return s, nil
+}
+
+// CoreHandler returns the /v1/* HTTP handler with JSON security headers applied
+// and without Bearer authentication, for in-process delegation (e.g. WebAdmin).
+func (s *Server) CoreHandler() http.Handler {
+	return s.coreHandler
 }
 
 // Handler returns the HTTP handler with auth and security headers applied
@@ -234,6 +261,7 @@ func (s *Server) Shutdown(ctx context.Context) error {
 func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/health", s.handleHealth)
 	mux.HandleFunc("GET /v1/system", s.handleSystem)
+	mux.HandleFunc("GET /v1/groups", s.handleListGroups)
 	mux.HandleFunc("GET /v1/users", s.handleListUsers)
 	mux.HandleFunc("POST /v1/users", s.handleCreateUser)
 	mux.HandleFunc("GET /v1/users/{name}", s.handleGetUser)
@@ -252,12 +280,17 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/backup", s.handleBackup)
 }
 
-func (s *Server) securityMiddleware(next http.Handler) http.Handler {
+func (s *Server) jsonHeadersMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
+		next.ServeHTTP(w, r)
+	})
+}
 
+func (s *Server) bearerAuthMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if s.hasAuth {
 			hdr := r.Header.Get("Authorization")
 			const prefix = "Bearer "

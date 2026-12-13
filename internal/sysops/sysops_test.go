@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -238,8 +239,18 @@ func TestFirewallFail2banAndSystemdTemplates(t *testing.T) {
 	}
 	filterBytes, _ := os.ReadFile(filterPath)
 	jailBytes, _ := os.ReadFile(jailPath)
-	if !strings.Contains(string(filterBytes), "event=(?:ssh|vless)_auth_failed") {
-		t.Fatalf("filter missing ssh/vless auth_failed regex:\n%s", string(filterBytes))
+	if !strings.Contains(string(filterBytes), "event=(?:ssh|vless|webadmin)_auth_failed") {
+		t.Fatalf("filter missing ssh/vless/webadmin auth_failed regex:\n%s", string(filterBytes))
+	}
+	re := regexp.MustCompile(`^.*event=(?:ssh|vless|webadmin)_auth_failed\s+ip=(?P<host>\d{1,3}(?:\.\d{1,3}){3})\b.*$`)
+	for _, sample := range []string{
+		`level=WARN msg="ssh auth failed" event=ssh_auth_failed ip=203.0.113.10 username=alice`,
+		`level=WARN msg="vless auth failed" event=vless_auth_failed ip=203.0.113.11 reason=bad_uuid`,
+		`level=WARN msg="webadmin auth failed" event=webadmin_auth_failed ip=203.0.113.12 username=admin failures=1 banned=false`,
+	} {
+		if !re.MatchString(sample) {
+			t.Fatalf("fail2ban regex did not match sample: %s", sample)
+		}
 	}
 	if !strings.Contains(string(jailBytes), "173.245.48.0/20") || !strings.Contains(string(jailBytes), "backend = systemd") {
 		t.Fatalf("jail missing Cloudflare ignoreip or systemd backend:\n%s", string(jailBytes))

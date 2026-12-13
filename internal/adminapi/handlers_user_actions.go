@@ -20,7 +20,7 @@ func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 	if s.opts.Accounting != nil {
 		kicked = s.opts.Accounting.DeleteUserState(name)
 	}
-	_ = s.opts.Store.RecordAudit(r.Context(), "admin_user_delete", name, "", fmt.Sprintf("kicked=%d", kicked))
+	_ = s.opts.Store.RecordAudit(r.Context(), "admin_user_delete", name, auditClientIP(r.Context()), fmt.Sprintf("kicked=%d", kicked))
 	writeJSON(w, http.StatusOK, map[string]any{"status": "deleted", "kicked": kicked})
 }
 
@@ -37,7 +37,7 @@ func (s *Server) handleKickUser(w http.ResponseWriter, r *http.Request) {
 	if s.opts.Accounting != nil {
 		kicked = s.opts.Accounting.KickUser(name)
 	}
-	_ = s.opts.Store.RecordAudit(r.Context(), "admin_user_kick", name, "", fmt.Sprintf("kicked=%d", kicked))
+	_ = s.opts.Store.RecordAudit(r.Context(), "admin_user_kick", name, auditClientIP(r.Context()), fmt.Sprintf("kicked=%d", kicked))
 	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "kicked": kicked})
 }
 
@@ -68,8 +68,8 @@ func (s *Server) handleResetQuota(w http.ResponseWriter, r *http.Request) {
 	if s.opts.Accounting != nil {
 		s.opts.Accounting.SyncUser(updated)
 	}
-	_ = s.opts.Store.RecordAudit(ctx, "admin_user_reset_quota", name, "", "reset to 0")
-	writeJSON(w, http.StatusOK, s.toUserResponse(updated))
+	_ = s.opts.Store.RecordAudit(ctx, "admin_user_reset_quota", name, auditClientIP(ctx), "reset to 0")
+	writeJSON(w, http.StatusOK, s.toUserResponse(ctx, updated))
 }
 
 func (s *Server) handleRotateToken(w http.ResponseWriter, r *http.Request) {
@@ -87,8 +87,8 @@ func (s *Server) handleRotateToken(w http.ResponseWriter, r *http.Request) {
 		s.handleStoreError(w, "reload user after rotate token", err)
 		return
 	}
-	_ = s.opts.Store.RecordAudit(ctx, "admin_user_rotate_token", name, "", "rotated sub_token")
-	writeJSON(w, http.StatusOK, s.toUserResponse(updated))
+	_ = s.opts.Store.RecordAudit(ctx, "admin_user_rotate_token", name, auditClientIP(ctx), "rotated sub_token")
+	writeJSON(w, http.StatusOK, s.toUserResponse(ctx, updated))
 }
 
 func (s *Server) handleRotateUUID(w http.ResponseWriter, r *http.Request) {
@@ -110,8 +110,8 @@ func (s *Server) handleRotateUUID(w http.ResponseWriter, r *http.Request) {
 		s.handleStoreError(w, "reload user after rotate uuid", err)
 		return
 	}
-	_ = s.opts.Store.RecordAudit(ctx, "admin_user_rotate_uuid", name, "", fmt.Sprintf("rotated uuid kicked=%d", kicked))
-	writeJSON(w, http.StatusOK, s.toUserResponse(updated))
+	_ = s.opts.Store.RecordAudit(ctx, "admin_user_rotate_uuid", name, auditClientIP(ctx), fmt.Sprintf("rotated uuid kicked=%d", kicked))
+	writeJSON(w, http.StatusOK, s.toUserResponse(ctx, updated))
 }
 
 func parseUsernameParam(w http.ResponseWriter, r *http.Request) (string, bool) {

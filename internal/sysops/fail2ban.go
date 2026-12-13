@@ -22,11 +22,11 @@ const (
 )
 
 // RenderFail2banFilter returns /etc/fail2ban/filter.d/vextunnel.conf matching
-// VexTunnel's structured journald SSH and VLESS auth failure log contract.
+// VexTunnel's structured journald SSH, VLESS, and WebAdmin auth failure log contract.
 func RenderFail2banFilter() string {
 	return `[Definition]
-failregex = ^.*event=(?:ssh|vless)_auth_failed\s+.*\bip=<HOST>\b.*$
-            ^.*event=(?:ssh|vless)_auth_failed\s+ip=<HOST>\b.*$
+failregex = ^.*event=(?:ssh|vless|webadmin)_auth_failed\s+.*\bip=<HOST>\b.*$
+            ^.*event=(?:ssh|vless|webadmin)_auth_failed\s+ip=<HOST>\b.*$
 ignoreregex =
 `
 }

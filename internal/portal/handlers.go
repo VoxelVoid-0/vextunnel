@@ -4,9 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"html/template"
-	"math"
 	"net/http"
 	"strings"
 	"time"
@@ -23,6 +21,8 @@ type dailyView struct {
 }
 
 type subJSONResponse struct {
+	Title             string         `json:"title,omitempty"`
+	Notice            string         `json:"notice,omitempty"`
 	Username          string         `json:"username"`
 	Protocols         []string       `json:"protocols,omitempty"`
 	Status            string         `json:"status"`
@@ -53,6 +53,7 @@ type subJSONResponse struct {
 type pageView struct {
 	Nonce                string
 	Title                string
+	Notice               string
 	Username             string
 	Status               string
 	StatusLabel          string
@@ -93,20 +94,6 @@ type pageView struct {
 	VLESSIsIP            bool
 	VLESSLinks           []VLESSLink
 	Daily                []dailyView
-}
-
-type usageSummary struct {
-	hasQuota       bool
-	remaining      int64
-	pctInt         int
-	pctFloat       float64
-	pctText        string
-	ringClass      string
-	quotaHuman     string
-	remainingHuman string
-	usedHuman      string
-	upHuman        string
-	downHuman      string
 }
 
 func (s *Server) handleHealthz(w http.ResponseWriter, _ *http.Request) {
@@ -151,9 +138,10 @@ func (s *Server) handleSub(w http.ResponseWriter, r *http.Request) {
 	totalDown := u.UsedDownBytes + pendDown
 	totalUsed := u.UsedBytes + pendUp + pendDown
 
-	vlessLinks := BuildVLESSURIs(*u, s.opts.PublicHost, s.opts.Title, s.opts.VLESS, s.opts.Listeners)
+	portalTitle, portalNotice := ResolvePortalBranding(r.Context(), s.opts.Store, s.opts.Title, "")
+	vlessLinks := BuildVLESSURIs(*u, s.opts.PublicHost, portalTitle, s.opts.VLESS, s.opts.Listeners)
 	if v2rayFmt, ok := wantsV2RaySub(r); ok {
-		serveV2RaySub(w, r, v2rayFmt, u, s.opts.Title, totalUp, totalDown, vlessLinks)
+		serveV2RaySub(w, r, v2rayFmt, u, portalTitle, totalUp, totalDown, vlessLinks)
 		return
 	}
 
@@ -185,6 +173,8 @@ func (s *Server) handleSub(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.WriteHeader(http.StatusOK)
 		_ = json.NewEncoder(w).Encode(subJSONResponse{
+			Title:             portalTitle,
+			Notice:            portalNotice,
 			Username:          u.Username,
 			Protocols:         protos,
 			Status:            statusKey,
@@ -245,7 +235,8 @@ func (s *Server) handleSub(w http.ResponseWriter, r *http.Request) {
 	showAlert, alertClass, alertTitle, alertBody := buildStatusBanner(statusKey, usage)
 	s.renderHTML(w, r, pageView{
 		Nonce:                nonceFromContext(r.Context()),
-		Title:                s.opts.Title,
+		Title:                portalTitle,
+		Notice:               portalNotice,
 		Username:             u.Username,
 		Status:               statusKey,
 		StatusLabel:          statusLabel,
@@ -299,51 +290,4 @@ func (s *Server) renderHTML(w http.ResponseWriter, _ *http.Request, view pageVie
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(buf.Bytes())
-}
-
-func computeUsage(quotaBytes, totalUp, totalDown, totalUsed int64) usageSummary {
-	summary := usageSummary{
-		usedHuman:      formatBytes(totalUsed),
-		upHuman:        formatBytes(totalUp),
-		downHuman:      formatBytes(totalDown),
-		quotaHuman:     "Unlimited",
-		remainingHuman: "Unlimited",
-		pctText:        "∞",
-		ringClass:      "ring-unlimited",
-	}
-	if quotaBytes <= 0 {
-		return summary
-	}
-
-	summary.hasQuota = true
-	summary.quotaHuman = formatBytes(quotaBytes)
-	rem := quotaBytes - totalUsed
-	if rem < 0 {
-		rem = 0
-	}
-	summary.remaining = rem
-	summary.remainingHuman = formatBytes(rem)
-
-	pctFloat := 0.0
-	if totalUsed > 0 {
-		pctFloat = (float64(totalUsed) * 100.0) / float64(quotaBytes)
-	}
-	if math.IsNaN(pctFloat) || math.IsInf(pctFloat, 0) || pctFloat < 0 {
-		pctFloat = 0
-	} else if pctFloat > 100 {
-		pctFloat = 100
-	}
-	summary.pctFloat = math.Round(pctFloat*10) / 10
-	summary.pctInt = int(pctFloat)
-	summary.pctText = fmt.Sprintf("%.1f%%", summary.pctFloat)
-
-	switch {
-	case summary.pctFloat >= 95:
-		summary.ringClass = "ring-danger"
-	case summary.pctFloat >= 80:
-		summary.ringClass = "ring-warn"
-	default:
-		summary.ringClass = "ring-ok"
-	}
-	return summary
 }
