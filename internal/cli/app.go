@@ -83,6 +83,8 @@ func (a *App) RunCommand(ctx context.Context, args []string) error {
 		return a.cmdSysopsUpdate(ctx, args[1:])
 	case "sysops":
 		return a.runSysopsCommand(ctx, args[1:])
+	case "webadmin":
+		return a.cmdWebAdmin(ctx, args[1:])
 	default:
 		return fmt.Errorf("%w: unknown cli command %q", ErrUsage, args[0])
 	}
@@ -334,4 +336,5 @@ func (a *App) printCLIUsage(w io.Writer) {
 	fmt.Fprintln(w, "  backup [-filename f.db]   Trigger online SQLite VACUUM INTO backup")
 	fmt.Fprintln(w, "  update [-version v] [-force] Self-update VexTunnel release binary")
 	fmt.Fprintln(w, "  sysops <action>           Host network tuning, firewall, fail2ban, and unit helpers")
+	fmt.Fprintln(w, "  webadmin <action>         Configure embedded Web Admin Panel (setup|status|reset-password|disable)")
 }

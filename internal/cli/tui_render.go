@@ -31,6 +31,7 @@ var (
 		{13, "Service Control & Updates"},
 		{14, "System Ops (BBR / FW / F2B)"},
 		{15, "Domain, SSL & Access Setup"},
+		{16, "Web Admin Panel Setup"},
 	}
 )
 

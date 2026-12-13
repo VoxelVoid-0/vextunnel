@@ -1,7 +1,7 @@
 # VexTunnel v2 — Technical Specification & Engineering Plan
 
 > **Document Purpose:** Single Source of Truth for AI coding agents and human maintainers.
-> **Target System:** Single-binary, non-root, Go-based SSH-over-WebSocket & Native VLESS VPN Core (`vextunnel`) with Xray/3x-ui-grade isolation, exact TCP+UDP hard-cap accounting, embedded Full-Cone UDPGW & VLESS Connected UDP, Zero-Trust dual-format subscription portal, and CLI-managed OS tuning (`bbr+fq` / `bbr+cake`, firewall adapter, `fail2ban`).
+> **Target System:** Single-binary, non-root, Go-based SSH-over-WebSocket & Native VLESS VPN Core (`vextunnel`) with Xray/3x-ui-grade isolation, exact TCP+UDP hard-cap accounting, embedded Full-Cone UDPGW & VLESS Connected UDP, Zero-Trust dual-format subscription portal, embedded strict-CSP Web Admin Panel, and CLI-managed OS tuning (`bbr+fq` / `bbr+cake`, firewall adapter, `fail2ban`).
 
 ## 1. Non-Negotiable Architecture Rules
 
@@ -15,7 +15,7 @@ Every implementation MUST strictly obey these invariants:
    * OS-level operations (`internal/sysops`: BBR/CAKE, `tc`, `ufw`/`iptables`, `fail2ban`) MUST ONLY run on-demand via `sudo vextunnel cli` (or `install.sh`), NEVER from the 24/7 daemon.
 5. **Network Exposure Split:**
    * VPN Ingress uses a configurable `listeners` array (e.g., `:80/tcp`, optional `:443/tcp`, optional `:8880/tcp`, optional raw SSH for 3x-ui/Nginx co-existence).
-   * Client Subscription Portal (`127.0.0.1:8088`) MUST bind strictly to loopback and be exposed ONLY via Cloudflare Zero Trust Tunnel (`cloudflared`).
+   * Client Subscription Portal (`127.0.0.1:8088`) and Embedded Web Admin Panel (`127.0.0.1:8089`) MUST bind strictly to IPv4 loopback; expose via Cloudflare Zero Trust Tunnel (`cloudflared`) / SSH tunnel, or optionally via TLS-only ingress (`/sub/` for portal; 48-bit CSPRNG `/vt-panel-<12hex>` secret path on `ModeWSS` for Web Admin).
    * Admin API defaults to Unix domain socket `/run/vextunnel/admin.sock` (`0660`); any optional TCP `listen_addr` (including loopback) MUST require a non-empty `auth_token`.
 6. **MPTCP-Off & Strict IPv4 (`tcp4`/`udp4`):** All public Go listeners MUST call `SetMultipathTCP(false)`. Because systemd enforces `RestrictAddressFamilies=AF_INET AF_UNIX`, EVERY Go `Listen`, `Dial`, and `ListenUDP` call MUST explicitly use `"tcp4"` or `"udp4"` (never dual-stack `"tcp"`/`"udp"`).
 7. **Exact Hard Cap:** Bandwidth quota enforcement MUST count both TCP and UDPGW traffic and terminate active sessions immediately (via async goroutine) upon reaching `quota_bytes`.
@@ -132,6 +132,9 @@ vextunnel-v2/
 │   ├── portal/
 │   │   ├── server.go          # 127.0.0.1:8088 HTTP server + rate limit
 │   │   └── static/            # Embedded single-file dark slate dashboard
+│   ├── webadmin/              # Embedded strict-CSP Web Admin Panel (127.0.0.1:8089 + optional TLS secret path)
+│   │   ├── server.go          # Argon2id auth, SHA-256 admin_sessions, 2-layer CSRF, /api/v1/* bridge
+│   │   └── static/            # Zero-CDN embedded 5-view SPA + stealth login
 │   ├── adminapi/
 │   │   ├── server.go          # HTTP over /run/vextunnel/admin.sock
 │   │   └── client.go          # Client for `vextunnel cli` & `vextunnel doctor`
@@ -201,12 +204,13 @@ vextunnel-v2/
      * `"SS"` (verify `Peek(4) == "SSH-"`) → **Raw SSH Mode**.
      * Masked WS frame (`(b[1] & 0x80) != 0` and opcode in `{0x01, 0x02, 0x08, 0x09}`) → **WebSocket Frame Mode**.
   3. On `300ms` timeout (client waiting for server SSH banner): select **WS Frame Mode** if `Sec-WebSocket-Key` or `CF-Ray` was present, else **Raw SSH Mode**. Clear deadline and hand `net.Conn` to `sshserver`.
-* **TLS Listener (`:443` `wss` — 5-Way Zero-Regression Mux):** `MinVersion: tls.VersionTLS12`, `SessionTicketsDisabled: true`, mtime/size-checked mutex-cached `GetCertificate` loader (`tls_reload.go`). After TLS handshake, `:443` inspects initial bytes cleanly without breaking existing SSH clients:
+* **TLS Listener (`:443` `wss` — 6-Way Zero-Regression Mux):** `MinVersion: tls.VersionTLS12`, `SessionTicketsDisabled: true`, mtime/size-checked mutex-cached `GetCertificate` loader (`tls_reload.go`). After TLS handshake, `:443` inspects initial bytes cleanly without breaking existing SSH clients:
   1. `"SSH-"` prefix → Direct SSL→SSH (`sshserver`).
-  2. HTTP `GET /sub/<token>` (when `portal.expose_via_ingress: true`) → in-process Subscription Portal dispatch.
-  3. HTTP `Upgrade: websocket` matching `vless.ws_path` (supporting `?ed=2048` early data via `Sec-WebSocket-Protocol` and strict RFC 6455 masking + post-close frame guard in `NewStrictWSConn`) → `internal/vless`.
-  4. Any other HTTP/payload request → SSH-WS / legacy mobile payload parser + `AutoDetect`.
-  5. Raw VLESS v0 binary header (`version == 0x00` + 16-byte UUID) when `vless.allow_tcp_tls: true` → `internal/vless`.
+  2. Raw VLESS v0 binary header (`version == 0x00` + 16-byte UUID) when `vless.allow_tcp_tls: true` → `internal/vless`.
+  3. HTTP `GET/HEAD /sub/<token>` (when `portal.expose_via_ingress: true`) → in-process Subscription Portal dispatch.
+  4. HTTP `Upgrade: websocket` matching `vless.ws_path` (supporting `?ed=2048` early data via `Sec-WebSocket-Protocol` and strict RFC 6455 masking + post-close frame guard in `NewStrictWSConn`) → `internal/vless`.
+  5. TLS-only HTTP (`GET/HEAD/POST/PUT/PATCH/DELETE`) matching configured `web_admin.base_path` (when `web_admin.enabled && web_admin.expose_via_ingress`) → in-process `internal/webadmin` with `WithIngressTLS` context and unread JSON body preservation (never mounted on plain `:80`; `/`, `/admin`, and prefix collisions return silent `404`).
+  6. Any other HTTP/payload request → SSH-WS / legacy mobile payload parser + `AutoDetect`.
 * **Native Pure-Go VLESS Engine (`internal/vless`):**
   * Authenticates active users via constant-time UUID lookup (`store.GetUserByUUID`), enforcing per-user `protocols` (`vless_tcp`, `vless_ws`), expiry (including atomic `start_after_first_use` activation), quota hard cap, logical device limits, and `max_streams_per_user`.
   * Emits `event=vless_auth_failed ip=<real_ip>` to `journald` and shares `internal/security` brute-force protection.
@@ -285,10 +289,11 @@ vextunnel-v2/
   * `users` (v1 + **Migration v2**): `id`, `username` (UNIQUE), `password_hash`, `sub_token` (32-hex UNIQUE), `uuid` (RFC 4122 v4 UNIQUE via `idx_users_uuid`, auto-backfilled on v1→v2 upgrade), `protocols` (CSV of `ssh`, `vless_tcp`, `vless_ws`), `group_name`, `status` (`active|locked|expired|exhausted`), `locked`, `max_devices`, `quota_bytes`, `used_up_bytes`, `used_down_bytes`, `used_bytes`, `alert_flags` (bitmask `1=80%, 2=90%, 4=100%`), `expires_at`, `start_after_first_use`, `expiry_days`, `last_connected_at`, `last_client_ip`, `created_at`, `updated_at`, `note`.
   * `daily_usage`: `(user_id, day_utc)` PK, `up_bytes`, `down_bytes`.
   * `audit_logs`: `id`, `ts`, `event`, `username`, `client_ip`, `detail`.
+  * `settings` & `admin_sessions` (Migration `v2`): stores live Web Admin Argon2id credentials (`webadmin.username`, `webadmin.password_hash`, `webadmin.password_changed_at`, `webadmin.csrf_secret`), runtime portal branding overrides (`portal.title`, `portal.notice`), and SHA-256 hashed browser session tokens (`admin_sessions`) with atomic `max_sessions` eviction.
   * Live status filters (`ListUsersFiltered`) evaluate `locked`, `expired`, `exhausted`, `active`, and `depleting` from live `locked`, `expires_at`, and `quota_bytes`/`used_bytes` fields (matching `Stats()` and `User.EffectiveStatus()`).
 * Backups: Use `VACUUM INTO` for online consistent snapshots.
 
-### 5.8 Subscription Portal & Admin API (`internal/portal`, `internal/adminapi`)
+### 5.8 Subscription Portal, Embedded Web Admin Panel & Admin API (`internal/portal`, `internal/webadmin`, `internal/adminapi`)
 
 * **Sub Portal (`127.0.0.1:8088` — Zero Trust Only, optional `/sub/` ingress dispatch):**
   * **Dual-Format `/sub/<32-hex>` Contract:**
@@ -296,6 +301,10 @@ vextunnel-v2/
     * **JSON (`?format=json`):** Structured account metrics, endpoints, VLESS links, and 14-day daily usage.
     * **V2Ray Auto-Import (v2rayNG / Hiddify / Shadowrocket / Streisand User-Agent or `?format=v2ray|base64|raw`):** Returns Base64-encoded (or raw newline) `vless://` URIs with `Subscription-Userinfo: upload=...; download=...; total=...; expire=...`, `Profile-Title`, and `Profile-Update-Interval` headers.
   * Pre-DB regex `^[a-f0-9]{32}$`, rate limit `30 req/min` per `CF-Connecting-IP` (trusted ONLY from `127.0.0.1` or Cloudflare IPv4 CIDRs on ingress), headers: `X-Robots-Tag: noindex, nofollow`, `X-Content-Type-Options: nosniff`, strict `CSP`.
+* **Embedded Web Admin Panel (`127.0.0.1:8089` — Dual Exposure: Zero Trust Loopback or `:443` TLS Secret Path):**
+  * **Zero-Duplication In-Memory Bridge:** Wraps `adminapi.Server.CoreHandler()` under `<base_path>/api/v1/*` with `WithAuditClientIP`, plus dedicated auth/session, live portal branding (`GET/PUT /api/settings/portal`), and SVG QR (`GET /api/users/{name}/qr`) endpoints. Zero `os/exec` calls; OS operations remain strictly CLI-only (Option 14/15).
+  * **Fail-Closed Auth & Sessions:** Requires initialized Argon2id credentials in SQLite `settings` (refuses daemon start if uninitialized; never ships a default password), reads credentials live from SQLite (`reset-password` applies with zero restart), stores only `SHA-256(token)` in `admin_sessions` (`HttpOnly`, `SameSite=Strict`, `Secure`, `Path=<base_path>`), enforces 2-layer CSRF (`Sec-Fetch-Site`/`Origin`/JSON + HMAC `X-Vex-CSRF`), per-request 16-byte CSPRNG nonce CSP (`default-src 'none'`), and emits `event=webadmin_auth_failed ip=<real_ip>` to `journald`.
+  * **CLI / TUI / Doctor:** Managed via `vextunnel cli webadmin {setup|status|reset-password|disable}` or `sudo vex` **Option 16 (`Web Admin Panel Setup`)**, and audited by `vextunnel doctor` (`webadmin_config`, masking secret tails as `ingress=/vt-panel-***`).
 * **Admin API (`/run/vextunnel/admin.sock` default, optional TCP `listen_addr`):**
   * Endpoints: `/v1/users` (CRUD + query/group/status/protocol pagination), `/v1/users/{name}/kick`, `/v1/users/{name}/reset-quota`, `/v1/users/{name}/rotate-token`, `/v1/users/{name}/rotate-uuid`, `/v1/sessions`, `DELETE /v1/sessions/{id}`, `/v1/system` (host telemetry via `internal/telemetry` + DB/VLESS stats), `/v1/health`, `/v1/logs`, `/v1/audit`, `/v1/backup`.
   * Any TCP `listen_addr` bind (including loopback TCP) MUST require a non-empty Bearer `auth_token`.
@@ -337,7 +346,7 @@ Detect host vCPU count, RAM, default egress NIC, kernel version, and `sch_cake` 
 
 #### C. `fail2ban` Integration (`fail2ban.go`)
 
-* Generate `/etc/fail2ban/filter.d/vextunnel.conf` matching `event=(?:ssh|vless)_auth_failed` with `ip=<HOST>`.
+* Generate `/etc/fail2ban/filter.d/vextunnel.conf` matching `event=(?:ssh|vless|webadmin)_auth_failed` with `ip=<HOST>`.
 * Generate `/etc/fail2ban/jail.d/vextunnel.conf` using `backend = systemd`, `journalmatch = _SYSTEMD_UNIT=vextunnel.service`, `banaction = nftables-multiport` (fallback `iptables-multiport`), `maxretry = 5`, `findtime = 10m`, `bantime = 6h`.
 * **Cloudflare Proxy Safety:** Automatically ignore Cloudflare IP ranges (or disable kernel ban for proxied ingress) so Cloudflare Edge IPs are NEVER banned.
 

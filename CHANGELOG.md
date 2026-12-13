@@ -4,6 +4,23 @@ All notable changes to VexTunnel are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.3.0] - 2026-12-13
+
+### Added & Improved
+
+- **Wave 1 — Web Admin Config, Auth/Session/CSRF Backend, Zero-Duplication API Bridge & Fail2ban (`internal/config`, `internal/store`, `internal/portal`, `internal/adminapi`, `internal/webadmin`, `internal/sysops`, `deploy/fail2ban`):**
+  - Added `web_admin` configuration (`enabled`, loopback-only `listen_addr` defaulting to `127.0.0.1:8089`, `base_path`, `expose_via_ingress`, `session_ttl_hours`, `max_sessions`) with strict IPv4 loopback enforcement, portal port-collision checks, `/vt-panel-<12hex>` CSPRNG secret path generation, and WSS listener requirements for ingress exposure.
+  - Implemented Argon2id admin credentials stored live in existing SQLite `settings` (zero schema migration; fail-closed with zero default password), SHA-256 hashed `admin_sessions` cookies (`HttpOnly`, `SameSite=Strict`, `Secure`, `Path=<base_path>`) with atomic `CreateAdminSessionWithCap` eviction, two-layer CSRF protection (`Sec-Fetch-Site` + `Origin` + JSON media type + session-bound HMAC `X-Vex-CSRF`), pre-hash brute-force banning, and Fail2ban regex updates matching `event=(?:ssh|vless|webadmin)_auth_failed`.
+  - Exposed in-memory `adminapi.Server.CoreHandler()` + `WithAuditClientIP` bridge (zero duplicated `/v1/*` logic), `GET /v1/groups`, runtime `Listeners` summary in `GET /v1/system`, live SQLite `portal.title`/`portal.notice` branding overrides (`internal/portal/branding.go`), and on-demand SVG QR data-URI generation (`GET /api/users/{name}/qr`).
+- **Wave 2 — Embedded Zero-CDN Strict-CSP 5-View UI, 6-Way `:443` TLS Secret-Path Mux & Daemon Wiring (`internal/webadmin`, `internal/ingress`, `cmd/vextunnel`):**
+  - Built embedded dark/light-slate 5-view Web Admin SPA (`embed.FS`, zero Node/CDN, per-request 16-byte CSPRNG nonce CSP `default-src 'none'`, zero inline `style=`/`onclick=`, unauthenticated stealth login screen leaking zero branding/version) featuring **Overview** (live CPU/RAM/Disk SVG ring gauges, tunnel/NIC speed, 1-click user health filter cards), **Users** (search/status/protocol/group filters, 1-click VLESS/SSH/Combo quick-create, instant Share & QR modal), **Live Sessions** (3s visibility-paused polling + 1-click kick), **Logs & Audit** (daemon logs, audit viewer, SQLite hot backup), and **Settings & Security** (password rotation, active browser session manager, live portal branding).
+  - Upgraded `:443` `wss` ingress to a zero-regression **6-way mux** dispatching TLS-only secret-path Web Admin HTTP requests (`GET/HEAD/POST/PUT/PATCH/DELETE`) with `WithIngressTLS` propagation and unread JSON body preservation while returning silent `404` on `/`, `/admin`, prefix collisions, and plain `:80`.
+  - Wired fail-closed `webadmin.IsInitialized` startup guard, shared `*adminapi.Server` / `*telemetry.Collector`, masked secret-path startup logging, and graceful shutdown in `cmd/vextunnel/serve.go`.
+- **Wave 3 — Scriptable `webadmin` CLI, TUI Option 16, `vextunnel doctor` Audit & Release Docs (`internal/cli`, `docs/SPEC.md`, `README.md`, `CHANGELOG.md`):**
+  - Added scriptable `vextunnel cli webadmin` subcommands: `setup` (`-username`, `-password-stdin`, `-mode loopback|ingress`, `-listen`, `-base-path`, `-regenerate-path`), `status [-json]` (with live active browser session count & Panel URL), `reset-password` (live SQLite update + session revocation with zero daemon restart), and `disable`.
+  - Added symmetrically balanced **Option 16 (`Web Admin Panel Setup`)** to `sudo vex` TUI (`1..8` Users, `9..16` Monitor & Operations) for guided exposure-mode switching, secret-path rotation, live password resets, and disabling.
+  - Added `webadmin_config` audit to `vextunnel doctor` verifying loopback binding, portal port isolation, read-only SQLite Argon2id initialization, WSS/path/length/diversity guards, and masked secret-path output (`ingress=/vt-panel-***`).
+
 ## [2.2.0] - 2026-12-13
 
 ### Added & Improved
