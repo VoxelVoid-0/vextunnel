@@ -28,18 +28,36 @@ var (
 )
 
 // WSConn adapts a net.Conn (typically *BufferedConn) into an RFC 6455 binary
-// WebSocket stream satisfying net.Conn for the SSH-2 layer.
+// WebSocket stream satisfying net.Conn for the SSH-2 and VLESS layers.
 type WSConn struct {
 	net.Conn
-	readMu    sync.Mutex
-	writeMu   sync.Mutex
-	pending   []byte
-	closeSent bool
+	readMu     sync.Mutex
+	writeMu    sync.Mutex
+	pending    []byte
+	closeSent  bool
+	strictMask bool
 }
 
-// NewWSConn wraps conn in an RFC 6455 server-side binary frame adapter.
+// NewWSConn wraps conn in an RFC 6455 server-side binary frame adapter with
+// relaxed client masking for mobile SSH-WS compatibility.
 func NewWSConn(conn net.Conn) *WSConn {
 	return &WSConn{Conn: conn}
+}
+
+// NewStrictWSConn wraps conn in a strict RFC 6455 server-side binary frame
+// adapter for VLESS WS, pre-loading optional earlyData (?ed=2048).
+func NewStrictWSConn(conn net.Conn, earlyData []byte) *WSConn {
+	var pend []byte
+	if len(earlyData) > 0 {
+		pend = append([]byte(nil), earlyData...)
+	}
+	return &WSConn{Conn: conn, pending: pend, strictMask: true}
+}
+
+// CloseWrite sends an RFC 6455 Close frame without tearing down the uplink
+// reader during half-close grace windows.
+func (w *WSConn) CloseWrite() error {
+	return w.sendClose(nil)
 }
 
 // Read decodes incoming WebSocket frames and copies payload bytes into p.
@@ -111,6 +129,9 @@ func (w *WSConn) readFrame() (byte, []byte, error) {
 
 	opcode := hdr[0] & 0x0F
 	masked := (hdr[1] & 0x80) != 0
+	if w.strictMask && ((hdr[0]&0x70) != 0 || !masked) {
+		return 0, nil, ErrWSProtocol
+	}
 	length := uint64(hdr[1] & 0x7F)
 
 	switch length {

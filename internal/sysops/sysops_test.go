@@ -238,8 +238,8 @@ func TestFirewallFail2banAndSystemdTemplates(t *testing.T) {
 	}
 	filterBytes, _ := os.ReadFile(filterPath)
 	jailBytes, _ := os.ReadFile(jailPath)
-	if !strings.Contains(string(filterBytes), "event=ssh_auth_failed") {
-		t.Fatalf("filter missing ssh_auth_failed regex:\n%s", string(filterBytes))
+	if !strings.Contains(string(filterBytes), "event=(?:ssh|vless)_auth_failed") {
+		t.Fatalf("filter missing ssh/vless auth_failed regex:\n%s", string(filterBytes))
 	}
 	if !strings.Contains(string(jailBytes), "173.245.48.0/20") || !strings.Contains(string(jailBytes), "backend = systemd") {
 		t.Fatalf("jail missing Cloudflare ignoreip or systemd backend:\n%s", string(jailBytes))

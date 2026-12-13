@@ -1,7 +1,6 @@
 package ingress
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -14,19 +13,11 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/VoxelVoid-0/vextunnel/internal/config"
 )
 
 const portalSilent404WriteTimeout = 2 * time.Second
-
-type httpPrecheck struct {
-	isHTTP         bool
-	method         string
-	target         string
-	hasUpgrade     bool
-	hasExpect100   bool
-	isBrowserProbe bool
-	cfConnectingIP string
-}
 
 type prefixConn struct {
 	net.Conn
@@ -49,7 +40,7 @@ func (p *prefixConn) CloseWrite() error {
 	return errors.ErrUnsupported
 }
 
-func (s *Server) dispatchHTTPOrUpgrade(ctx context.Context, bc *BufferedConn, meta ConnMeta, cfPeer bool) {
+func (s *Server) dispatchHTTPOrUpgrade(ctx context.Context, al activeListener, bc *BufferedConn, meta ConnMeta, cfPeer bool, isTLS bool) {
 	pre, raw, err := inspectInitialHTTPHeader(bc, DefaultMaxHeaderBytes)
 	if err != nil {
 		s.opts.Logger.Debug("ingress payload rejected", "remote", meta.RemoteAddr.String(), "err", err)
@@ -57,6 +48,9 @@ func (s *Server) dispatchHTTPOrUpgrade(ctx context.Context, bc *BufferedConn, me
 	}
 
 	if !pre.isHTTP && bytes.HasPrefix(raw, []byte("SSH-")) {
+		if !al.cfg.AllowsProtocol(config.ProtoSSH) {
+			return
+		}
 		replayBC := NewBufferedConn(&prefixConn{Conn: bc, prefix: raw}, DefaultMaxHeaderBytes)
 		_ = replayBC.SetReadDeadline(time.Time{})
 		meta.StreamMode = StreamRawSSH
@@ -64,13 +58,7 @@ func (s *Server) dispatchHTTPOrUpgrade(ctx context.Context, bc *BufferedConn, me
 		return
 	}
 
-	if !pre.isHTTP || pre.hasUpgrade || pre.hasExpect100 {
-		replayBC := NewBufferedConn(&prefixConn{Conn: bc, prefix: raw}, DefaultMaxHeaderBytes)
-		s.finishHTTPUpgrade(ctx, replayBC, meta, cfPeer, pre.cfConnectingIP)
-		return
-	}
-
-	if strings.HasPrefix(pre.target, "/sub/") {
+	if pre.isHTTP && !pre.hasUpgrade && !pre.hasExpect100 && strings.HasPrefix(pre.target, "/sub/") {
 		if s.opts.PortalHandler != nil && (pre.method == http.MethodGet || pre.method == http.MethodHead) && isPortalSubTarget(pre.target) {
 			if cfPeer {
 				realIP, _ := s.opts.CFMatcher.ExtractClientIP(meta.RemoteAddr, pre.cfConnectingIP)
@@ -88,7 +76,24 @@ func (s *Server) dispatchHTTPOrUpgrade(ctx context.Context, bc *BufferedConn, me
 		return
 	}
 
-	if !s.opts.AllowNonWSPayloads {
+	if pre.isHTTP && pre.method == http.MethodGet && pre.hasUpgradeWS && matchesVLESSWSPath(pre.target, s.opts.VLESSWSPath) && s.canServeVLESSWS(al, isTLS) {
+		s.handleVLESSWSUpgrade(ctx, bc, pre, meta, cfPeer)
+		return
+	}
+
+	if !pre.isHTTP || pre.hasUpgrade || pre.hasExpect100 {
+		if !al.cfg.AllowsProtocol(config.ProtoSSH) {
+			if pre.isHTTP {
+				writeSilent404(bc, pre.method == http.MethodHead)
+			}
+			return
+		}
+		replayBC := NewBufferedConn(&prefixConn{Conn: bc, prefix: raw}, DefaultMaxHeaderBytes)
+		s.finishHTTPUpgrade(ctx, replayBC, meta, cfPeer, pre.cfConnectingIP)
+		return
+	}
+
+	if !s.opts.AllowNonWSPayloads || !al.cfg.AllowsProtocol(config.ProtoSSH) {
 		writeSilent404(bc, pre.method == http.MethodHead)
 		return
 	}
@@ -144,89 +149,6 @@ func (s *Server) finishHTTPUpgrade(ctx context.Context, bc *BufferedConn, meta C
 
 	meta.StreamMode = mode
 	s.opts.Handler(ctx, streamConn, meta)
-}
-
-func inspectInitialHTTPHeader(bc *BufferedConn, maxBytes int) (httpPrecheck, []byte, error) {
-	var pre httpPrecheck
-	if maxBytes <= 0 {
-		maxBytes = DefaultMaxHeaderBytes
-	}
-
-	raw := make([]byte, 0, 512)
-	firstLine := true
-
-	for {
-		lineBytes, err := bc.ReadSlice('\n')
-		if len(lineBytes) > 0 {
-			raw = append(raw, lineBytes...)
-		}
-		if errors.Is(err, bufio.ErrBufferFull) || len(raw) > maxBytes {
-			return pre, raw, ErrHeaderTooLarge
-		}
-		if err != nil {
-			return pre, raw, err
-		}
-
-		line := strings.TrimRight(string(lineBytes), "\r\n")
-		if firstLine {
-			firstLine = false
-			method, target, ok := parsePrecheckRequestLine(line)
-			if !ok {
-				return pre, raw, nil
-			}
-			pre.isHTTP = true
-			pre.method = method
-			pre.target = target
-			continue
-		}
-
-		if line == "" {
-			return pre, raw, nil
-		}
-
-		key, val, ok := strings.Cut(line, ":")
-		if !ok {
-			pre.isHTTP = false
-			return pre, raw, nil
-		}
-		applyPrecheckHeader(&pre, strings.TrimSpace(key), strings.TrimSpace(val))
-	}
-}
-
-func parsePrecheckRequestLine(line string) (string, string, bool) {
-	parts := strings.SplitN(line, " ", 3)
-	if len(parts) != 3 {
-		return "", "", false
-	}
-	method := strings.ToUpper(strings.TrimSpace(parts[0]))
-	target := strings.TrimSpace(parts[1])
-	proto := strings.ToUpper(strings.TrimSpace(parts[2]))
-	if method == "" || target == "" || !strings.HasPrefix(proto, "HTTP/") {
-		return "", "", false
-	}
-	return method, target, true
-}
-
-func applyPrecheckHeader(pre *httpPrecheck, key, val string) {
-	lowerKey := strings.ToLower(key)
-	switch {
-	case lowerKey == "upgrade":
-		if val != "" {
-			pre.hasUpgrade = true
-		}
-	case lowerKey == "expect":
-		if strings.EqualFold(val, "100-continue") {
-			pre.hasExpect100 = true
-		}
-	case lowerKey == "accept":
-		if strings.Contains(strings.ToLower(val), "text/html") {
-			pre.isBrowserProbe = true
-		}
-	case lowerKey == "cf-connecting-ip":
-		pre.cfConnectingIP = val
-	case strings.HasPrefix(lowerKey, "sec-fetch-"):
-		pre.isBrowserProbe = true
-	}
 }
 
 func isPortalSubTarget(target string) bool {

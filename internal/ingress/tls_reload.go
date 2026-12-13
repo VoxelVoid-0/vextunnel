@@ -97,3 +97,16 @@ func (r *certReloader) getCertificate(_ *tls.ClientHelloInfo) (*tls.Certificate,
 	r.logger.Info("ingress tls certificate reloaded", "cert_file", r.certFile)
 	return r.cert, nil
 }
+
+func buildWSSConfig(certFile, keyFile string, logger *slog.Logger) (*tls.Config, error) {
+	reloader, err := newCertReloader(certFile, keyFile, logger)
+	if err != nil {
+		return nil, err
+	}
+	return &tls.Config{
+		GetCertificate:         reloader.getCertificate,
+		MinVersion:             tls.VersionTLS12,
+		NextProtos:             []string{"http/1.1"},
+		SessionTicketsDisabled: true,
+	}, nil
+}

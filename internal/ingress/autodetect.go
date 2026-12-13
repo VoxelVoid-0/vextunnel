@@ -18,6 +18,8 @@ const (
 	StreamRawSSH StreamMode = iota + 1
 	// StreamWebSocket wraps SSH-2 bytes inside RFC 6455 frames.
 	StreamWebSocket
+	// StreamVLESS carries raw VLESS v0 wire bytes over TLS.
+	StreamVLESS
 )
 
 // String returns a human-readable StreamMode label.
@@ -27,6 +29,8 @@ func (m StreamMode) String() string {
 		return "raw_ssh"
 	case StreamWebSocket:
 		return "websocket"
+	case StreamVLESS:
+		return "vless"
 	default:
 		return "unknown"
 	}

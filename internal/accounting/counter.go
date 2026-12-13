@@ -148,6 +148,14 @@ func (c *CountingConn) Write(p []byte) (int, error) {
 	return n, err
 }
 
+// CloseWrite forwards half-close to the underlying connection if supported.
+func (c *CountingConn) CloseWrite() error {
+	if cw, ok := c.Conn.(interface{ CloseWrite() error }); ok {
+		return cw.CloseWrite()
+	}
+	return errors.ErrUnsupported
+}
+
 // CountingRWC wraps an io.ReadWriteCloser (such as a direct-tcpip or UDPGW
 // channel) to atomically attribute traffic directly to a Session.
 type CountingRWC struct {

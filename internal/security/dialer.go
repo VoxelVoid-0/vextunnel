@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/netip"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -206,4 +207,45 @@ func (s *SafeDialer) DialContext(ctx context.Context, network, address string) (
 		address = netip.AddrPortFrom(ip.Unmap(), uint16(portNum)).String()
 	}
 	return s.dialer.DialContext(ctx, "tcp4", address)
+}
+
+// LookupIPv4 resolves host strictly over IPv4 within a 3s timeout and returns
+// the first unmapped IPv4 address that passes !IsBlockedIP.
+func (s *SafeDialer) LookupIPv4(ctx context.Context, host string) (netip.Addr, error) {
+	host = strings.TrimSpace(host)
+	if host == "" || s == nil || s.dialer == nil || s.dialer.Resolver == nil {
+		return netip.Addr{}, fmt.Errorf("%w: invalid host or dialer", ErrInvalidTarget)
+	}
+	if ip, err := netip.ParseAddr(host); err == nil {
+		ip = ip.Unmap()
+		if IsBlockedIP(ip) {
+			return netip.Addr{}, fmt.Errorf("%w: %s", ErrBlockedAddress, ip)
+		}
+		return ip, nil
+	}
+
+	lookupCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+
+	addrs, err := s.dialer.Resolver.LookupNetIP(lookupCtx, "ip4", host)
+	if err != nil {
+		return netip.Addr{}, err
+	}
+
+	sawBlocked := false
+	for _, raw := range addrs {
+		ip := raw.Unmap()
+		if !ip.IsValid() || !ip.Is4() {
+			continue
+		}
+		if IsBlockedIP(ip) {
+			sawBlocked = true
+			continue
+		}
+		return ip, nil
+	}
+	if sawBlocked {
+		return netip.Addr{}, fmt.Errorf("%w: %s", ErrBlockedAddress, host)
+	}
+	return netip.Addr{}, fmt.Errorf("%w: no valid IPv4 address for %q", ErrInvalidTarget, host)
 }

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"maps"
 	"net/netip"
+	"sync"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -19,6 +20,9 @@ const authDBLookupTimeout = 3 * time.Second
 
 // ErrAuthFailed is returned when SSH credentials are invalid.
 var ErrAuthFailed = errors.New("sshserver: authentication failed")
+
+// ErrProtocolNotAllowed indicates the user account is not permitted to use SSH.
+var ErrProtocolNotAllowed = errors.New("sshserver: ssh protocol not allowed for user")
 
 // Authenticator verifies SSH password authentication attempts.
 type Authenticator interface {
@@ -67,19 +71,26 @@ func (a *StaticAuthenticator) Authenticate(username string, password []byte, _ n
 	return nil
 }
 
+type connectionTracker interface {
+	onAuthSuccess(user *store.User, clientIP netip.Addr, prevTouchUnix int64)
+}
+
 // SQLiteAuthenticator verifies VPN accounts stored in SQLite using PBKDF2/Argon2id
 // and enforces lock, expiry, and quota states before granting SSH access.
 type SQLiteAuthenticator struct {
-	store *store.Store
-	acct  *accounting.Manager
+	store       *store.Store
+	acct        *accounting.Manager
+	touchMu     sync.Mutex
+	lastDBTouch map[string]int64
 }
 
 // NewSQLiteAuthenticator constructs an Authenticator backed by st and optional
 // live accounting state acct.
 func NewSQLiteAuthenticator(st *store.Store, acct *accounting.Manager) *SQLiteAuthenticator {
 	return &SQLiteAuthenticator{
-		store: st,
-		acct:  acct,
+		store:       st,
+		acct:        acct,
+		lastDBTouch: make(map[string]int64),
 	}
 }
 
@@ -113,6 +124,9 @@ func (a *SQLiteAuthenticator) AuthenticateUser(username string, password []byte,
 	}
 	if user.IsLocked() {
 		return nil, accounting.ErrUserLocked
+	}
+	if !user.HasProtocol(store.ProtoSSH) {
+		return nil, ErrProtocolNotAllowed
 	}
 	if user.IsExpired(time.Now().UTC()) {
 		return nil, accounting.ErrUserExpired
@@ -205,6 +219,9 @@ func (s *Server) authenticateConn(
 				"username", username,
 			)
 		case isSessionDeniedError(err):
+			if s.rateLimiter != nil {
+				s.rateLimiter.RecordSuccess(clientIP)
+			}
 			s.logger.Warn("ssh session denied",
 				"event", "ssh_session_denied",
 				"reason", err.Error(),
@@ -226,7 +243,9 @@ func (s *Server) authenticateConn(
 		s.rateLimiter.RecordSuccess(clientIP)
 	}
 
+	var prevTouchUnix int64
 	if s.accounting != nil {
+		prevTouchUnix = s.accounting.UserLiveMetrics(user.Username).LastTouchUnix
 		sess, regErr := s.accounting.RegisterSession(user, clientIP, cancel, closeRaw)
 		if regErr != nil {
 			s.logger.Warn("ssh session denied",
@@ -238,6 +257,9 @@ func (s *Server) authenticateConn(
 			return nil, ErrAuthFailed
 		}
 		countedConn.Attach(sess)
+	}
+	if tracker, ok := s.auth.(connectionTracker); ok {
+		tracker.onAuthSuccess(user, clientIP, prevTouchUnix)
 	}
 
 	s.logger.Info("ssh auth succeeded",
@@ -253,9 +275,60 @@ func (s *Server) authenticateConn(
 	}, nil
 }
 
+func (a *SQLiteAuthenticator) onAuthSuccess(user *store.User, clientIP netip.Addr, prevTouchUnix int64) {
+	if a == nil || a.store == nil || user == nil {
+		return
+	}
+	now := time.Now().UTC()
+	ctx, cancel := context.WithTimeout(context.Background(), authDBLookupTimeout)
+	defer cancel()
+
+	if user.StartAfterFirstUse && user.ExpiresAt.IsZero() && user.ExpiryDays > 0 {
+		expAt, _, err := a.store.ActivateFirstUseExpiry(ctx, user.Username, clientIP.String(), now)
+		if err == nil && !expAt.IsZero() {
+			user.ExpiresAt = expAt
+			if a.acct != nil {
+				a.acct.SyncUserExpiry(user.Username, expAt)
+			}
+			a.touchMu.Lock()
+			if a.lastDBTouch == nil {
+				a.lastDBTouch = make(map[string]int64)
+			}
+			a.lastDBTouch[user.Username] = now.Unix()
+			a.touchMu.Unlock()
+		}
+		return
+	}
+
+	nowUnix := now.Unix()
+	if prevTouchUnix > 0 && nowUnix-prevTouchUnix < 60 {
+		return
+	}
+	if !user.LastConnectedAt.IsZero() && now.Sub(user.LastConnectedAt) < 60*time.Second {
+		return
+	}
+	a.touchMu.Lock()
+	if a.lastDBTouch == nil {
+		a.lastDBTouch = make(map[string]int64)
+	}
+	if len(a.lastDBTouch) > 4096 {
+		clear(a.lastDBTouch)
+	}
+	prev, ok := a.lastDBTouch[user.Username]
+	if ok && nowUnix-prev < 60 {
+		a.touchMu.Unlock()
+		return
+	}
+	a.lastDBTouch[user.Username] = nowUnix
+	a.touchMu.Unlock()
+
+	_ = a.store.TouchUserConnection(ctx, user.Username, clientIP.String(), now)
+}
+
 func isSessionDeniedError(err error) bool {
 	return errors.Is(err, accounting.ErrQuotaExceeded) ||
 		errors.Is(err, accounting.ErrUserExpired) ||
 		errors.Is(err, accounting.ErrUserLocked) ||
-		errors.Is(err, accounting.ErrMaxDevicesReached)
+		errors.Is(err, accounting.ErrMaxDevicesReached) ||
+		errors.Is(err, ErrProtocolNotAllowed)
 }

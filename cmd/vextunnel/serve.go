@@ -124,14 +124,15 @@ func runServeWithContext(ctx context.Context, args []string, stderr io.Writer) i
 		if cfg.MultiLoginPolicy == config.MultiLoginPolicyStrictReject {
 			multiLoginPolicy = accounting.PolicyStrictReject
 		}
-		acctMgr = accounting.NewManager(accounting.Options{
-			Store:            st,
-			FlushInterval:    time.Duration(cfg.AccountingFlushSec) * time.Second,
-			MultiLoginPolicy: multiLoginPolicy,
-			Logger:           logger,
-			OnQuotaExceeded:  buildQuotaExceededHook(st, notifier, cfg.Notify.Events),
-			OnUserExpired:    buildUserExpiredHook(st, notifier, cfg.Notify.Events),
-			OnQuotaThreshold: buildQuotaThresholdHook(st, notifier, cfg.Notify.Events),
+		acctMgr = accounting.NewManager(accounting.ManagerConfig{
+			Store:             st,
+			FlushInterval:     time.Duration(cfg.AccountingFlushSec) * time.Second,
+			MultiLoginPolicy:  multiLoginPolicy,
+			MaxStreamsPerUser: cfg.VLESS.MaxStreamsPerUser,
+			Logger:            logger,
+			OnQuotaExceeded:   buildQuotaExceededHook(st, notifier, cfg.Notify.Events),
+			OnUserExpired:     buildUserExpiredHook(st, notifier, cfg.Notify.Events),
+			OnQuotaThreshold:  buildQuotaThresholdHook(st, notifier, cfg.Notify.Events),
 		})
 		acctMgr.Start(ctx)
 		stopAcctShutdown := context.AfterFunc(ctx, acctMgr.BeginShutdown)
@@ -212,12 +213,23 @@ func runServeWithContext(ctx context.Context, args []string, stderr io.Writer) i
 		}
 	}
 
+	vlessHandler, err := buildVLESSHandler(cfg, st, acctMgr, rtr, rateLimiter, notifier, logger)
+	if err != nil {
+		logger.Error("failed to initialize vless server", "err", err)
+		return exitFailed
+	}
+
 	ingSrv, err := ingress.NewServer(ingress.Options{
 		Listeners:          cfg.Listeners,
 		MaxConcurrentConns: cfg.MaxConcurrentConns,
 		MaxConnsPerIP:      cfg.MaxConnsPerIP,
 		AllowNonWSPayloads: cfg.AllowNonWSPayloads,
 		Send100Continue:    cfg.Send100Continue,
+		VLESSHandler:       vlessHandler,
+		VLESSWSPath:        cfg.VLESS.WSPath,
+		VLESSTCPTLS:        cfg.VLESS.AllowTCPTLS,
+		VLESSWSTLS:         cfg.VLESS.AllowWSTLS,
+		VLESSWSPlain:       cfg.VLESS.AllowWSPlain,
 		PortalHandler:      portalHandler,
 		Logger:             logger,
 		Handler: func(connCtx context.Context, conn net.Conn, meta ingress.ConnMeta) {

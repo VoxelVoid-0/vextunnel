@@ -29,6 +29,9 @@ type ConnMeta struct {
 // ConnHandler processes an accepted ingress connection after pre-auth framing.
 type ConnHandler func(ctx context.Context, conn net.Conn, meta ConnMeta)
 
+// VLESSConnHandler processes an accepted VLESS v0 stream (TLS/TCP or WebSocket).
+type VLESSConnHandler func(ctx context.Context, conn net.Conn, meta ConnMeta, proto string)
+
 // Options configures an ingress Server.
 type Options struct {
 	Listeners          []config.ListenerConfig
@@ -40,6 +43,11 @@ type Options struct {
 	AutoDetectTimeout  time.Duration
 	CFMatcher          *security.CloudflareMatcher
 	Handler            ConnHandler
+	VLESSHandler       VLESSConnHandler
+	VLESSWSPath        string
+	VLESSTCPTLS        bool
+	VLESSWSTLS         bool
+	VLESSWSPlain       bool
 	PortalHandler      http.Handler
 	Logger             *slog.Logger
 }
@@ -107,15 +115,11 @@ func (s *Server) Listen(ctx context.Context) error {
 
 		var tlsCfg *tls.Config
 		if lnCfg.Mode == config.ModeWSS {
-			reloader, err := newCertReloader(lnCfg.TLSCertFile, lnCfg.TLSKeyFile, s.opts.Logger)
+			var err error
+			tlsCfg, err = buildWSSConfig(lnCfg.TLSCertFile, lnCfg.TLSKeyFile, s.opts.Logger)
 			if err != nil {
 				closeBound()
 				return fmt.Errorf("ingress: load TLS keypair for %q: %w", lnCfg.Addr, err)
-			}
-			tlsCfg = &tls.Config{
-				GetCertificate:         reloader.getCertificate,
-				MinVersion:             tls.VersionTLS12,
-				SessionTicketsDisabled: true,
 			}
 		}
 
@@ -289,7 +293,7 @@ func (s *Server) handleConn(ctx context.Context, al activeListener, rawConn net.
 		s.handleWSS(ctx, al, rawConn, baseMeta, cfPeer)
 		return
 	default:
-		s.handleHTTPOrSSH(ctx, rawConn, baseMeta, cfPeer)
+		s.handleHTTPOrSSH(ctx, al, rawConn, baseMeta, cfPeer)
 	}
 }
 
@@ -308,24 +312,30 @@ func (s *Server) handleWSS(ctx context.Context, al activeListener, rawConn net.C
 		return
 	}
 
-	// Direct SSL->SSH peek on TLS listeners: bypass HTTP parser if "SSH-" is sent immediately.
-	if prefix, err := bc.Peek(4); err == nil && string(prefix) == "SSH-" {
+	prefix, err := bc.Peek(4)
+	if err != nil {
+		s.opts.Logger.Debug("ingress tls peek failed", "remote", meta.RemoteAddr.String(), "err", err)
+		return
+	}
+	if string(prefix) == "SSH-" && al.cfg.AllowsProtocol(config.ProtoSSH) {
 		_ = bc.SetReadDeadline(time.Time{})
 		meta.StreamMode = StreamRawSSH
 		s.serveWithCFAdmission(ctx, bc, meta, cfPeer)
 		return
-	} else if err != nil {
-		s.opts.Logger.Debug("ingress tls peek failed", "remote", meta.RemoteAddr.String(), "err", err)
+	}
+	if prefix[0] == 0x00 && s.canServeVLESSTCP(al) {
+		meta.StreamMode = StreamVLESS
+		s.serveVLESSWithCFAdmission(ctx, bc, meta, cfPeer, config.ProtoVLESSTCP)
 		return
 	}
 
-	s.dispatchHTTPOrUpgrade(ctx, bc, meta, cfPeer)
+	s.dispatchHTTPOrUpgrade(ctx, al, bc, meta, cfPeer, true)
 }
 
-func (s *Server) handleHTTPOrSSH(ctx context.Context, rawConn net.Conn, meta ConnMeta, cfPeer bool) {
+func (s *Server) handleHTTPOrSSH(ctx context.Context, al activeListener, rawConn net.Conn, meta ConnMeta, cfPeer bool) {
 	bc := NewBufferedConn(rawConn, DefaultMaxHeaderBytes)
 	if err := bc.SetReadDeadline(time.Now().Add(s.opts.PreAuthTimeout)); err != nil {
 		return
 	}
-	s.dispatchHTTPOrUpgrade(ctx, bc, meta, cfPeer)
+	s.dispatchHTTPOrUpgrade(ctx, al, bc, meta, cfPeer, false)
 }
