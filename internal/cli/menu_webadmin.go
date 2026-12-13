@@ -100,6 +100,9 @@ func (a *App) menuWebAdminEnableOrSwitch(ctx context.Context, sc *bufio.Scanner,
 	default:
 		return fmt.Errorf("invalid exposure mode %q", modeChoice)
 	}
+	if err := validateCandidateWebAdminConfig(a.Config, exposeIngress, listenAddr, basePath); err != nil {
+		return err
+	}
 
 	needCreds := !status.PasswordInitialized
 	if !needCreds {
@@ -119,7 +122,7 @@ func (a *App) menuWebAdminEnableOrSwitch(ctx context.Context, sc *bufio.Scanner,
 		if err != nil {
 			return err
 		}
-		if _, _, err := a.writeWebAdminCredentials(ctx, firstNonEmpty(userInput, defUser), pw, status.PasswordInitialized); err != nil {
+		if _, _, err := a.writeWebAdminCredentials(ctx, firstNonEmpty(userInput, defUser), pw, true); err != nil {
 			return err
 		}
 	}
@@ -190,11 +193,14 @@ func (a *App) menuWebAdminDisable(ctx context.Context, sc *bufio.Scanner) error 
 }
 
 func (a *App) promptAdminPassword(sc *bufio.Scanner) (string, error) {
-	p1, err := a.promptRequired(sc, "New admin password (10-128 chars): ")
+	p1, err := readPasswordPrompt(a.in(), sc, a.out(), "New admin password (10-128 chars): ")
 	if err != nil {
 		return "", err
 	}
-	p2, err := a.promptRequired(sc, "Confirm admin password: ")
+	if p1 == "" {
+		return "", errors.New("password input cancelled")
+	}
+	p2, err := readPasswordPrompt(a.in(), sc, a.out(), "Confirm admin password: ")
 	if err != nil {
 		return "", err
 	}
@@ -236,7 +242,7 @@ func (a *App) collectWebAdminStatus(ctx context.Context) webAdminStatusInfo {
 func webAdminPanelURL(cfg config.Config) string {
 	suffix := webAdminPathSuffix(cfg.WebAdmin)
 	if cfg.WebAdmin.ExposeViaIngress {
-		host := firstNonEmpty(hostForBaseURLUpdate(cfg.Portal), "<your-domain>")
+		host := firstNonEmpty(strings.TrimSpace(cfg.Portal.PublicHost), hostForBaseURLUpdate(cfg.Portal), "<your-domain>")
 		port, _ := firstEnabledListenerPort(cfg.Listeners, config.ModeWSS)
 		return formatHTTPSBaseURL(host, port) + suffix
 	}

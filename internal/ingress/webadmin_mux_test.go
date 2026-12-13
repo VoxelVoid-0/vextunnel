@@ -33,6 +33,7 @@ func TestMatchesWebAdminTarget(t *testing.T) {
 		base + "/",
 		base + "/api/v1/system",
 		base + "/api/v1/users?limit=25&q=https://a//b",
+		base + "/api/v1/users?q=order%2F123&tag=a%5Cb..%2e",
 	}
 	for _, target := range valid {
 		if !matchesWebAdminTarget(target, base) {
@@ -51,6 +52,7 @@ func TestMatchesWebAdminTarget(t *testing.T) {
 		base + "/../admin",
 		base + "/api/../v1/system",
 		base + "/%2e%2e/admin",
+		base + "/api%2Fv1/users",
 		base + "%2fapi",
 		base + "%5capi",
 		base + "//api",
@@ -284,9 +286,20 @@ func TestSixWaySharedTLSMuxWithWebAdminAndPlainBoundary(t *testing.T) {
 		t.Fatalf("POST /api/v1/users status = %d, want 201", createResp.StatusCode)
 	}
 
+	searchReq, _ := http.NewRequest(http.MethodGet, "https://"+wssAddr+secretBase+"/api/v1/users?q=order%2F123", nil)
+	searchReq.AddCookie(adminCookie)
+	searchResp, err := noRedirCli.Do(searchReq)
+	if err != nil {
+		t.Fatalf("GET webadmin users query with %%2F: %v", err)
+	}
+	_ = searchResp.Body.Close()
+	if searchResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/v1/users?q=order%%2F123 status = %d, want 200", searchResp.StatusCode)
+	}
+
 	// Security boundaries: probes on :443 TLS and <base_path> on plain :80 MUST return 404 without hitting WebAdminHandler.
 	hitsBeforeProbes := webAdminHits.Load()
-	for _, probePath := range []string{"/", "/admin", "/login", secretBase + "evil"} {
+	for _, probePath := range []string{"/", "/admin", "/login", secretBase + "evil", secretBase + "/api%2Fv1/users", secretBase + "/%2e%2e/sub/"} {
 		pr, _ := http.NewRequest(http.MethodGet, "https://"+wssAddr+probePath, nil)
 		pr.Header.Set("Accept", "text/html")
 		resp, err := noRedirCli.Do(pr)

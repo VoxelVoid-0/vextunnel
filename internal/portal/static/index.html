@@ -27,6 +27,7 @@
   --accent: #06b6d4;
   --accent-bright: #22d3ee;
   --accent-soft: rgba(6, 182, 212, 0.14);
+  --accent-border: rgba(34, 211, 238, 0.32);
   --ok: #10b981;
   --ok-soft: rgba(16, 185, 129, 0.14);
   --ok-border: rgba(16, 185, 129, 0.35);
@@ -56,6 +57,7 @@
   --accent: #0891b2;
   --accent-bright: #06b6d4;
   --accent-soft: rgba(8, 145, 178, 0.11);
+  --accent-border: rgba(8, 145, 178, 0.28);
   --ok: #059669;
   --ok-soft: rgba(5, 150, 105, 0.11);
   --ok-border: rgba(5, 150, 105, 0.32);
@@ -240,6 +242,24 @@ body {
 
 .icon-btn.is-loading .refresh-svg {
   animation: spin-slow 0.8s linear infinite;
+}
+
+/* Operator Notice Banner */
+.notice-banner {
+  padding: 13px 16px;
+  border-radius: 14px;
+  border: 1px solid var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--ink);
+  font-size: 0.84375rem;
+  font-weight: 500;
+  line-height: 1.5;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.notice-banner.is-hidden {
+  display: none;
 }
 
 /* Status Callout Banner */
@@ -1133,7 +1153,7 @@ body {
         </svg>
       </div>
       <div class="brand-meta">
-        <h1 class="brand-title">{{.Title}}</h1>
+        <h1 id="brand-title" class="brand-title">{{.Title}}</h1>
         <div class="acct-sub">
           <span id="acct-name" class="acct-handle">{{.Username}}</span>
           {{if .Note}}<span class="note-pill" title="{{.Note}}">{{.Note}}</span>{{end}}
@@ -1160,6 +1180,8 @@ body {
       </button>
     </div>
   </header>
+
+  <div id="portal-notice-banner" class="notice-banner {{if not .Notice}}is-hidden{{end}}">{{.Notice}}</div>
 
   <div id="status-banner" class="status-banner {{if .ShowAlert}}{{.AlertClass}}{{else}}is-hidden{{end}}" role="alert">
     <svg class="banner-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -2052,6 +2074,16 @@ body {
           return res.json();
         })
         .then(function (data) {
+          if (data.title) {
+            setText('brand-title', data.title);
+            document.title = data.title + ' \u2014 Subscription';
+          }
+          var noticeEl = document.getElementById('portal-notice-banner');
+          if (noticeEl) {
+            var noticeText = typeof data.notice === 'string' ? data.notice.trim() : '';
+            noticeEl.textContent = noticeText;
+            noticeEl.classList.toggle('is-hidden', !noticeText);
+          }
           var hasQuota = Boolean(data.has_quota);
           var exactPct = typeof data.usage_percent_exact === 'number'
             ? data.usage_percent_exact

@@ -118,6 +118,10 @@ func (c Config) validateWebAdmin() error {
 			return fmt.Errorf("%w: web_admin.listen_addr %q port collides with portal.listen_addr %q",
 				ErrInvalidConfig, c.WebAdmin.ListenAddr, c.Portal.ListenAddr)
 		}
+		if c.AdminAPI.Enabled && strings.TrimSpace(c.AdminAPI.ListenAddr) != "" && sameTCPPort(c.WebAdmin.ListenAddr, c.AdminAPI.ListenAddr) {
+			return fmt.Errorf("%w: web_admin.listen_addr %q port collides with admin_api.listen_addr %q",
+				ErrInvalidConfig, c.WebAdmin.ListenAddr, c.AdminAPI.ListenAddr)
+		}
 	}
 
 	if c.WebAdmin.ExposeViaIngress {

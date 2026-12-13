@@ -139,3 +139,59 @@ func TestPortalWave3MultiEndpointStatusBannerAndHTTPClipboard(t *testing.T) {
 		t.Fatalf("92%% user missing quota warning banner")
 	}
 }
+
+func TestPortalRuntimeNoticeBannerRenderAndHide(t *testing.T) {
+	t.Parallel()
+
+	srv, st, _ := newPortalFixtureWithOpts(t, Options{
+		ListenAddr:      "127.0.0.1:0",
+		Title:           "VexTunnel",
+		PublicHost:      "vpn.example.com",
+		PublicPort:      443,
+		RateLimitPerMin: 60,
+	})
+
+	ctx := context.Background()
+	hash, _ := security.HashPasswordArgon2id("pw123")
+	u, err := st.CreateUser(ctx, store.User{Username: "notice_user", PasswordHash: hash})
+	if err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+
+	// 1. Empty portal.notice -> banner exists with is-hidden class.
+	req1 := httptest.NewRequest(http.MethodGet, "/sub/"+u.SubToken, nil)
+	req1.RemoteAddr = "127.0.0.1:41010"
+	rec1 := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec1, req1)
+	if rec1.Code != http.StatusOK {
+		t.Fatalf("GET /sub status = %d", rec1.Code)
+	}
+	if !strings.Contains(rec1.Body.String(), `<div id="portal-notice-banner" class="notice-banner is-hidden"></div>`) {
+		t.Fatalf("expected hidden empty notice banner in HTML")
+	}
+
+	// 2. Runtime portal.notice + portal.title set -> visible banner, HTML-escaped, CSP-clean.
+	const noticeMsg = "Scheduled maintenance 02:00 UTC <Node-A & B>"
+	if err := st.UpsertSetting(ctx, SettingPortalNotice, noticeMsg); err != nil {
+		t.Fatalf("UpsertSetting notice: %v", err)
+	}
+	if err := st.UpsertSetting(ctx, SettingPortalTitle, "VexEdge Cloud"); err != nil {
+		t.Fatalf("UpsertSetting title: %v", err)
+	}
+
+	req2 := httptest.NewRequest(http.MethodGet, "/sub/"+u.SubToken, nil)
+	req2.RemoteAddr = "127.0.0.1:41011"
+	rec2 := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec2, req2)
+	html2 := rec2.Body.String()
+	if inlineAttrInTag.MatchString(html2) {
+		t.Fatalf("rendered HTML contains forbidden inline attribute: %q", inlineAttrInTag.FindString(html2))
+	}
+	wantBanner := `<div id="portal-notice-banner" class="notice-banner ">Scheduled maintenance 02:00 UTC &lt;Node-A &amp; B&gt;</div>`
+	if !strings.Contains(html2, wantBanner) {
+		t.Fatalf("expected visible escaped notice banner %q in HTML", wantBanner)
+	}
+	if !strings.Contains(html2, `<h1 id="brand-title" class="brand-title">VexEdge Cloud</h1>`) {
+		t.Fatalf("expected updated runtime brand title in HTML")
+	}
+}

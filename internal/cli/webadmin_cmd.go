@@ -11,6 +11,7 @@ import (
 
 	"github.com/VoxelVoid-0/vextunnel/internal/config"
 	"github.com/VoxelVoid-0/vextunnel/internal/store"
+	"github.com/VoxelVoid-0/vextunnel/internal/sysops"
 	"github.com/VoxelVoid-0/vextunnel/internal/webadmin"
 )
 
@@ -95,21 +96,28 @@ func (a *App) cmdWebAdminSetup(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	exposeIngress := modeVal == "ingress"
+	if err := validateCandidateWebAdminConfig(a.Config, exposeIngress, listenAddr, normPath); err != nil {
+		return err
+	}
 
 	password, err := a.readCLIAdminPassword(*passwordStdin)
 	if err != nil {
 		return err
 	}
-	savedUser, _, err := a.writeWebAdminCredentials(ctx, *username, password, false)
+	savedUser, revoked, err := a.writeWebAdminCredentials(ctx, *username, password, true)
 	if err != nil {
 		return err
 	}
-	if err := a.applyWebAdminConfig(ctx, modeVal == "ingress", listenAddr, normPath); err != nil {
+	if err := a.applyWebAdminConfig(ctx, exposeIngress, listenAddr, normPath); err != nil {
 		return err
 	}
 
 	writeSectionHeader(a.out(), "Web Admin Panel Configured")
 	fmt.Fprintf(a.out(), "  Username      : %s\n", savedUser)
+	if revoked > 0 {
+		fmt.Fprintf(a.out(), "  Revoked       : %d session(s)\n", revoked)
+	}
 	a.printWebAdminAccessHints(a.Config)
 	fmt.Fprintln(a.out())
 	return nil
@@ -187,18 +195,28 @@ func (a *App) cmdWebAdminDisable(ctx context.Context, args []string) error {
 	return nil
 }
 
+func mutateWebAdminConfig(cfg *config.Config, exposeIngress bool, listenAddr, basePath string) {
+	cfg.WebAdmin.Enabled = true
+	cfg.WebAdmin.ExposeViaIngress = exposeIngress
+	cfg.WebAdmin.ListenAddr = listenAddr
+	cfg.WebAdmin.BasePath = basePath
+	if cfg.WebAdmin.SessionTTLHours <= 0 {
+		cfg.WebAdmin.SessionTTLHours = 24
+	}
+	if cfg.WebAdmin.MaxSessions <= 0 {
+		cfg.WebAdmin.MaxSessions = 10
+	}
+}
+
+func validateCandidateWebAdminConfig(base config.Config, exposeIngress bool, listenAddr, basePath string) error {
+	cand := base
+	mutateWebAdminConfig(&cand, exposeIngress, listenAddr, basePath)
+	return cand.Validate()
+}
+
 func (a *App) applyWebAdminConfig(ctx context.Context, exposeIngress bool, listenAddr, basePath string) error {
 	return a.applyConfigChange(ctx, func(cfg *config.Config) error {
-		cfg.WebAdmin.Enabled = true
-		cfg.WebAdmin.ExposeViaIngress = exposeIngress
-		cfg.WebAdmin.ListenAddr = listenAddr
-		cfg.WebAdmin.BasePath = basePath
-		if cfg.WebAdmin.SessionTTLHours <= 0 {
-			cfg.WebAdmin.SessionTTLHours = 24
-		}
-		if cfg.WebAdmin.MaxSessions <= 0 {
-			cfg.WebAdmin.MaxSessions = 10
-		}
+		mutateWebAdminConfig(cfg, exposeIngress, listenAddr, basePath)
 		return nil
 	})
 }
@@ -212,7 +230,15 @@ func (a *App) writeWebAdminCredentials(ctx context.Context, username, password s
 	if err != nil {
 		return "", 0, err
 	}
-	defer st.Close()
+	closed := false
+	closeAndOwn := func() error {
+		if closed {
+			return nil
+		}
+		closed = true
+		return errors.Join(st.Close(), sysops.EnsureSQLiteOwnership(dbPath))
+	}
+	defer func() { _ = closeAndOwn() }()
 
 	targetUser := strings.TrimSpace(username)
 	if targetUser == "" {
@@ -226,11 +252,17 @@ func (a *App) writeWebAdminCredentials(ctx context.Context, username, password s
 	if err := webadmin.SetCredentials(ctx, st, targetUser, password); err != nil {
 		return "", 0, err
 	}
-	if !revokeSessions {
-		return targetUser, 0, nil
+	var revoked int64
+	if revokeSessions {
+		revoked, err = st.DeleteAllAdminSessions(ctx)
+		if err != nil {
+			return "", 0, err
+		}
 	}
-	revoked, err := st.DeleteAllAdminSessions(ctx)
-	return targetUser, revoked, err
+	if err := closeAndOwn(); err != nil {
+		return "", 0, err
+	}
+	return targetUser, revoked, nil
 }
 
 func (a *App) disableWebAdmin(ctx context.Context) (int64, error) {
@@ -242,9 +274,12 @@ func (a *App) disableWebAdmin(ctx context.Context) (int64, error) {
 				return 0, err
 			}
 			revoked, err = st.DeleteAllAdminSessions(ctx)
-			_ = st.Close()
+			closeErr := errors.Join(st.Close(), sysops.EnsureSQLiteOwnership(dbPath))
 			if err != nil {
 				return 0, err
+			}
+			if closeErr != nil {
+				return 0, closeErr
 			}
 		}
 	}
@@ -264,17 +299,17 @@ func (a *App) readCLIAdminPassword(fromStdin bool) (string, error) {
 			}
 			return "", errors.New("empty password on stdin")
 		}
-		if pw := strings.TrimSpace(sc.Text()); pw != "" {
+		if pw := strings.TrimRight(sc.Text(), "\r\n"); pw != "" {
 			return pw, nil
 		}
 		return "", errors.New("empty password on stdin")
 	}
-	p1, ok := a.promptLine(sc, "Admin password (10-128 chars): ")
-	if !ok || p1 == "" {
+	p1, err := readPasswordPrompt(a.in(), sc, a.out(), "Admin password (10-128 chars): ")
+	if err != nil || p1 == "" {
 		return "", errors.New("password input cancelled")
 	}
-	p2, ok := a.promptLine(sc, "Confirm admin password: ")
-	if !ok {
+	p2, err := readPasswordPrompt(a.in(), sc, a.out(), "Confirm admin password: ")
+	if err != nil {
 		return "", errors.New("password confirmation cancelled")
 	}
 	if p1 != p2 {

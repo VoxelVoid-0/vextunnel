@@ -112,6 +112,24 @@ func TestValidateWebAdminLoopbackCollisionAndBounds(t *testing.T) {
 	if err := collide.Validate(); err != nil {
 		t.Fatalf("disabled portal should not collide: %v", err)
 	}
+
+	// Port collision with AdminAPI TCP listener when enabled.
+	adminCollide := base
+	adminCollide.AdminAPI.Enabled = true
+	adminCollide.AdminAPI.ListenAddr = "127.0.0.1:8089"
+	adminCollide.AdminAPI.AuthToken = "0123456789abcdef0123456789abcdef"
+	if err := adminCollide.Validate(); !errors.Is(err, ErrInvalidConfig) {
+		t.Fatalf("expected AdminAPI port collision error, got %v", err)
+	}
+	adminCollide.AdminAPI.Enabled = false
+	if err := adminCollide.Validate(); err != nil {
+		t.Fatalf("disabled AdminAPI should not collide: %v", err)
+	}
+	adminCollide.AdminAPI.Enabled = true
+	adminCollide.AdminAPI.ListenAddr = ""
+	if err := adminCollide.Validate(); err != nil {
+		t.Fatalf("Unix-socket-only AdminAPI should not collide: %v", err)
+	}
 	// Ephemeral :0 ports do not collide.
 	ephem := base
 	ephem.Portal.Enabled = true

@@ -138,6 +138,18 @@ func checkWebAdminConfig(ctx context.Context, report *DoctorReport, cfg *config.
 			return
 		}
 	}
+	if cfg.AdminAPI.Enabled && strings.TrimSpace(cfg.AdminAPI.ListenAddr) != "" {
+		if adminPort, aOK := splitTCPPort(cfg.AdminAPI.ListenAddr); aOK && adminPort == port {
+			report.add("webadmin_config", StatusFAIL, fmt.Sprintf("web_admin.listen_addr %q collides with admin_api.listen_addr %q", cfg.WebAdmin.ListenAddr, cfg.AdminAPI.ListenAddr))
+			return
+		}
+	}
+
+	basePath, err := cfg.WebAdmin.NormalizedBasePath()
+	if err != nil {
+		report.add("webadmin_config", StatusFAIL, fmt.Sprintf("invalid web_admin.base_path (%s): malformed mount path", maskWebAdminPath(cfg.WebAdmin.BasePath)))
+		return
+	}
 
 	dbState, dbOK := readWebAdminDBState(ctx, cfg.DBPath, time.Now().UTC())
 	if !dbOK || !dbState.Initialized {
@@ -152,11 +164,6 @@ func checkWebAdminConfig(ctx context.Context, report *DoctorReport, cfg *config.
 
 	if !hasEnabledListenerMode(*cfg, config.ModeWSS) {
 		report.add("webadmin_config", StatusFAIL, "expose_via_ingress requires at least one enabled wss listener")
-		return
-	}
-	basePath, err := cfg.WebAdmin.NormalizedBasePath()
-	if err != nil {
-		report.add("webadmin_config", StatusFAIL, fmt.Sprintf("invalid web_admin.base_path: %v", err))
 		return
 	}
 	if basePath == "/" || basePath == "/sub" || strings.HasPrefix(basePath, "/sub/") {
@@ -266,11 +273,15 @@ func maskWebAdminPath(basePath string) string {
 	if trimmed == "" || trimmed == "/" {
 		return "/"
 	}
+	if !strings.HasPrefix(trimmed, "/") {
+		return "/***"
+	}
 	if strings.HasPrefix(trimmed, "/vt-panel-") {
 		return "/vt-panel-***"
 	}
-	if len(trimmed) > 6 {
-		return trimmed[:6] + "***"
+	runes := []rune(trimmed)
+	if len(runes) > 6 {
+		return string(runes[:6]) + "***"
 	}
 	return "/***"
 }

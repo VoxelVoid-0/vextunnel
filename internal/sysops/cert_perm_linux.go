@@ -73,3 +73,11 @@ func chownVexTunnelUserAndGroup(path string) (bool, error) {
 	}
 	return true, nil
 }
+
+// EnsureSQLiteOwnership restores vextunnel:vextunnel ownership on the SQLite
+// parent directory, main database file, and optional WAL/SHM sidecar files
+// after root-executed CLI writes. It skips gracefully when not running as root
+// or when the vextunnel service user does not exist.
+func EnsureSQLiteOwnership(dbPath string) error {
+	return ensureSQLiteOwnershipWith(dbPath, os.Geteuid() == 0, chownVexTunnelUserAndGroup)
+}

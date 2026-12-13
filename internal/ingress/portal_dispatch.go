@@ -191,11 +191,12 @@ func matchesWebAdminTarget(target, basePath string) bool {
 	if base == "" || !strings.HasPrefix(base, "/") {
 		return false
 	}
-	if !strings.HasPrefix(target, "/") || strings.Contains(target, "\\") {
+	rawPath, _, _ := strings.Cut(target, "?")
+	if !strings.HasPrefix(rawPath, "/") || strings.Contains(rawPath, "\\") || strings.Contains(rawPath, "..") {
 		return false
 	}
-	lowerTarget := strings.ToLower(target)
-	if strings.Contains(lowerTarget, "%2f") || strings.Contains(lowerTarget, "%5c") {
+	lowerRawPath := strings.ToLower(rawPath)
+	if strings.Contains(lowerRawPath, "%2f") || strings.Contains(lowerRawPath, "%5c") || strings.Contains(lowerRawPath, "%2e") {
 		return false
 	}
 	u, err := url.ParseRequestURI(target)

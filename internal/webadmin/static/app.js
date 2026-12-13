@@ -35,6 +35,7 @@
     daemonFilter: { level: '', q: '' },
     auditLogs: [],
     auditFilter: { username: '', q: '' },
+    editPendingFirstUse: false,
     confirmFn: null
   };
 
@@ -91,7 +92,8 @@
       navigator.clipboard.writeText(text).then(function () {
         showToast(okMsg, false);
       }, function () {
-        showToast(fallbackCopy(text) ? okMsg : 'Copy failed — copy manually', !fallbackCopy(text));
+        var ok = fallbackCopy(text);
+        showToast(ok ? okMsg : 'Copy failed — copy manually', !ok);
       });
       return;
     }
@@ -831,6 +833,8 @@
 
   function openEditUserModal(u) {
     if (!u) return;
+    var pendingFirstUse = Boolean(u.start_after_first_use && !u.expires_at);
+    state.editPendingFirstUse = pendingFirstUse;
     setText('eu-title', 'Edit User — ' + u.username);
     byId('eu-username').value = u.username;
     var protos = u.protocols || ['ssh'];
@@ -841,8 +845,8 @@
     byId('eu-group').value = u.group_name || '';
     byId('eu-quota-gb').value = u.quota_bytes > 0 ? Number((u.quota_bytes / GiB).toFixed(2)) : 0;
     byId('eu-max-devices').value = u.max_devices || 1;
-    byId('eu-expiry-days').value = u.start_after_first_use && u.expiry_days > 0 ? String(u.expiry_days) : '';
-    byId('eu-first-use').checked = Boolean(u.start_after_first_use);
+    byId('eu-expiry-days').value = (pendingFirstUse && u.expiry_days > 0) ? String(u.expiry_days) : '';
+    byId('eu-first-use').checked = pendingFirstUse;
     byId('eu-clear-expiry').checked = false;
     byId('eu-locked').checked = Boolean(u.locked);
     byId('eu-note').value = u.note || '';
@@ -867,12 +871,18 @@
     var clearExp = Boolean(byId('eu-clear-expiry').checked);
     var rawDays = byId('eu-expiry-days').value.trim();
 
+    if (rawDays === '' && !clearExp) {
+      if (firstUse && !state.editPendingFirstUse) {
+        showToast('Enter expiry days (> 0) to enable start-after-first-use.', true);
+        return;
+      }
+    }
+
     var patch = {
       protocols: protos,
       group_name: byId('eu-group').value.trim(),
       quota_bytes: Math.round(quotaGB * GiB),
       max_devices: maxDev,
-      start_after_first_use: firstUse,
       locked: Boolean(byId('eu-locked').checked),
       note: byId('eu-note').value.trim()
     };
@@ -884,15 +894,22 @@
       patch.start_after_first_use = false;
       patch.expiry_days = 0;
     } else if (rawDays !== '') {
-      var daysNum = Math.max(0, parseInt(rawDays, 10));
-      if (firstUse && daysNum > 0) {
+      var daysNum = Math.max(0, parseInt(rawDays, 10) || 0);
+      if (firstUse) {
+        if (daysNum <= 0) {
+          showToast('Enter expiry days (> 0) to enable start-after-first-use.', true);
+          return;
+        }
+        patch.start_after_first_use = true;
         patch.expiry_days = daysNum;
         patch.clear_expiry = true;
       } else if (daysNum > 0) {
         patch.expires_at = new Date(Date.now() + daysNum * 86400000).toISOString();
         patch.start_after_first_use = false;
+        patch.expiry_days = 0;
       } else {
         patch.clear_expiry = true;
+        patch.start_after_first_use = false;
         patch.expiry_days = 0;
       }
     }

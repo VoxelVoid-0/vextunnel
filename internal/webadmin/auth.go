@@ -168,10 +168,14 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 	sess, _ := sessionFromContext(r.Context())
 	ctx := r.Context()
-	username, _, _, err := s.loadCredentialsLive(ctx)
+	username, _, initialized, err := s.loadCredentialsLive(ctx)
 	if err != nil {
 		s.logger.Error("webadmin me lookup failed", "err", err)
 		writeError(w, http.StatusInternalServerError, "internal server error")
+		return
+	}
+	if !initialized {
+		writeError(w, http.StatusServiceUnavailable, "web admin credentials not initialized")
 		return
 	}
 	var changedAt *time.Time
@@ -198,6 +202,11 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSONBody(w, r, &req) {
 		return
 	}
+	clientIP := s.resolveClientIP(r)
+	if clientIP.IsValid() && s.loginLimiter.IsBanned(clientIP) {
+		writeError(w, http.StatusTooManyRequests, "too many login attempts")
+		return
+	}
 	if len(req.NewPassword) < minPasswordLen || len(req.NewPassword) > maxPasswordLen {
 		writeError(w, http.StatusBadRequest, fmt.Sprintf("new_password must be %d..%d characters", minPasswordLen, maxPasswordLen))
 		return
@@ -215,9 +224,18 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !security.VerifyPassword(storedHash, []byte(req.CurrentPassword)) {
-		writeError(w, http.StatusUnauthorized, "current password is incorrect")
+		banned, failures := s.loginLimiter.RecordFailure(clientIP)
+		s.logger.Warn("webadmin auth failed",
+			"event", "webadmin_auth_failed",
+			"ip", ipString(clientIP),
+			"username", sanitizeLogField(storedUser),
+			"failures", failures,
+			"banned", banned,
+		)
+		writeError(w, http.StatusForbidden, "current password is incorrect")
 		return
 	}
+	s.loginLimiter.RecordSuccess(clientIP)
 
 	newHash, err := security.HashPasswordArgon2id(req.NewPassword)
 	if err != nil {
@@ -235,7 +253,7 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.logger.Warn("webadmin revoke other sessions failed", "err", err)
 	}
-	_ = s.opts.Store.RecordAudit(ctx, "webadmin_password_change", storedUser, ipString(s.resolveClientIP(r)),
+	_ = s.opts.Store.RecordAudit(ctx, "webadmin_password_change", storedUser, ipString(clientIP),
 		fmt.Sprintf("revoked_other_sessions=%d", revoked))
 	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "revoked_sessions": revoked})
 }

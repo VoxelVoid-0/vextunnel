@@ -203,11 +203,15 @@ func maskWebAdminIngressPath(basePath string) string {
 	if trimmed == "" || trimmed == "/" {
 		return "/"
 	}
+	if !strings.HasPrefix(trimmed, "/") {
+		return "/***"
+	}
 	if strings.HasPrefix(trimmed, "/vt-panel-") {
 		return "/vt-panel-***"
 	}
-	if len(trimmed) > 6 {
-		return trimmed[:6] + "***"
+	runes := []rune(trimmed)
+	if len(runes) > 6 {
+		return string(runes[:6]) + "***"
 	}
 	return "/***"
 }
