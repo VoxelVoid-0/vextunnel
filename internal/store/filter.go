@@ -105,18 +105,18 @@ func buildUserFilterWhere(f UserFilter, nowUnix int64) (string, []any, error) {
 			clauses = append(clauses, `(locked = 1 OR status = ?)`)
 			args = append(args, StatusLocked)
 		case StatusExpired:
-			clauses = append(clauses, `(locked = 0 AND status != ? AND (status = ? OR (expires_at > 0 AND expires_at <= ?)))`)
-			args = append(args, StatusLocked, StatusExpired, nowUnix)
+			clauses = append(clauses, `(locked = 0 AND status != ? AND expires_at > 0 AND expires_at <= ?)`)
+			args = append(args, StatusLocked, nowUnix)
 		case StatusExhausted:
-			clauses = append(clauses, `(locked = 0 AND status != ? AND (expires_at = 0 OR expires_at > ?) AND (status = ? OR (quota_bytes > 0 AND used_bytes >= quota_bytes)))`)
-			args = append(args, StatusLocked, nowUnix, StatusExhausted)
+			clauses = append(clauses, `(locked = 0 AND status != ? AND (expires_at = 0 OR expires_at > ?) AND quota_bytes > 0 AND used_bytes >= quota_bytes)`)
+			args = append(args, StatusLocked, nowUnix)
 		case StatusActive:
-			clauses = append(clauses, `(locked = 0 AND status != ? AND status != ? AND status != ? AND (expires_at = 0 OR expires_at > ?) AND (quota_bytes = 0 OR used_bytes < quota_bytes))`)
-			args = append(args, StatusLocked, StatusExpired, StatusExhausted, nowUnix)
+			clauses = append(clauses, `(locked = 0 AND status != ? AND (expires_at = 0 OR expires_at > ?) AND (quota_bytes = 0 OR used_bytes < quota_bytes))`)
+			args = append(args, StatusLocked, nowUnix)
 		case StatusDepleting:
 			soonUnix := nowUnix + int64((72 * time.Hour).Seconds())
-			clauses = append(clauses, `(locked = 0 AND status != ? AND status != ? AND (expires_at = 0 OR expires_at > ?) AND (quota_bytes = 0 OR used_bytes < quota_bytes) AND ((quota_bytes > 0 AND used_bytes * 100 >= quota_bytes * 80) OR (expires_at > ? AND expires_at <= ?)))`)
-			args = append(args, StatusLocked, StatusExhausted, nowUnix, nowUnix, soonUnix)
+			clauses = append(clauses, `(locked = 0 AND status != ? AND (expires_at = 0 OR expires_at > ?) AND (quota_bytes = 0 OR used_bytes < quota_bytes) AND ((quota_bytes > 0 AND used_bytes * 100 >= quota_bytes * 80) OR (expires_at > ? AND expires_at <= ?)))`)
+			args = append(args, StatusLocked, nowUnix, nowUnix, soonUnix)
 		default:
 			return "", nil, fmt.Errorf("%w: unsupported status filter %q", ErrInvalidInput, f.Status)
 		}

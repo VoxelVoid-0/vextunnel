@@ -198,3 +198,56 @@ func strconvFormatUint(v uint64) string {
 	}
 	return string(buf[i:])
 }
+
+func TestV22AdminAPIProtocolRemovalKickAndInvalidFirstUse(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	cli, st, acct := newV22TestFixture(t)
+
+	_, err := cli.CreateUser(ctx, CreateUserRequest{
+		Username:   "proto_kick_u",
+		Protocols:  []string{store.ProtoVLESSTCP, store.ProtoVLESSWS},
+		MaxDevices: 2,
+	})
+	if err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+	dbUser, err := st.GetUser(ctx, "proto_kick_u")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var closed atomic.Int32
+	if _, err := acct.RegisterSessionWithProto(dbUser, "198.51.100.55", accounting.ProtoVLESSWS, func() {}, func() { closed.Add(1) }); err != nil {
+		t.Fatal(err)
+	}
+
+	// Adding a protocol must NOT kick active sessions.
+	addProtos := []string{store.ProtoSSH, store.ProtoVLESSTCP, store.ProtoVLESSWS}
+	if _, err := cli.UpdateUser(ctx, "proto_kick_u", UpdateUserRequest{Protocols: &addProtos}); err != nil {
+		t.Fatalf("UpdateUser add protocol: %v", err)
+	}
+	if closed.Load() != 0 {
+		t.Fatalf("expected active session to stay open when adding protocol, closed=%d", closed.Load())
+	}
+
+	// Removing vless_ws must kick active sessions so revoked protocols cannot stay open.
+	onlyTCP := []string{store.ProtoVLESSTCP}
+	if _, err := cli.UpdateUser(ctx, "proto_kick_u", UpdateUserRequest{Protocols: &onlyTCP}); err != nil {
+		t.Fatalf("UpdateUser remove protocol: %v", err)
+	}
+	if closed.Load() != 1 {
+		t.Fatalf("expected active session kicked on protocol removal, closed=%d", closed.Load())
+	}
+
+	// Enabling start_after_first_use with expiry_days=0 must fail with 400.
+	startFirst := true
+	zeroDays := 0
+	if _, err := cli.UpdateUser(ctx, "proto_kick_u", UpdateUserRequest{
+		StartAfterFirstUse: &startFirst,
+		ExpiryDays:         &zeroDays,
+		ClearExpiry:        true,
+	}); err == nil || !strings.Contains(err.Error(), "400") {
+		t.Fatalf("expected 400 for start_after_first_use=true with expiry_days=0, got %v", err)
+	}
+}

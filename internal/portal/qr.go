@@ -266,21 +266,6 @@ func reserveFormatArea(fnMask []bool, size int) {
 	}
 }
 
-func placeVersionInfo(grid, fnMask []bool, version, size int) {
-	rem := version
-	for i := 0; i < 12; i++ {
-		rem = (rem << 1) ^ ((rem >> 11) * 0x1F25)
-	}
-	bits := (version << 12) | rem
-	for i := 0; i < 18; i++ {
-		dark := ((bits >> i) & 1) == 1
-		a := size - 11 + i%3
-		b := i / 3
-		setFunc(grid, fnMask, size, a, b, dark)
-		setFunc(grid, fnMask, size, b, a, dark)
-	}
-}
-
 func placeDataBits(grid, fnMask []bool, bits []byte, size int) {
 	bitIdx := 0
 	upward := true
@@ -339,31 +324,5 @@ func applyMask(grid, fnMask []bool, mask, size int) {
 				grid[idx] = !grid[idx]
 			}
 		}
-	}
-}
-
-func placeFormatInfo(grid []bool, mask, size int) {
-	data := (0b01 << 3) | mask // ECC Level L = 01
-	rem := data
-	for i := 0; i < 10; i++ {
-		rem = (rem << 1) ^ ((rem >> 9) * 0x537)
-	}
-	bits := ((data << 10) | rem) ^ 0x5412
-
-	for i := 0; i <= 5; i++ {
-		grid[8*size+i] = ((bits >> (14 - i)) & 1) == 1
-	}
-	grid[8*size+7] = ((bits >> 8) & 1) == 1
-	grid[8*size+8] = ((bits >> 7) & 1) == 1
-	grid[7*size+8] = ((bits >> 6) & 1) == 1
-	for i := 9; i < 15; i++ {
-		grid[(14-i)*size+8] = ((bits >> (14 - i)) & 1) == 1
-	}
-
-	for i := 0; i < 8; i++ {
-		grid[8*size+(size-1-i)] = ((bits >> i) & 1) == 1
-	}
-	for i := 0; i < 7; i++ {
-		grid[(size-7+i)*size+8] = ((bits >> (14 - i)) & 1) == 1
 	}
 }

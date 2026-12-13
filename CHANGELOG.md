@@ -4,6 +4,23 @@ All notable changes to VexTunnel are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.2.0] - 2026-12-13
+
+### Added & Improved
+
+- **Wave 1 — Native Pure-Go VLESS Engine & 5-Way `:443` Ingress Mux (`internal/vless`, `internal/ingress`, `internal/config`, `internal/store`, `internal/accounting`):**
+  - Added native pure-Go VLESS v0 server supporting **TCP+TLS**, **WS+TLS** (with `?ed=2048` 0-RTT early data via `Sec-WebSocket-Protocol` and strict RFC 6455 framing with post-close frame guard), optional plain WS (`allow_ws_plain`), and **Connected UDP** over `udp4` with full SSRF and amplification-port validation.
+  - Upgraded `:443` `wss` ingress to a zero-regression **5-way mux** dispatching Direct SSL→SSH (`SSH-`), in-process `/sub/` portal requests, VLESS WS Upgrade (`vless.ws_path`), SSH-WS/legacy mobile payloads, and raw VLESS TCP+TLS binary handshakes without disturbing existing SSH clients.
+  - Added SQLite **Migration `v2`** (`uuid` RFC 4122 v4 with `idx_users_uuid`, `protocols`, `group_name`, `start_after_first_use`, `expiry_days`, `last_connected_at`, `last_client_ip`), live-computed status filters, and consistent status recomputation on `UpdateExpiry`/`UpdateQuota`.
+  - Unified multi-stream accounting (`internal/accounting`) with logical per-IP device slot tracking for VLESS and SSH+VLESS combos, `PolicyUniqueIP` per-IP deduplication, `max_streams_per_user` caps, live speed metrics, and race-free `start_after_first_use` expiry activation.
+- **Wave 2 — Dual-Format `/sub/` Auto-Import, Pure-Go SVG QR & Admin API v1 Extensions (`internal/portal`, `internal/telemetry`, `internal/adminapi`):**
+  - Upgraded `/sub/<32-hex>` to a dual-format subscription endpoint serving the embedded dark-slate HTML portal (with inline pure-Go ISO/IEC 18004 SVG QR codes and SSR `PublicBaseURL` links), `?format=json`, and **v2rayNG / Hiddify / Shadowrocket** auto-import (`Subscription-Userinfo` & `Profile-Title` headers via client User-Agent or `?format=v2ray|base64|raw`).
+  - Added shared non-blocking Linux host telemetry collector (`internal/telemetry`) with mutex-serialized `250ms` snapshot caching for stable CPU% and network BPS readings under concurrent polling.
+  - Extended Admin API v1 with `GET /v1/system`, filtered/paginated `GET /v1/users`, `POST /v1/users/{name}/rotate-token`, `POST /v1/users/{name}/rotate-uuid`, `DELETE /v1/sessions/{id}`, VLESS-only passwordless user creation, `start_after_first_use` validation, and automatic session kick when protocols are revoked.
+- **Wave 3 — CLI, TUI, Doctor, Fail2ban & Go `1.27.5` Security Bump (`internal/cli`, `internal/sysops`, `deploy/fail2ban`, `go.mod`):**
+  - Added interactive VLESS configuration menu (`Option 15 -> 4 -> 4`), `-protocols`/`-group` CLI user flags, accurate `ActiveDevices` + `(streams: N)` detail output, and `1st-use (<N>d)` expiry display in plain & TUI tables.
+  - Added `vextunnel doctor` VLESS transport/listener audit (including plain-WS warnings), aligned packaged `deploy/fail2ban/filter.d/vextunnel.conf` with `event=(?:ssh|vless)_auth_failed`, and bumped Go toolchain to **`1.27.5`** for stdlib security fixes.
+
 ## [2.1.3] - 2026-12-11
 
 ### Fixed & Improved

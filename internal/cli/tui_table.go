@@ -43,19 +43,18 @@ func WriteUsersTableTUIWithWidth(w io.Writer, _ config.Config, users []adminapi.
 		name := u.Username
 		usage := formatUserUsageTUI(u)
 		quota := formatUserQuotaTUI(u, st)
-		expiry := FormatExpiry(u.ExpiresAt, now)
+		expiry := formatTableExpiry(u, now, compact)
 		if compact {
 			name = truncatePlain(u.Username, 16)
 			usage = formatCompactUsageTUI(u)
 			quota = formatCompactQuotaTUI(u, st)
-			expiry = formatCompactExpiry(u.ExpiresAt, now)
 		}
 		rows = append(rows, []string{
 			name,
 			formatUserStatusTUI(u, now, st),
 			usage,
 			quota,
-			fmt.Sprintf("%d/%d", u.ActiveSessions, u.MaxDevices),
+			fmt.Sprintf("%d/%d", userActiveDevices(u), u.MaxDevices),
 			expiry,
 		})
 	}
@@ -161,6 +160,26 @@ func formatCompactQuotaTUI(u adminapi.UserResponse, st termStyle) string {
 		}
 	}
 	return bar + " " + pctText
+}
+
+func userActiveDevices(u adminapi.UserResponse) int {
+	if u.ActiveDevices > 0 {
+		return u.ActiveDevices
+	}
+	if u.ActiveSessions > 0 {
+		return u.ActiveSessions
+	}
+	return 0
+}
+
+func formatTableExpiry(u adminapi.UserResponse, now time.Time, compact bool) string {
+	if u.StartAfterFirstUse && (u.ExpiresAt == nil || u.ExpiresAt.IsZero()) && u.ExpiryDays > 0 {
+		return fmt.Sprintf("1st-use (%dd)", u.ExpiryDays)
+	}
+	if compact {
+		return formatCompactExpiry(u.ExpiresAt, now)
+	}
+	return FormatExpiry(u.ExpiresAt, now)
 }
 
 func formatCompactExpiry(t *time.Time, now time.Time) string {

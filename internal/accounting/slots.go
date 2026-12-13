@@ -78,17 +78,17 @@ func admitDeviceSlot(
 ) (remaining []*Session, evicted []*Session, err error) {
 	work := append([]*Session(nil), active...)
 
-	if wouldAddDeviceSlot(work, addr, proto) && countDeviceSlots(work) >= maxDev {
+	addsSlot := wouldAddDeviceSlot(work, addr, proto)
+	if policy == PolicyUniqueIP && addr.IsValid() && hasSameIP(work, addr) {
+		addsSlot = false
+	}
+	if addsSlot && countDeviceSlotsWithPolicy(work, policy) >= maxDev {
 		switch policy {
 		case PolicyKickOldest:
-			for countDeviceSlots(work) >= maxDev && len(work) > 0 {
+			for countDeviceSlotsWithPolicy(work, policy) >= maxDev && len(work) > 0 {
 				var stepEvicted []*Session
 				work, stepEvicted = evictOldestDeviceSlot(work)
 				evicted = append(evicted, stepEvicted...)
-			}
-		case PolicyUniqueIP:
-			if proto != ProtoSSH || !hasSameIP(work, addr) {
-				return nil, nil, ErrMaxDevicesReached
 			}
 		default:
 			return nil, nil, ErrMaxDevicesReached
@@ -106,6 +106,10 @@ func admitDeviceSlot(
 //   - All VLESS streams sharing a ClientIP share 1 logical device slot (and share
 //     the slot of an active ProtoSSH session from that same ClientIP).
 func countDeviceSlots(list []*Session) int {
+	return countDeviceSlotsWithPolicy(list, PolicyKickOldest)
+}
+
+func countDeviceSlotsWithPolicy(list []*Session, policy MultiLoginPolicy) int {
 	if len(list) == 0 {
 		return 0
 	}
@@ -140,6 +144,12 @@ func countDeviceSlots(list []*Session) int {
 		slots++
 	}
 	for _, c := range byIP {
+		if policy == PolicyUniqueIP {
+			if c.ssh > 0 || c.vless > 0 {
+				slots++
+			}
+			continue
+		}
 		if c.ssh > 0 {
 			slots += c.ssh
 		} else if c.vless > 0 {

@@ -115,6 +115,9 @@ func (s *Store) UpdateUserAtomic(ctx context.Context, username string, upd UserU
 	if upd.ExpiryDays != nil {
 		u.ExpiryDays = *upd.ExpiryDays
 	}
+	if u.StartAfterFirstUse && u.ExpiryDays <= 0 && u.ExpiresAt.IsZero() {
+		return nil, fmt.Errorf("%w: start_after_first_use requires expiry_days > 0", ErrInvalidInput)
+	}
 
 	now := time.Now().UTC().Truncate(time.Second)
 	if u.Locked {
@@ -214,22 +217,26 @@ func (s *Store) UpdatePassword(ctx context.Context, username, passwordHash strin
 	return ensureOneRowAffected(res, username)
 }
 
-// UpdateQuota updates a user's byte quota limit (0 means unlimited).
+// UpdateQuota updates a user's byte quota limit (0 means unlimited) and recomputes status.
 func (s *Store) UpdateQuota(ctx context.Context, username string, quotaBytes int64) error {
 	if s == nil || quotaBytes < 0 {
 		return fmt.Errorf("%w: quota_bytes must be non-negative", ErrInvalidInput)
 	}
+	nowUnix := time.Now().UTC().Unix()
 	res, err := s.writeDB.ExecContext(ctx, `
 		UPDATE users
 		SET quota_bytes = ?,
 		    status = CASE
-		        WHEN locked = 0 AND status = ? AND (? = 0 OR used_bytes < ?) THEN ?
-		        ELSE status
+		        WHEN locked = 1 THEN ?
+		        WHEN expires_at > 0 AND expires_at <= ? THEN ?
+		        WHEN ? > 0 AND used_bytes >= ? THEN ?
+		        ELSE ?
 		    END,
 		    updated_at = ?
 		WHERE username = ?`,
-		quotaBytes, StatusExhausted, quotaBytes, quotaBytes, StatusActive,
-		time.Now().UTC().Unix(), username,
+		quotaBytes, StatusLocked, nowUnix, StatusExpired,
+		quotaBytes, quotaBytes, StatusExhausted, StatusActive,
+		nowUnix, username,
 	)
 	if err != nil {
 		return fmt.Errorf("store: update quota for %q: %w", username, err)
@@ -237,19 +244,29 @@ func (s *Store) UpdateQuota(ctx context.Context, username string, quotaBytes int
 	return ensureOneRowAffected(res, username)
 }
 
-// UpdateExpiry updates a user's expiration timestamp (zero clears expiration).
+// UpdateExpiry updates a user's expiration timestamp (zero clears expiration) and recomputes status.
 func (s *Store) UpdateExpiry(ctx context.Context, username string, expiresAt time.Time) error {
 	if s == nil {
 		return fmt.Errorf("%w: nil store", ErrInvalidInput)
 	}
+	nowUnix := time.Now().UTC().Unix()
 	var expUnix int64
 	if !expiresAt.IsZero() {
 		expUnix = expiresAt.UTC().Unix()
 	}
 	res, err := s.writeDB.ExecContext(ctx, `
-		UPDATE users SET expires_at = ?, updated_at = ?
+		UPDATE users
+		SET expires_at = ?,
+		    status = CASE
+		        WHEN locked = 1 THEN ?
+		        WHEN ? > 0 AND ? <= ? THEN ?
+		        WHEN quota_bytes > 0 AND used_bytes >= quota_bytes THEN ?
+		        ELSE ?
+		    END,
+		    updated_at = ?
 		WHERE username = ?`,
-		expUnix, time.Now().UTC().Unix(), username,
+		expUnix, StatusLocked, expUnix, expUnix, nowUnix, StatusExpired,
+		StatusExhausted, StatusActive, nowUnix, username,
 	)
 	if err != nil {
 		return fmt.Errorf("store: update expiry for %q: %w", username, err)

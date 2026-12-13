@@ -67,6 +67,8 @@ type platformSample struct {
 	hasNet       bool
 }
 
+const minSampleInterval = 250 * time.Millisecond
+
 // Collector caches previous /proc/stat and /proc/net/dev samples to compute
 // non-blocking CPU utilization and network throughput deltas on each Collect call.
 type Collector struct {
@@ -74,11 +76,14 @@ type Collector struct {
 	now      func() time.Time
 	sampleFn func() platformSample
 
-	hasPrevCPU bool
-	prevCPU    ProcStatSample
-	hasPrevNet bool
-	prevNet    NetDevSample
-	prevNetAt  time.Time
+	hasPrevCPU  bool
+	prevCPU     ProcStatSample
+	hasPrevNet  bool
+	prevNet     NetDevSample
+	prevNetAt   time.Time
+	hasLastSnap bool
+	lastSnap    Snapshot
+	lastSnapAt  time.Time
 }
 
 // NewCollector returns a Collector wired to the host platform readers.
@@ -94,6 +99,9 @@ func (c *Collector) Collect() Snapshot {
 	if c == nil {
 		c = NewCollector()
 	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
 	nowFn := c.now
 	if nowFn == nil {
 		nowFn = time.Now
@@ -104,6 +112,11 @@ func (c *Collector) Collect() Snapshot {
 	}
 
 	now := nowFn()
+	if c.hasLastSnap {
+		if dt := now.Sub(c.lastSnapAt); dt >= 0 && dt < minSampleInterval {
+			return c.lastSnap
+		}
+	}
 	ps := sampleFn()
 	hostname, _ := os.Hostname()
 	hostname = strings.TrimSpace(hostname)
@@ -147,7 +160,6 @@ func (c *Collector) Collect() Snapshot {
 		GoSysMiB:       float64(ms.Sys) / mib,
 	}
 
-	c.mu.Lock()
 	if ps.hasCPU {
 		if c.hasPrevCPU {
 			if pct, ok := ComputeCPUPercent(c.prevCPU, ps.cpu); ok {
@@ -169,7 +181,9 @@ func (c *Collector) Collect() Snapshot {
 		c.prevNetAt = now
 		c.hasPrevNet = true
 	}
-	c.mu.Unlock()
+	c.lastSnap = snap
+	c.lastSnapAt = now
+	c.hasLastSnap = true
 
 	return snap
 }

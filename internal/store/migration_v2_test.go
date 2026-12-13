@@ -241,6 +241,36 @@ func TestFilterDepletingPruneSettingsAndAdminSessions(t *testing.T) {
 	if err != nil || auditDel != 1 || dailyDel != 1 {
 		t.Fatalf("PruneHistory = (%d, %d, %v), want (1, 1, nil)", auditDel, dailyDel, err)
 	}
+
+	// Live status consistency: stale status='expired' with future expires_at must filter as active,
+	// and UpdateExpiry / UpdateQuota must recompute status consistently.
+	if err := s.UpdateExpiry(ctx, "u_healthy", now.Add(-time.Hour)); err != nil {
+		t.Fatalf("UpdateExpiry past: %v", err)
+	}
+	if uExp, err := s.GetUser(ctx, "u_healthy"); err != nil || uExp.Status != StatusExpired {
+		t.Fatalf("expected status=expired after past expiry, got (%+v, %v)", uExp, err)
+	}
+	if _, err := s.writeDB.ExecContext(ctx, `UPDATE users SET expires_at = ? WHERE username = 'u_healthy'`, now.Add(48*time.Hour).Unix()); err != nil {
+		t.Fatalf("simulate stale expired row: %v", err)
+	}
+	if p, err := s.ListUsersFiltered(ctx, UserFilter{Status: StatusExpired}); err != nil || p.Total != 0 {
+		t.Fatalf("stale expired row should not match StatusExpired: (%+v, %v)", p, err)
+	}
+	if err := s.UpdateExpiry(ctx, "u_healthy", now.Add(72*time.Hour)); err != nil {
+		t.Fatalf("UpdateExpiry future: %v", err)
+	}
+	if err := s.UpdateQuota(ctx, "u_healthy", 100); err != nil {
+		t.Fatalf("UpdateQuota below used: %v", err)
+	}
+	if uExh, err := s.GetUser(ctx, "u_healthy"); err != nil || uExh.Status != StatusExhausted {
+		t.Fatalf("expected status=exhausted after quota lowered below used, got (%+v, %v)", uExh, err)
+	}
+	startFirst, zeroDays := true, 0
+	if _, err := s.UpdateUserAtomic(ctx, "u_healthy", UserUpdate{
+		ClearExpiry: true, StartAfterFirstUse: &startFirst, ExpiryDays: &zeroDays,
+	}, "", "", ""); !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("UpdateUserAtomic(start_after_first_use=true, expiry_days=0) = %v, want ErrInvalidInput", err)
+	}
 }
 
 func TestActivateFirstUseExpiryConcurrentRace(t *testing.T) {

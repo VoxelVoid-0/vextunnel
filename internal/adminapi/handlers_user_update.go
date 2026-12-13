@@ -118,6 +118,13 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 		changed = append(changed, "note")
 	}
 
+	var prevProtos string
+	if req.Protocols != nil {
+		if prev, prevErr := s.opts.Store.GetUser(ctx, name); prevErr == nil {
+			prevProtos = prev.Protocols
+		}
+	}
+
 	updated, err := s.opts.Store.UpdateUserAtomic(ctx, name, upd, "admin_user_update", "", strings.Join(changed, ","))
 	if err != nil {
 		s.handleStoreError(w, "update user", err)
@@ -125,9 +132,22 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.opts.Accounting != nil {
 		s.opts.Accounting.SyncUser(updated)
-		if req.MaxDevices != nil && s.opts.Accounting.UserLiveMetrics(name).ActiveDevices > updated.MaxDevices {
+		shouldKick := req.MaxDevices != nil && s.opts.Accounting.UserLiveMetrics(name).ActiveDevices > updated.MaxDevices
+		if !shouldKick && req.Protocols != nil && (prevProtos == "" || protocolsRemoved(prevProtos, updated)) {
+			shouldKick = true
+		}
+		if shouldKick {
 			s.opts.Accounting.KickUser(name)
 		}
 	}
 	writeJSON(w, http.StatusOK, s.toUserResponse(updated))
+}
+
+func protocolsRemoved(prevProtos string, updated *store.User) bool {
+	for _, p := range store.SplitProtocols(prevProtos) {
+		if !updated.HasProtocol(p) {
+			return true
+		}
+	}
+	return false
 }

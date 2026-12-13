@@ -195,6 +195,9 @@ func (w *WSConn) sendClose(peerPayload []byte) error {
 func (w *WSConn) writeFrame(opcode byte, payload []byte) error {
 	w.writeMu.Lock()
 	defer w.writeMu.Unlock()
+	if w.closeSent {
+		return net.ErrClosed
+	}
 	return w.writeFrameLocked(opcode, payload)
 }
 

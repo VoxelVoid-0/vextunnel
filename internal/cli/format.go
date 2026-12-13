@@ -166,9 +166,9 @@ func WriteUsersTable(w io.Writer, cfg config.Config, users []adminapi.UserRespon
 			st.statusCell(status),
 			FormatBytes(u.LiveUsedBytes),
 			quota,
-			u.ActiveSessions,
+			userActiveDevices(u),
 			u.MaxDevices,
-			FormatExpiry(u.ExpiresAt, now),
+			formatTableExpiry(u, now, false),
 			BuildPortalURL(cfg, u.SubToken),
 		)
 	}
@@ -211,7 +211,12 @@ func WriteUserDetail(w io.Writer, cfg config.Config, u *adminapi.UserResponse, n
 	fmt.Fprintf(tw, "Live Usage:\t%s / %s (DB: %s, Pending: +%s)\n",
 		FormatBytes(u.LiveUsedBytes), quota, FormatBytes(u.UsedBytes),
 		FormatBytes(u.PendingUpBytes+u.PendingDnBytes))
-	fmt.Fprintf(tw, "Devices:\t%d active / %d max\n", u.ActiveSessions, u.MaxDevices)
+	activeDev := userActiveDevices(*u)
+	if u.ActiveSessions > 0 && u.ActiveSessions != activeDev {
+		fmt.Fprintf(tw, "Devices:\t%d active / %d max (streams: %d)\n", activeDev, u.MaxDevices, u.ActiveSessions)
+	} else {
+		fmt.Fprintf(tw, "Devices:\t%d active / %d max\n", activeDev, u.MaxDevices)
+	}
 	expiryStr := FormatExpiry(u.ExpiresAt, now)
 	if u.StartAfterFirstUse && (u.ExpiresAt == nil || u.ExpiresAt.IsZero()) && u.ExpiryDays > 0 {
 		expiryStr = fmt.Sprintf("starts on first connect (%dd)", u.ExpiryDays)

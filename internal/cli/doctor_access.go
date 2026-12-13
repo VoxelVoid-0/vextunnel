@@ -76,18 +76,25 @@ func checkVLESSConfig(report *DoctorReport, cfg config.Config) {
 		return
 	}
 	hasWSS := false
+	hasWSPlain := false
 	for _, ln := range cfg.Listeners {
-		if !ln.Enabled || ln.Mode != config.ModeWSS {
+		if !ln.Enabled {
 			continue
 		}
-		if (cfg.VLESS.AllowTCPTLS && ln.AllowsProtocol(config.ProtoVLESSTCP)) ||
-			(cfg.VLESS.AllowWSTLS && ln.AllowsProtocol(config.ProtoVLESSWS)) {
-			hasWSS = true
-			break
+		switch ln.Mode {
+		case config.ModeWSS:
+			if (cfg.VLESS.AllowTCPTLS && ln.AllowsProtocol(config.ProtoVLESSTCP)) ||
+				(cfg.VLESS.AllowWSTLS && ln.AllowsProtocol(config.ProtoVLESSWS)) {
+				hasWSS = true
+			}
+		case config.ModeWS:
+			if ln.AllowsProtocol(config.ProtoVLESSWS) {
+				hasWSPlain = true
+			}
 		}
 	}
-	if (cfg.VLESS.AllowTCPTLS || cfg.VLESS.AllowWSTLS) && !hasWSS {
-		report.add("vless_config", StatusFAIL, "VLESS TLS transport enabled without an active wss listener")
+	if !hasWSS && (!cfg.VLESS.AllowWSPlain || !hasWSPlain) {
+		report.add("vless_config", StatusFAIL, "no enabled listener can serve any enabled VLESS transport")
 		return
 	}
 	if cfg.VLESS.AllowWSPlain {

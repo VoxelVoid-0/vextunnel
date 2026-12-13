@@ -238,7 +238,10 @@ func (s *Server) handleSub(w http.ResponseWriter, r *http.Request) {
 	if isIP {
 		vlessSNI = ""
 	}
-
+	subPath := "/sub/" + token
+	if base := strings.TrimRight(strings.TrimSpace(s.opts.PublicBaseURL), "/"); base != "" {
+		subPath = base + subPath
+	}
 	showAlert, alertClass, alertTitle, alertBody := buildStatusBanner(statusKey, usage)
 	s.renderHTML(w, r, pageView{
 		Nonce:                nonceFromContext(r.Context()),
@@ -271,7 +274,7 @@ func (s *Server) handleSub(w http.ResponseWriter, r *http.Request) {
 		HasMultipleEndpoints: len(endpoints) > 1,
 		UDPGWEnabled:         !s.opts.UDPGWDisabled,
 		UDPGWPort:            udpgwPort,
-		SubPath:              "/sub/" + token,
+		SubPath:              subPath,
 		PayloadSnippet:       activeEp.Payload,
 		HasSSH:               hasSSH,
 		HasVLESS:             hasVLESS,

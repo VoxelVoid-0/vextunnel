@@ -32,8 +32,22 @@ func TestDoctorVLESSConfigChecks(t *testing.T) {
 		t.Fatalf("expected FAIL when TLS VLESS has no WSS listener: %+v", rMissingWSS)
 	}
 
-	var rPlainWarn DoctorReport
+	var rPlainWSOnlyWarn DoctorReport
 	cfg.VLESS.AllowWSPlain = true
+	checkVLESSConfig(&rPlainWSOnlyWarn, cfg)
+	if rPlainWSOnlyWarn.Warned != 1 || rPlainWSOnlyWarn.Failed != 0 {
+		t.Fatalf("expected WARN for WS-only setup when allow_ws_plain=true: %+v", rPlainWSOnlyWarn)
+	}
+
+	var rPlainNoWSListener DoctorReport
+	cfgNoWS := cfg
+	cfgNoWS.Listeners = []config.ListenerConfig{{Addr: ":80", Mode: config.ModeWS, Enabled: true, Protocols: []string{config.ProtoSSH}}}
+	checkVLESSConfig(&rPlainNoWSListener, cfgNoWS)
+	if rPlainNoWSListener.Failed != 1 {
+		t.Fatalf("expected FAIL when no enabled listener allows any enabled VLESS transport: %+v", rPlainNoWSListener)
+	}
+
+	var rPlainWarn DoctorReport
 	cfg.Listeners = append(cfg.Listeners, config.ListenerConfig{Addr: ":443", Mode: config.ModeWSS, Enabled: true})
 	checkVLESSConfig(&rPlainWarn, cfg)
 	if rPlainWarn.Warned != 1 {
@@ -145,18 +159,35 @@ func TestCLIUsersVLESSFlagsDetailAndAccessMenu(t *testing.T) {
 		t.Fatalf("users update output missing updated protocols:\n%s", out.String())
 	}
 
-	// Verify WriteUserDetail start_after_first_use pending expiry text.
-	var detailBuf bytes.Buffer
-	WriteUserDetail(&detailBuf, reloaded, &adminapi.UserResponse{
+	// Verify WriteUserDetail start_after_first_use pending expiry text and ActiveDevices/streams display.
+	now := time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC)
+	pendingUser := adminapi.UserResponse{
 		Username:           "pending_u",
 		UUID:               "550e8400-e29b-41d4-a716-446655440000",
 		Protocols:          []string{store.ProtoVLESSTCP},
 		Status:             "active",
-		MaxDevices:         1,
+		ActiveDevices:      1,
+		ActiveSessions:     24,
+		MaxDevices:         2,
 		StartAfterFirstUse: true,
 		ExpiryDays:         30,
-	}, time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC))
+	}
+	var detailBuf bytes.Buffer
+	WriteUserDetail(&detailBuf, reloaded, &pendingUser, now)
 	if !strings.Contains(detailBuf.String(), "starts on first connect (30d)") {
 		t.Fatalf("missing pending first-use expiry in WriteUserDetail:\n%s", detailBuf.String())
+	}
+	if !strings.Contains(detailBuf.String(), "1 active / 2 max (streams: 24)") {
+		t.Fatalf("missing active devices/streams display in WriteUserDetail:\n%s", detailBuf.String())
+	}
+
+	var plainTbl, tuiTbl bytes.Buffer
+	WriteUsersTable(&plainTbl, reloaded, []adminapi.UserResponse{pendingUser}, now)
+	if !strings.Contains(plainTbl.String(), "1/2") || strings.Contains(plainTbl.String(), "24/2") || !strings.Contains(plainTbl.String(), "1st-use (30d)") {
+		t.Fatalf("unexpected WriteUsersTable output:\n%s", plainTbl.String())
+	}
+	WriteUsersTableTUIWithWidth(&tuiTbl, reloaded, []adminapi.UserResponse{pendingUser}, now, 100)
+	if !strings.Contains(tuiTbl.String(), "1/2") || strings.Contains(tuiTbl.String(), "24/2") || !strings.Contains(tuiTbl.String(), "1st-use (30d)") {
+		t.Fatalf("unexpected WriteUsersTableTUI output:\n%s", tuiTbl.String())
 	}
 }

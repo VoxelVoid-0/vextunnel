@@ -105,3 +105,93 @@ func TestEncodeQRVersionsAndSVGOutput(t *testing.T) {
 		t.Fatal("expected error for oversized payload > 520 bytes")
 	}
 }
+
+func readQRFormatCopies(m *QRMatrix) (copy1, copy2 int) {
+	bit := func(x, y int) int {
+		if m.At(x, y) {
+			return 1
+		}
+		return 0
+	}
+
+	// Copy 1 (top-left): bits 14..9 at (0..5,8), bit 8 at (7,8), bit 7 at (8,8),
+	// bit 6 at (8,7), bits 5..0 at (8,5..0).
+	for i := 0; i <= 5; i++ {
+		copy1 |= bit(i, 8) << (14 - i)
+	}
+	copy1 |= bit(7, 8) << 8
+	copy1 |= bit(8, 8) << 7
+	copy1 |= bit(8, 7) << 6
+	for i := 9; i < 15; i++ {
+		copy1 |= bit(8, 14-i) << (14 - i)
+	}
+
+	// Copy 2 (bottom-left vertical bits 8..14 at (8, size-7..size-1) and
+	// top-right horizontal bits 0..7 at (size-1..size-8, 8)).
+	for i := 0; i < 8; i++ {
+		copy2 |= bit(m.Size-1-i, 8) << i
+	}
+	for i := 0; i < 7; i++ {
+		copy2 |= bit(8, m.Size-7+i) << (8 + i)
+	}
+	return copy1, copy2
+}
+
+func TestQRFormatInfoBothCopiesMatchBCH(t *testing.T) {
+	t.Parallel()
+
+	payloads := []struct {
+		name string
+		data string
+	}{
+		{"v1-short", "hello-qr"},
+		{"v3-medium", "vless://550e8400-e29b-41d4-a716-446655440000@vpn.example.com:443"},
+		{"v7-version-info", strings.Repeat("vextunnel-v2.2.0-", 8)},
+		{"v10-vless-uri", "vless://550e8400-e29b-41d4-a716-446655440000@vpn.example.com:443?encryption=none&security=tls&sni=vpn.example.com&fp=chrome&alpn=http%2F1.1&type=ws&host=vpn.example.com&path=%2Fvless%3Fed%3D2048#VexTunnel%20%C2%B7%20VLESS-WS-TLS%20%3A443%20(alice)"},
+		{"v15-near-max", strings.Repeat("Q", 490)},
+	}
+
+	for _, tc := range payloads {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			m, err := EncodeQR([]byte(tc.data))
+			if err != nil {
+				t.Fatalf("EncodeQR(%s): %v", tc.name, err)
+			}
+			c1, c2 := readQRFormatCopies(m)
+			if c1 != c2 {
+				t.Fatalf("v%d format info mismatch: copy1=0x%04x (%015b) != copy2=0x%04x (%015b)", m.Version, c1, c1, c2, c2)
+			}
+			unmasked := c1 ^ 0x5412
+			ecLevel := (unmasked >> 13) & 0x3
+			mask := (unmasked >> 10) & 0x7
+			if ecLevel != 0b01 {
+				t.Fatalf("v%d unexpected EC level bits %02b, want 01 (Level L)", m.Version, ecLevel)
+			}
+			want := qrFormatInfoBits(mask)
+			if c1 != want || c2 != want {
+				t.Fatalf("v%d mask=%d format bits got (0x%04x, 0x%04x), want 0x%04x", m.Version, mask, c1, c2, want)
+			}
+		})
+	}
+
+	// Verify all 8 masks explicitly place MSB bit 14 at (8, size-1) and bit 8 at (8, size-7).
+	const size = 29
+	for mask := 0; mask < 8; mask++ {
+		grid := make([]bool, size*size)
+		placeFormatInfo(grid, mask, size)
+		m := &QRMatrix{Version: 3, Size: size, modules: grid}
+		want := qrFormatInfoBits(mask)
+		c1, c2 := readQRFormatCopies(m)
+		if c1 != want || c2 != want {
+			t.Fatalf("mask=%d got copy1=0x%04x copy2=0x%04x, want 0x%04x", mask, c1, c2, want)
+		}
+		if gotMSB := m.At(8, size-1); gotMSB != (((want >> 14) & 1) == 1) {
+			t.Fatalf("mask=%d (8, size-1) MSB mismatch: got %v", mask, gotMSB)
+		}
+		if gotBit8 := m.At(8, size-7); gotBit8 != (((want >> 8) & 1) == 1) {
+			t.Fatalf("mask=%d (8, size-7) bit 8 mismatch: got %v", mask, gotBit8)
+		}
+	}
+}
