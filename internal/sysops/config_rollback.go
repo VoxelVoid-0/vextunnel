@@ -3,6 +3,7 @@ package sysops
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -14,18 +15,43 @@ import (
 )
 
 const (
-	defaultConfigRestartHealthWait = 2 * time.Second
+	defaultConfigRestartHealthWait = 5 * time.Second
+	defaultHealthPollInterval      = 250 * time.Millisecond
 	maxConfigFileBytes             = 1 << 20 // 1 MiB
 )
 
+// HealthProbeOptions configures post-restart verification for ApplyConfigWithRollbackOptions.
+type HealthProbeOptions struct {
+	AdminSocketPath string
+	HealthCheckFn   func(context.Context) error
+	Timeout         time.Duration
+	PollInterval    time.Duration
+}
+
 // ApplyConfigWithRollback loads cfgPath, applies mutate, validates the resulting configuration
 // before atomically replacing cfgPath, and if restartService is true restarts vextunnel.service
-// with automatic rollback to the previous configuration if the service fails to stay active.
+// with automatic rollback to the previous configuration if the service fails health verification.
 func ApplyConfigWithRollback(ctx context.Context, runner Runner, cfgPath string, mutate func(*config.Config) error, restartService bool) error {
-	return applyConfigWithRollback(ctx, runner, cfgPath, mutate, restartService, defaultConfigRestartHealthWait)
+	return ApplyConfigWithRollbackOptions(ctx, runner, cfgPath, mutate, restartService, HealthProbeOptions{})
 }
 
 func applyConfigWithRollback(ctx context.Context, runner Runner, cfgPath string, mutate func(*config.Config) error, restartService bool, healthWait time.Duration) error {
+	poll := defaultHealthPollInterval
+	if healthWait > 0 && healthWait < 2*poll {
+		poll = healthWait / 4
+		if poll < time.Millisecond {
+			poll = time.Millisecond
+		}
+	}
+	return ApplyConfigWithRollbackOptions(ctx, runner, cfgPath, mutate, restartService, HealthProbeOptions{
+		Timeout:      healthWait,
+		PollInterval: poll,
+	})
+}
+
+// ApplyConfigWithRollbackOptions performs atomic config update, daemon restart,
+// fast-fail systemd + Admin API health verification, and verified rollback on failure.
+func ApplyConfigWithRollbackOptions(ctx context.Context, runner Runner, cfgPath string, mutate func(*config.Config) error, restartService bool, opts HealthProbeOptions) error {
 	if strings.TrimSpace(cfgPath) == "" {
 		return fmt.Errorf("%w: config path must not be empty", ErrInvalidInput)
 	}
@@ -51,7 +77,12 @@ func applyConfigWithRollback(ctx context.Context, runner Runner, cfgPath string,
 
 	cfg, err := config.Load(cfgPath)
 	if err != nil {
-		return fmt.Errorf("sysops: load config %q: %w", cfgPath, err)
+		if errors.Is(err, config.ErrNoEnabledListeners) {
+			cfg, err = config.LoadRaw(cfgPath)
+		}
+		if err != nil {
+			return fmt.Errorf("sysops: load config %q: %w", cfgPath, err)
+		}
 	}
 	if err := mutate(&cfg); err != nil {
 		return err
@@ -74,25 +105,50 @@ func applyConfigWithRollback(ctx context.Context, runner Runner, cfgPath string,
 		return nil
 	}
 
+	if opts.Timeout <= 0 {
+		opts.Timeout = defaultConfigRestartHealthWait
+	}
+	if opts.PollInterval <= 0 {
+		opts.PollInterval = defaultHealthPollInterval
+	}
+
 	var restartErr error
 	if err := ServiceAction(ctx, runner, "restart"); err != nil {
 		restartErr = fmt.Errorf("restart %s: %w", DefaultServiceName, err)
-	} else if state, err := waitForServiceActive(ctx, runner, healthWait); err != nil {
-		restartErr = fmt.Errorf("%s not active (state=%s): %w", DefaultServiceName, state, err)
+	} else if err := verifyServiceHealthy(ctx, runner, opts); err != nil {
+		restartErr = fmt.Errorf("%s failed health check: %w", DefaultServiceName, err)
 	}
 	if restartErr == nil {
 		return nil
 	}
 
+	errCtx, errCancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	lastJournalErr := ReadLastServiceError(errCtx, runner)
+	errCancel()
+	detail := restartErr.Error()
+	if lastJournalErr != "" {
+		detail = fmt.Sprintf("%s (daemon log: %s)", detail, lastJournalErr)
+	}
+
 	if restoreErr := writeConfigAtomicPreserveOwner(cfgPath, origBytes, origMode, origUID, origGID, hasOwner); restoreErr != nil {
-		return fmt.Errorf("sysops: %v; automatic rollback failed to restore %q: %w", restartErr, cfgPath, restoreErr)
+		return fmt.Errorf("sysops: %s; automatic rollback failed to restore %q: %w", detail, cfgPath, restoreErr)
 	}
-	restoreCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+	restoreCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
 	defer cancel()
+	_, _ = runner.Run(restoreCtx, "systemctl", "reset-failed", DefaultServiceName)
 	if recErr := ServiceAction(restoreCtx, runner, "restart"); recErr != nil {
-		return fmt.Errorf("sysops: %v; restored previous config %q but recovery restart failed: %w", restartErr, cfgPath, recErr)
+		_ = ServiceAction(restoreCtx, runner, "stop")
+		return fmt.Errorf("sysops: %s; restored previous config %q but recovery restart failed (%v); stopped %s to prevent crash-loop", detail, cfgPath, recErr, DefaultServiceName)
 	}
-	return fmt.Errorf("sysops: %v; automatically rolled back %q and restarted %s", restartErr, cfgPath, DefaultServiceName)
+	recOpts := opts
+	if recOpts.Timeout > 3*time.Second {
+		recOpts.Timeout = 3 * time.Second
+	}
+	if verErr := verifyServiceHealthy(restoreCtx, runner, recOpts); verErr != nil {
+		_ = ServiceAction(restoreCtx, runner, "stop")
+		return fmt.Errorf("sysops: %s; restored previous config %q but recovery health check failed (%v); stopped %s to prevent crash-loop", detail, cfgPath, verErr, DefaultServiceName)
+	}
+	return fmt.Errorf("sysops: %s; automatically rolled back %q and restored working %s", detail, cfgPath, DefaultServiceName)
 }
 
 func writeValidatedConfigAtomic(cfgPath string, encoded []byte, mode fs.FileMode, uid, gid int, hasOwner bool) error {
@@ -108,7 +164,6 @@ func writeValidatedConfigAtomic(cfgPath string, encoded []byte, mode fs.FileMode
 			_ = os.Remove(tmpName)
 		}
 	}()
-
 	if _, err := tmp.Write(encoded); err != nil {
 		_ = tmp.Close()
 		return fmt.Errorf("sysops: write temp config %q: %w", tmpName, err)

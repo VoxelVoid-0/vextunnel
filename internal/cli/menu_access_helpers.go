@@ -1,13 +1,11 @@
 package cli
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
 	"net/netip"
 	"net/url"
-	"os"
 	"runtime"
 	"strconv"
 	"strings"
@@ -24,20 +22,6 @@ const (
 // ErrCancelled signals that the operator aborted an interactive prompt cleanly.
 var ErrCancelled = errors.New("operation cancelled")
 
-func detectAccessMode(cfg config.Config) string {
-	hasWSS := hasEnabledListenerMode(cfg, config.ModeWSS)
-	if cfg.Portal.ExposeViaIngress {
-		if hasWSS {
-			return "Single-Domain HTTPS"
-		}
-		return "Direct IP via Ingress (HTTP)"
-	}
-	if strings.TrimSpace(cfg.Portal.PublicBaseURL) != "" {
-		return "Cloudflare Zero Trust / External"
-	}
-	return "Localhost Only"
-}
-
 func hasEnabledListenerMode(cfg config.Config, mode string) bool {
 	for _, ln := range cfg.Listeners {
 		if ln.Enabled && ln.Mode == mode {
@@ -45,6 +29,16 @@ func hasEnabledListenerMode(cfg config.Config, mode string) bool {
 		}
 	}
 	return false
+}
+
+func countEnabledListenersExceptMode(listeners []config.ListenerConfig, excludeMode string) int {
+	n := 0
+	for _, ln := range listeners {
+		if ln.Enabled && ln.Mode != excludeMode {
+			n++
+		}
+	}
+	return n
 }
 
 func enabledWSSListeners(cfg config.Config) []config.ListenerConfig {
@@ -57,24 +51,63 @@ func enabledWSSListeners(cfg config.Config) []config.ListenerConfig {
 	return out
 }
 
-func subLinkBaseDisplay(cfg config.Config) string {
-	if base := strings.TrimRight(strings.TrimSpace(cfg.Portal.PublicBaseURL), "/"); base != "" {
-		return base
-	}
-	if host := strings.TrimSpace(cfg.Portal.PublicHost); host != "" {
-		switch cfg.Portal.PublicPort {
-		case 0, 443:
-			return "https://" + host
-		case 80:
-			return "http://" + host
-		default:
-			return fmt.Sprintf("https://%s:%d", host, cfg.Portal.PublicPort)
+func findWSSListenerWithCert(listeners []config.ListenerConfig) (config.ListenerConfig, bool) {
+	var fallback config.ListenerConfig
+	hasFallback := false
+	for _, ln := range listeners {
+		if ln.Mode != config.ModeWSS || strings.TrimSpace(ln.TLSCertFile) == "" || strings.TrimSpace(ln.TLSKeyFile) == "" {
+			continue
+		}
+		if ln.Enabled {
+			return ln, true
+		}
+		if !hasFallback {
+			fallback = ln
+			hasFallback = true
 		}
 	}
-	if addr := strings.TrimSpace(cfg.Portal.ListenAddr); addr != "" {
-		return "http://" + addr
+	return fallback, hasFallback
+}
+
+func defaultWSPort(cfg config.Config) int {
+	if p, ok := firstEnabledListenerPort(cfg.Listeners, config.ModeWS); ok {
+		return p
 	}
-	return "http://127.0.0.1:8088"
+	return 80
+}
+
+func hostForBaseURLUpdate(p config.PortalConfig) string {
+	if base := strings.TrimSpace(p.PublicBaseURL); base != "" {
+		if u, err := url.Parse(base); err == nil && strings.TrimSpace(u.Hostname()) != "" {
+			return u.Hostname()
+		}
+	}
+	return strings.TrimSpace(p.PublicHost)
+}
+
+// normalizeDomainInput strips http(s):// prefixes, whitespace, and trailing slashes.
+func normalizeDomainInput(raw string) string {
+	s := strings.TrimSpace(raw)
+	lower := strings.ToLower(s)
+	switch {
+	case strings.HasPrefix(lower, "https://"):
+		s = s[len("https://"):]
+	case strings.HasPrefix(lower, "http://"):
+		s = s[len("http://"):]
+	}
+	return strings.ToLower(strings.TrimRight(strings.TrimSpace(s), "/"))
+}
+
+// normalizeBaseURLInput trims slashes and prepends https:// if no scheme was entered.
+func normalizeBaseURLInput(raw string) string {
+	s := strings.TrimRight(strings.TrimSpace(raw), "/")
+	if s == "" {
+		return ""
+	}
+	if !strings.Contains(s, "://") {
+		s = "https://" + s
+	}
+	return s
 }
 
 func parseWSSPort(raw string) (int, error) {
@@ -89,11 +122,33 @@ func parseWSSPort(raw string) (int, error) {
 	return port, nil
 }
 
+func parseWSPort(raw string, defaultPort int) (int, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		if defaultPort <= 0 {
+			return 80, nil
+		}
+		return defaultPort, nil
+	}
+	port, err := strconv.Atoi(trimmed)
+	if err != nil || port < 1 || port > 65535 {
+		return 0, fmt.Errorf("invalid WS/HTTP port %q: must be between 1 and 65535", raw)
+	}
+	return port, nil
+}
+
 func formatHTTPSBaseURL(domain string, port int) string {
 	if port == 0 || port == 443 {
 		return "https://" + domain
 	}
 	return fmt.Sprintf("https://%s:%d", domain, port)
+}
+
+func formatHTTPBaseURL(host string, port int) string {
+	if port == 0 || port == 80 {
+		return "http://" + host
+	}
+	return fmt.Sprintf("http://%s:%d", host, port)
 }
 
 func upsertWSSListener(listeners []config.ListenerConfig, port int, certPath, keyPath string) []config.ListenerConfig {
@@ -129,26 +184,42 @@ func upsertWSSListener(listeners []config.ListenerConfig, port int, certPath, ke
 	return out
 }
 
-func removeWSSListenersEnsureWS(listeners []config.ListenerConfig, stripWSS bool) []config.ListenerConfig {
+func upsertWSListener(listeners []config.ListenerConfig, port int) []config.ListenerConfig {
+	if port <= 0 {
+		port = 80
+	}
+	targetAddr := fmt.Sprintf(":%d", port)
+	fullAddr := fmt.Sprintf("0.0.0.0:%d", port)
+	desired := config.ListenerConfig{Addr: targetAddr, Mode: config.ModeWS, Enabled: true}
+
 	out := make([]config.ListenerConfig, 0, len(listeners)+1)
-	hasEnabledWS := false
+	replaced := false
+	for _, ln := range listeners {
+		addr := strings.TrimSpace(ln.Addr)
+		if ln.Mode == config.ModeWS || addr == targetAddr || addr == fullAddr {
+			if !replaced {
+				out = append(out, desired)
+				replaced = true
+			}
+			continue
+		}
+		out = append(out, ln)
+	}
+	if !replaced {
+		out = append(out, desired)
+	}
+	return out
+}
+
+func removeWSSListenersEnsureWS(listeners []config.ListenerConfig, stripWSS bool, wsPort int) []config.ListenerConfig {
+	out := make([]config.ListenerConfig, 0, len(listeners)+1)
 	for _, ln := range listeners {
 		if stripWSS && ln.Mode == config.ModeWSS {
 			continue
 		}
-		if ln.Enabled && ln.Mode == config.ModeWS {
-			hasEnabledWS = true
-		}
 		out = append(out, ln)
 	}
-	if !hasEnabledWS {
-		out = append(out, config.ListenerConfig{
-			Addr:    ":80",
-			Mode:    config.ModeWS,
-			Enabled: true,
-		})
-	}
-	return out
+	return upsertWSListener(out, wsPort)
 }
 
 func ensureLoopbackListenAddr(addr string) string {
@@ -172,7 +243,7 @@ func defaultIPv4Host(host string) string {
 }
 
 func validateAndParseBaseURL(raw string) (baseURL, host string, err error) {
-	trimmed := strings.TrimSpace(raw)
+	trimmed := normalizeBaseURLInput(raw)
 	if trimmed == "" {
 		return "", "", fmt.Errorf("sub link base URL is required")
 	}
@@ -193,103 +264,35 @@ func isYes(s string) bool {
 	return strings.EqualFold(s, "y") || strings.EqualFold(s, "yes")
 }
 
-func isPrivateKeyPEMMarker(trimmed string) bool {
-	if !(strings.HasPrefix(trimmed, "-----BEGIN ") || strings.HasPrefix(trimmed, "-----END ")) {
-		return false
-	}
-	return strings.HasSuffix(trimmed, "-----") && strings.Contains(trimmed, "PRIVATE KEY")
-}
-
-func isCertPEMMarker(trimmed string) bool {
-	return trimmed == "-----BEGIN CERTIFICATE-----" || trimmed == "-----END CERTIFICATE-----"
-}
-
-func readPEMBlock(sc *bufio.Scanner, expectedKind string) ([]byte, error) {
-	var b strings.Builder
-	total := 0
-	lines := 0
-	foundEnd := false
-	for sc.Scan() {
-		line := strings.TrimRight(sc.Text(), "\r")
-		trimmed := strings.TrimSpace(line)
-		switch strings.ToLower(trimmed) {
-		case "cancel", "q", "0":
-			return nil, ErrCancelled
-		}
-		if expectedKind == "CERTIFICATE" && isPrivateKeyPEMMarker(trimmed) {
-			return nil, fmt.Errorf("detected PRIVATE KEY instead of CERTIFICATE — paste the Origin Certificate PEM first")
-		}
-		if expectedKind == "PRIVATE KEY" && isCertPEMMarker(trimmed) {
-			return nil, fmt.Errorf("detected CERTIFICATE instead of PRIVATE KEY — paste the Private Key PEM now")
-		}
-		lines++
-		if lines > maxPEMInputLines {
-			return nil, fmt.Errorf("PEM input exceeds %d lines", maxPEMInputLines)
-		}
-		total += len(line) + 1
-		if total > maxPEMInputBytes {
-			return nil, fmt.Errorf("PEM input exceeds %d bytes", maxPEMInputBytes)
-		}
-		if b.Len() == 0 && trimmed == "" {
-			continue
-		}
-		b.WriteString(line)
-		b.WriteByte('\n')
-		if strings.HasPrefix(trimmed, "-----END ") && strings.HasSuffix(trimmed, "-----") {
-			if expectedKind == "" || strings.Contains(trimmed, expectedKind) {
-				foundEnd = true
-				break
-			}
-		}
-	}
-	if err := sc.Err(); err != nil {
-		return nil, fmt.Errorf("read PEM input: %w", err)
-	}
-	if !foundEnd || b.Len() == 0 {
-		return nil, ErrCancelled
-	}
-	return []byte(b.String()), nil
-}
-
-func (a *App) promptSingleDomainPEM(sc *bufio.Scanner, domain string) (string, string, error) {
-	out := a.out()
-	fmt.Fprintln(out, "Paste Certificate PEM (ends with -----END CERTIFICATE-----; type cancel, q, or 0 on a new line to abort):")
-	certPEM, err := readPEMBlock(sc, "CERTIFICATE")
-	if err != nil {
-		return "", "", err
-	}
-	fmt.Fprintln(out, "Paste Private Key PEM (ends with -----END ... PRIVATE KEY-----; type cancel, q, or 0 on a new line to abort):")
-	keyPEM, err := readPEMBlock(sc, "PRIVATE KEY")
-	if err != nil {
-		return "", "", err
-	}
-	return sysops.SaveKeyPair(a.certDir(), domain, certPEM, keyPEM)
-}
-
-func (a *App) importDiskKeyPair(srcCertPath, srcKeyPath, domain string) (string, string, error) {
-	srcCertPath = strings.TrimSpace(srcCertPath)
-	srcKeyPath = strings.TrimSpace(srcKeyPath)
-	if err := sysops.ValidateKeyPairFiles(srcCertPath, srcKeyPath); err != nil {
-		return "", "", err
-	}
-	certPEM, err := os.ReadFile(srcCertPath)
-	if err != nil {
-		return "", "", fmt.Errorf("read certificate %q: %w", srcCertPath, err)
-	}
-	keyPEM, err := os.ReadFile(srcKeyPath)
-	if err != nil {
-		return "", "", fmt.Errorf("read private key %q: %w", srcKeyPath, err)
-	}
-	return sysops.SaveKeyPair(a.certDir(), domain, certPEM, keyPEM)
-}
-
 func (a *App) applyConfigChange(ctx context.Context, mutate func(*config.Config) error) error {
 	cfgPath := strings.TrimSpace(a.ConfigPath)
 	if cfgPath == "" {
 		cfgPath = sysops.DefaultConfigFile
 	}
 	restart := a.Runner != nil || runtime.GOOS == "linux"
-	if err := sysops.ApplyConfigWithRollback(ctx, a.runner(), cfgPath, mutate, restart); err != nil {
+	if restart {
+		fmt.Fprintln(a.out(), "Applying config and verifying daemon health...")
+	}
+	probeOpts := sysops.HealthProbeOptions{}
+	if a.Config.AdminAPI.Enabled {
+		if a.Client != nil {
+			client := a.Client
+			probeOpts.HealthCheckFn = func(pCtx context.Context) error {
+				_, err := client.HealthStatus(pCtx)
+				return err
+			}
+		} else if strings.TrimSpace(a.Config.AdminAPI.ListenAddr) != "" {
+			if client, err := NewClientFromConfig(a.Config); err == nil {
+				probeOpts.HealthCheckFn = func(pCtx context.Context) error {
+					_, hErr := client.HealthStatus(pCtx)
+					return hErr
+				}
+			}
+		} else if sock := strings.TrimSpace(a.Config.AdminAPI.SocketPath); sock != "" {
+			probeOpts.AdminSocketPath = sock
+		}
+	}
+	if err := sysops.ApplyConfigWithRollbackOptions(ctx, a.runner(), cfgPath, mutate, restart, probeOpts); err != nil {
 		return err
 	}
 	reloaded, err := config.Load(cfgPath)

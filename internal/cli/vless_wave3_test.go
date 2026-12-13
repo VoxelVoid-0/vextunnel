@@ -106,7 +106,7 @@ func TestCLIUsersVLESSFlagsDetailAndAccessMenu(t *testing.T) {
 			},
 		},
 		In: strings.NewReader(strings.Join([]string{
-			"15", "4", "4",
+			"15", "5",
 			"y",        // Enable VLESS
 			"/customv", // WS Path
 			"y",        // TCP+TLS

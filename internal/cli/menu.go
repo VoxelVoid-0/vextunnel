@@ -5,16 +5,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
-	"os"
 	"runtime"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/VoxelVoid-0/vextunnel/internal/adminapi"
+	"github.com/VoxelVoid-0/vextunnel/internal/sysops"
 )
+
+const menuAPITimeout = 3 * time.Second
 
 // RunMenu runs the interactive terminal management menu using App.In and App.Out.
 func (a *App) RunMenu(ctx context.Context) error {
@@ -141,16 +141,18 @@ func (a *App) promptLine(sc *bufio.Scanner, prompt string) (string, bool) {
 }
 
 func (a *App) menuHealthAndSessions(ctx context.Context) error {
+	apiCtx, cancel := context.WithTimeout(ctx, menuAPITimeout)
+	defer cancel()
 	client, err := a.requireClient()
 	if err != nil {
 		return err
 	}
-	h, err := client.HealthStatus(ctx)
+	h, err := client.HealthStatus(apiCtx)
 	if err != nil {
 		return err
 	}
 	WriteHealth(a.out(), h)
-	sessions, err := client.ListSessions(ctx)
+	sessions, err := client.ListSessions(apiCtx)
 	if err != nil {
 		return err
 	}
@@ -161,25 +163,42 @@ func (a *App) menuHealthAndSessions(ctx context.Context) error {
 }
 
 func (a *App) menuRecentLogs(ctx context.Context) error {
+	apiCtx, cancel := context.WithTimeout(ctx, menuAPITimeout)
+	defer cancel()
 	client, err := a.requireClient()
-	if err != nil {
+	if err == nil {
+		logs, apiErr := client.ListLogs(apiCtx, adminapi.DefaultLogListLimit)
+		if apiErr == nil {
+			WriteLogsTable(a.out(), logs)
+			fmt.Fprintln(a.out())
+			return nil
+		}
+		err = apiErr
+	}
+	if !isOfflineDaemonError(err) {
 		return err
 	}
-	logs, err := client.ListLogs(ctx, adminapi.DefaultLogListLimit)
-	if err != nil {
-		return err
+	jCtx, jCancel := context.WithTimeout(ctx, menuAPITimeout)
+	defer jCancel()
+	jOut, jErr := a.runner().Run(jCtx, "journalctl", "-u", sysops.DefaultServiceName, "-n", "40", "--no-pager", "-o", "short-iso")
+	if jErr == nil && strings.TrimSpace(string(jOut)) != "" {
+		fmt.Fprintln(a.out(), "Daemon API offline — showing recent systemd journal logs:")
+		fmt.Fprintln(a.out())
+		fmt.Fprintln(a.out(), strings.TrimRight(string(jOut), "\r\n"))
+		fmt.Fprintln(a.out())
+		return nil
 	}
-	WriteLogsTable(a.out(), logs)
-	fmt.Fprintln(a.out())
-	return nil
+	return err
 }
 
 func (a *App) menuListUsers(ctx context.Context) error {
+	apiCtx, cancel := context.WithTimeout(ctx, menuAPITimeout)
+	defer cancel()
 	client, err := a.requireClient()
 	if err != nil {
 		return err
 	}
-	users, err := client.ListUsers(ctx)
+	users, err := client.ListUsers(apiCtx)
 	if err != nil {
 		return err
 	}
@@ -253,7 +272,9 @@ func (a *App) menuCreateUser(ctx context.Context, sc *bufio.Scanner) error {
 	if err != nil {
 		return err
 	}
-	created, err := client.CreateUser(ctx, adminapi.CreateUserRequest{
+	apiCtx, cancel := context.WithTimeout(ctx, menuAPITimeout)
+	defer cancel()
+	created, err := client.CreateUser(apiCtx, adminapi.CreateUserRequest{
 		Username:   username,
 		Password:   pass,
 		MaxDevices: maxDev,
@@ -281,11 +302,13 @@ func (a *App) menuUserDetail(ctx context.Context, sc *bufio.Scanner) error {
 	if err != nil {
 		return err
 	}
+	apiCtx, cancel := context.WithTimeout(ctx, menuAPITimeout)
+	defer cancel()
 	client, err := a.requireClient()
 	if err != nil {
 		return err
 	}
-	u, err := client.GetUser(ctx, username)
+	u, err := client.GetUser(apiCtx, username)
 	if err != nil {
 		return err
 	}
@@ -293,53 +316,4 @@ func (a *App) menuUserDetail(ctx context.Context, sc *bufio.Scanner) error {
 	WriteUserDetail(a.out(), a.Config, u, a.now())
 	fmt.Fprintln(a.out())
 	return nil
-}
-
-const offlineDaemonMessage = "vextunnel daemon is offline — start it via Option 13 -> 1 (Start Service)"
-
-func formatMenuError(err error) error {
-	if err == nil {
-		return nil
-	}
-	if isOfflineDaemonError(err) {
-		return errors.New(offlineDaemonMessage)
-	}
-	return err
-}
-
-func isOfflineDaemonError(err error) bool {
-	if err == nil {
-		return false
-	}
-	var netErr *net.OpError
-	if errors.As(err, &netErr) {
-		if errors.Is(netErr, os.ErrNotExist) ||
-			errors.Is(netErr, syscall.ENOENT) ||
-			errors.Is(netErr, syscall.ECONNREFUSED) {
-			return true
-		}
-		lowerNet := strings.ToLower(netErr.Error())
-		if strings.Contains(lowerNet, "connect: no such file") ||
-			strings.Contains(lowerNet, "no such file or directory") ||
-			strings.Contains(lowerNet, "cannot find the file") ||
-			strings.Contains(lowerNet, "cannot find the path") ||
-			strings.Contains(lowerNet, "connection refused") ||
-			strings.Contains(lowerNet, "actively refused") {
-			return true
-		}
-	}
-	var pathErr *os.PathError
-	if !errors.As(err, &pathErr) {
-		if errors.Is(err, syscall.ENOENT) || errors.Is(err, syscall.ECONNREFUSED) {
-			return true
-		}
-	}
-	msg := strings.ToLower(err.Error())
-	if strings.Contains(msg, "connect: no such file") || strings.Contains(msg, "connect: connection refused") {
-		return true
-	}
-	return (strings.Contains(msg, "admin.sock") || strings.Contains(msg, "dial unix") || strings.Contains(msg, "http://unix")) &&
-		(strings.Contains(msg, "no such file") || strings.Contains(msg, "connection refused") ||
-			strings.Contains(msg, "actively refused") || strings.Contains(msg, "cannot find the file") ||
-			strings.Contains(msg, "cannot find the path"))
 }

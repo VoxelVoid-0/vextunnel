@@ -225,6 +225,7 @@ func waitForServiceActive(ctx context.Context, r Runner, wait time.Duration) (st
 
 	lastState := "unknown"
 	var lastErr error
+	consecutiveActive := 0
 	for i := 0; i < checks; i++ {
 		timer := time.NewTimer(step)
 		select {
@@ -236,9 +237,21 @@ func waitForServiceActive(ctx context.Context, r Runner, wait time.Duration) (st
 		active, state, err := CheckSystemdService(ctx, r, DefaultServiceName)
 		lastState = state
 		lastErr = err
-		if i == checks-1 && active && state == "active" && err == nil {
-			return state, nil
+		norm := strings.ToLower(strings.TrimSpace(state))
+		if norm == "failed" || norm == "activating" || norm == "deactivating" {
+			if err != nil {
+				return state, fmt.Errorf("service state is %q: %w", state, err)
+			}
+			return state, fmt.Errorf("service state is %q", state)
 		}
+		if active && norm == "active" && err == nil {
+			consecutiveActive++
+		} else {
+			consecutiveActive = 0
+		}
+	}
+	if consecutiveActive >= 2 {
+		return lastState, nil
 	}
 	if lastErr != nil {
 		return lastState, lastErr

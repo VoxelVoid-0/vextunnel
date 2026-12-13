@@ -41,10 +41,11 @@ func TestMenuAccessSingleDomainCustomPort8443(t *testing.T) {
 	certPEM, keyPEM := generateTestCertAndKeyPEM(t, "vpn.example.com")
 	script := strings.Join([]string{
 		"15",
-		"2",
-		"vpn.example.com",
+		"1", // Setup / Switch Access Mode
+		"2", // Cloudflare CDN (Orange Cloud)
 		"8443",
-		"2",
+		"vpn.example.com",
+		"1", // Cloudflare Origin PEM
 		certPEM,
 		keyPEM,
 		"n",
@@ -155,7 +156,7 @@ func TestMenuAccessSingleDomainDefaultPort443AndValidation(t *testing.T) {
 		t.Fatalf("unexpected deduped listeners: %+v", deduped)
 	}
 
-	// Verify invalid port aborts cleanly in menuAccessSingleDomain without modifying config.
+	// Verify invalid port aborts cleanly in menuAccessCloudflareCDN without modifying config.
 	tmp := t.TempDir()
 	cfgPath := filepath.Join(tmp, "config.json")
 	writeTestConfigFile(t, cfgPath)
@@ -163,7 +164,7 @@ func TestMenuAccessSingleDomainDefaultPort443AndValidation(t *testing.T) {
 	app := &App{
 		Config:     config.Default(),
 		ConfigPath: cfgPath,
-		In:         strings.NewReader("15\n2\nvpn.example.com\n70000\n0\n"),
+		In:         strings.NewReader("15\n1\n2\n70000\n0\n"),
 		Out:        &errOut,
 		Err:        &bytes.Buffer{},
 	}

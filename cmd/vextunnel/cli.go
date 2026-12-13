@@ -32,8 +32,17 @@ func runCLIWithContext(ctx context.Context, args []string, stdin io.Reader, stdo
 
 	cfg, err := config.Load(*configPath)
 	if err != nil {
-		fmt.Fprintf(stderr, "vextunnel cli: failed to load configuration: %v\n", err)
-		return exitFailed
+		if len(fs.Args()) == 0 && errors.Is(err, config.ErrNoEnabledListeners) {
+			if rawCfg, rawErr := config.LoadRaw(*configPath); rawErr == nil {
+				fmt.Fprintln(stderr, "[RECOVERY MODE] Config has 0 enabled VPN listeners — launching TUI so you can repair it via Option 15 (Domain, SSL & Access Setup).")
+				cfg = rawCfg
+				err = nil
+			}
+		}
+		if err != nil {
+			fmt.Fprintf(stderr, "vextunnel cli: failed to load configuration: %v\n", err)
+			return exitFailed
+		}
 	}
 	if strings.TrimSpace(*socketOverride) != "" {
 		cfg.AdminAPI.SocketPath = strings.TrimSpace(*socketOverride)

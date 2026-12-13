@@ -86,6 +86,9 @@ func IssueLetsEncryptCertWithOptions(ctx context.Context, runner Runner, opts Le
 		}
 		return "", "", fmt.Errorf("sysops: check certbot availability: %w", err)
 	}
+	if err := checkPort80ForCertbot(ctx, runner); err != nil {
+		return "", "", err
+	}
 
 	active, _, _ := CheckSystemdService(ctx, runner, DefaultServiceName)
 	if active {

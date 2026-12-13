@@ -1,74 +1,56 @@
 # VexTunnel Domain, SSL & Access Setup Guide
 
-VexTunnel keeps its Subscription Portal strictly bound to `127.0.0.1:8088` (returning `404` on `/`) so your admin/user surface is never directly exposed on `0.0.0.0:8088`. Run `sudo vex` → Option **15 (`Domain, SSL & Access Setup`)** to configure, inspect, or update your access setup atomically with automatic config rollback.
+VexTunnel keeps its Subscription Portal strictly bound to `127.0.0.1:8088` (returning `404` on `/`) so your portal is never exposed on `0.0.0.0:8088`. Run `sudo vex` → Option **15 (`Domain, SSL & Access Setup`)** to inspect all listeners (`WSS`, `WS`, `DirectSSH`), switch access modes, change ports in 1 step, or rotate certificates with live port-conflict checks and crash-proof health-verified rollback.
 
 ---
 
-## 1. Access Modes Overview
+## 1. Option 15 Flat Menu Overview
 
-| Mode | Option `15` Choice | Sub Link Path | Portal Exposure | Best For |
+```text
+1. Setup / Switch Access Mode (Direct IP, Let's Encrypt, Cloudflare CDN, Zero Trust)
+2. Change Listener Ports (1-Step WS / WSS Port Editor & 3X-UI Co-existence)
+3. Update Domain or Sub Link URL Only
+4. Update SSL Certificates (Let's Encrypt / Cloudflare Origin / Disk)
+5. Configure VLESS Engine (Enable / WS Path / Transports)
+6. Manage Cloudflare Tunnel (Install / Replace Token / Uninstall)
+0. Back
+```
+
+All prompts support **`0` / `q` / `cancel`** to abort cleanly, auto-normalize pasted domains (`https://vpn.example.com/` → `vpn.example.com`) and URLs (`sub.example.com` → `https://sub.example.com`), and verify daemon health (`systemctl show` + `/v1/health` over `admin.sock`) with automatic rollback and exact `journalctl` error reporting if a restart ever fails.
+
+---
+
+## 2. Access Modes (`Option 15 -> 1`)
+
+| Mode | Choice | Sub Link Path | Portal Exposure | Best For |
 | :--- | :--- | :--- | :--- | :--- |
-| **Cloudflare Zero Trust (`cloudflared`) [Recommended]** | `1` | `https://sub.<domain>/sub/<token>` | Loopback `127.0.0.1:8088` via outbound Tunnel (`expose_via_ingress: false`) | Clean decoupling of VPN host & sub portal; zero open portal ports; easiest domain/subdomain changes |
-| **Single-Domain All-in-One** | `2` | `https://<domain>[:port]/sub/<token>` | In-process `/sub/` dispatch on `ws`/`wss` (`expose_via_ingress: true`, `/` returns `404`) | Running VPN + Sub Link on a single domain without `cloudflared` |
-| **No-Domain / IP-Only** | `3` | `http://<VPS_IP>/sub/<token>` or `127.0.0.1:8088` | Port `80` ingress (`expose_via_ingress: true`) or localhost-only (`false`) | Testing or IP-only deployments without owning a domain |
+| **Domain + Let's Encrypt** | `15 -> 1 -> 1` | `https://<domain>[:port]/sub/<token>` | In-process `/sub/` on `wss` (`expose_via_ingress: true`) | Direct VPS HTTPS on `:443` or custom port |
+| **Cloudflare CDN (Orange Cloud)** | `15 -> 1 -> 2` | `https://<domain>[:port]/sub/<token>` | In-process `/sub/` on `wss` (`expose_via_ingress: true`) | Proxied WSS on `443/2053/2083/2087/2096/8443` + Origin Cert |
+| **Cloudflare Zero Trust Tunnel** | `15 -> 1 -> 3` | `https://sub.<domain>/sub/<token>` | Loopback `127.0.0.1:8088` via `cloudflared` (`expose_via_ingress: false`) | Decoupled `/sub/` portal + dedicated WS/WSS port for VPN |
+| **Direct IP Only (No Domain)** | `15 -> 1 -> 4` | `http://<VPS_IP>[:port]/sub/<token>` or `127.0.0.1:8088` | Plain WS port or localhost-only | Testing or IP-only servers without a domain |
+
+- **Live Pre-Flight Port Conflict Checks:** Modes `1` & `2` probe your chosen WSS port via `ss` (with pure-Go TCP4 fallback) **before** asking for SSL certificates. If another service (e.g. `xray`, `nginx`, `caddy`) owns `:443`, VexTunnel reports the owning process/PID and suggests immediately usable free Cloudflare HTTPS ports (`2053`, `2083`, `2087`, `2096`, `8443`).
+- **Zero-Listener Guard:** VexTunnel refuses to save a configuration with `0` enabled VPN listeners. In Zero Trust mode (`15 -> 1 -> 3`), `cloudflared` serves `/sub/` links only, so VexTunnel prompts to enable HTTPS/WSS (`[Y/n]`, default Yes) or requires an active WS port with an explicit confirmation warning.
 
 ---
 
-## 2. Initial Setup: Cloudflare Zero Trust (`Option 15 -> 1`) [Recommended]
+## 3. 1-Step Port Editing & 3X-UI / Nginx Co-existence (`Option 15 -> 2`)
 
-1. **Create DNS `A` Record for VPN Connections:**
-   - In Cloudflare DNS, add an `A` record (e.g. `vpn.example.com` → `<VPS_PUBLIC_IP>`).
-   - **Gray Cloud (DNS Only):** Use for direct WebSocket/SSH (`:80`, `:443`, `direct_ssh`) or custom ports without Cloudflare proxy limits.
-   - **Orange Cloud (Proxied):** Use on Cloudflare CDN HTTP/HTTPS ports (`80`, `443`, `2053`, `2083`, `2087`, `2096`, `8443`). If using **WSS** behind Cloudflare **Full (Strict)** SSL, install a TLS cert on your VPS covering `vpn.example.com` (see wildcard tip below).
-2. **Create a Cloudflare Zero Trust Tunnel:**
-   - Open **Cloudflare Zero Trust → Networks → Tunnels → Create a tunnel (`Cloudflared`)**.
-   - Copy the **Tunnel Token**.
-   - Add a **Public Hostname**:
-     - Subdomain + Domain: e.g. `sub.example.com`
-     - Service Type: `HTTP`
-     - URL: `127.0.0.1:8088`
-3. **Run the VexTunnel Wizard:**
-   - Run `sudo vex` → **15** → **1 (`Cloudflare Zero Trust`)**.
-   - Enter **VPN Host domain** (e.g. `vpn.example.com`).
-   - Enter **Sub Link Base URL** (e.g. `https://sub.example.com`).
-   - Paste the **Cloudflare Tunnel Token** (VexTunnel downloads `cloudflared` if missing and installs the systemd service without logging the token).
-4. **Optional WSS Wildcard Certificate Tip:**
-   - If you also run a `wss` listener on `:443` behind Cloudflare **Full (Strict)** SSL, issue or paste a **wildcard Cloudflare Origin Certificate** covering `*.example.com` (and `example.com`) via **Option 15 → 4 → 2**.
-   - Option `15` checks `CertMatchesHostname` against your active `VPN Host` and prints `[WARN]` if the active WSS certificate does not cover it (which would trigger Cloudflare **Error 526**).
+Use `sudo vex` → **15** → **2 (`Change Listener Ports`)** without re-entering domains or SSL certificates:
+
+1. **Change WSS (HTTPS/TLS) Port (`15 -> 2 -> 1`):**
+   - Keeps your existing `TLSCertFile` and `TLSKeyFile`, checks port availability live (suggesting free Cloudflare ports on conflict), updates `portal.public_port`, automatically rewrites `portal.public_base_url` in Single-Domain mode (`https://<host>` for `:443`, `https://<host>:<port>` for non-443), and syncs Fail2ban + Firewall (`ufw` auto-synced when active, otherwise prompted `[Y/n]`).
+2. **Change or Toggle Plain WS (HTTP) Port (`15 -> 2 -> 2`):**
+   - Move Plain WS off `:80` to `:8080`/`:8880` (with live conflict check) or disable Plain WS completely to free `:80` for 3X-UI/Nginx when an active WSS listener is already running. Disabling the last active VPN listener is hard-blocked.
 
 ---
 
-## 3. Changing Domains Later (`Option 15 -> 4`)
+## 4. Day-2 Maintenance (`Option 15 -> 3 / 4 / 5 / 6`)
 
-Use `sudo vex` → **15** → **4 (`Manage / Update Current Access`)** to update domains, certificates, or tunnels without re-entering unrelated settings:
-
-### A. Same Cloudflare Account (Change Subdomain or Domain Without Touching Tunnel Token)
-1. In **Cloudflare Zero Trust → Tunnels → Public Hostname**, update the hostname from `old-sub.example.com` to `new-sub.newdomain.com` pointing to `http://127.0.0.1:8088`.
-2. On your VPS, run `sudo vex` → **15** → **4** → **1 (`Update VPN Host / Sub Link URL Only`)**.
-3. Press `Enter` to keep `VPN Host` (or type a new one), then enter `https://new-sub.newdomain.com` for `Sub Link Base URL`.
-   - Note: `cloudflared` stays running untouched with the same tunnel token. (You can also re-run `15 -> 1` and leave the Tunnel Token blank.)
-
-### B. Switching Cloudflare Account / Creating a New Tunnel
-1. Create the new tunnel in the target Cloudflare Zero Trust account (`sub.<domain> -> http://127.0.0.1:8088`) and copy the new token.
-2. Run `sudo vex` → **15** → **4** → **3 (`Replace or Uninstall cloudflared Tunnel`)** → **1 (`Replace with a new Cloudflare Tunnel Token`)** and paste the new token. VexTunnel automatically uninstalls the old `cloudflared` systemd service first and installs the new token cleanly.
-3. Run `sudo vex` → **15** → **4** → **1** if your `VPN Host` or `Sub Link Base URL` also changed.
-
-### C. Changing the VPN Host Domain
-1. Point the new DNS `A` record (e.g. `vpn2.example.com`) to your VPS public IP in Cloudflare DNS.
-2. Run `sudo vex` → **15** → **4** → **1** and update `VPN Host` (press `Enter` to keep `Sub Link Base URL`).
-3. If you run a `wss` listener and your certificate is not a wildcard covering the new domain (Option `15` displays a `[WARN]`), rotate the certificate via `sudo vex` → **15** → **4** → **2 (`Update / Rotate WSS TLS Certificate`)**. This updates only the `wss` listener certificate and preserves your Zero Trust `public_base_url` and `expose_via_ingress: false` setting.
-
----
-
-## 4. Switching Between Modes
-
-- **Zero Trust → Single-Domain (`Option 15 -> 2`) or IP-Only (`Option 15 -> 3`):**
-  1. Run `sudo vex` → **15** → **4** → **3** → **2 (`Uninstall cloudflared service`)** to remove the `cloudflared` systemd service cleanly (and delete the unused tunnel in the Cloudflare Zero Trust Dashboard).
-  2. Configure **Option 15 → 2** (Single-Domain HTTPS) or **Option 15 → 3** (No-Domain / IP-Only).
-  3. If enabling `wss` on a new port (e.g. `443` or `8443`), run **Option 14 → 3 (`Apply Firewall`)** and open that TCP port in your cloud provider's security group/firewall.
-- **Single-Domain / IP-Only → Zero Trust (`Option 15 -> 1`):**
-  1. Run `sudo vex` → **15** → **1** and enter your VPN host, Sub Link URL, and Tunnel Token.
-  2. VexTunnel sets `portal.expose_via_ingress: false` automatically so the portal is reachable only via your Cloudflare Tunnel (`127.0.0.1:8088`).
+- **Update Domain or Sub Link URL Only (`15 -> 3`):** Change `VPN Host` or `Sub Link URL` without touching `cloudflared` or certificates. If the active WSS cert does not cover the new host, Option `15` prints `[WARN]` (Cloudflare Full Strict Error 526 guard).
+- **Update SSL Certificates (`15 -> 4`):** Rotate or install Let's Encrypt, Cloudflare Origin PEM, or disk keypairs while keeping your existing active WSS port untouched.
+- **Configure VLESS Engine (`15 -> 5`):** Enable/disable VLESS, customize `ws_path`, and toggle `TCP+TLS`, `WS+TLS`, or `Allow Plain WS` (warns upfront if no active WSS listener is present).
+- **Manage Cloudflare Tunnel (`15 -> 6`):** Install/replace a `cloudflared` tunnel token (automatically uninstalling any previous service first, redacting tokens in all error paths) or uninstall `cloudflared` cleanly.
 
 ---
 

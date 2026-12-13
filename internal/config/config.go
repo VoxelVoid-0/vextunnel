@@ -47,6 +47,8 @@ const (
 var (
 	// ErrInvalidConfig indicates a malformed or invalid configuration value.
 	ErrInvalidConfig = errors.New("config: invalid configuration")
+	// ErrNoEnabledListeners indicates a configuration with zero enabled ingress listeners.
+	ErrNoEnabledListeners = errors.New("at least one listener must be enabled")
 )
 
 // ListenerConfig describes a single ingress TCP4 listener endpoint.
@@ -122,9 +124,10 @@ func Default() Config {
 	}
 }
 
-// Load reads a JSON configuration file from path, applies defaults for omitted
-// fields, and validates the resulting configuration.
-func Load(path string) (Config, error) {
+// LoadRaw reads a JSON configuration file from path and applies defaults for
+// omitted fields without running full validation. Intended strictly for CLI
+// recovery when repairing an invalid configuration (e.g., 0 enabled listeners).
+func LoadRaw(path string) (Config, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return Config{}, fmt.Errorf("read config %q: %w", path, err)
@@ -140,10 +143,20 @@ func Load(path string) (Config, error) {
 	if cfg.MultiLoginPolicy == "" {
 		cfg.MultiLoginPolicy = MultiLoginPolicyKickOldest
 	}
+	cfg.Portal.PublicBaseURL = strings.TrimRight(strings.TrimSpace(cfg.Portal.PublicBaseURL), "/")
+	return cfg, nil
+}
+
+// Load reads a JSON configuration file from path, applies defaults for omitted
+// fields, and validates the resulting configuration.
+func Load(path string) (Config, error) {
+	cfg, err := LoadRaw(path)
+	if err != nil {
+		return Config{}, err
+	}
 	if err := cfg.Validate(); err != nil {
 		return Config{}, err
 	}
-	cfg.Portal.PublicBaseURL = strings.TrimRight(strings.TrimSpace(cfg.Portal.PublicBaseURL), "/")
 	return cfg, nil
 }
 
@@ -169,7 +182,7 @@ func (c Config) Validate() error {
 		}
 	}
 	if enabledCount == 0 {
-		return fmt.Errorf("%w: at least one listener must be enabled", ErrInvalidConfig)
+		return fmt.Errorf("%w: %w", ErrInvalidConfig, ErrNoEnabledListeners)
 	}
 	if strings.TrimSpace(c.HostKeyDir) == "" {
 		return fmt.Errorf("%w: hostkey_dir must not be empty", ErrInvalidConfig)

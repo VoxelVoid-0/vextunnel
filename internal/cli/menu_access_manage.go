@@ -16,11 +16,11 @@ import (
 )
 
 func defaultDomainHost(host string) string {
-	trimmed := strings.TrimSpace(host)
+	trimmed := normalizeDomainInput(host)
 	if trimmed == "" || sysops.ValidateDomain(trimmed) != nil {
 		return ""
 	}
-	return strings.ToLower(trimmed)
+	return trimmed
 }
 
 func defaultWSSPort(cfg config.Config) int {
@@ -52,7 +52,7 @@ func (a *App) promptWithDefault(sc *bufio.Scanner, label, example, current strin
 		prompt = fmt.Sprintf("%s [%s]: ", label, current)
 	}
 	val, ok := a.promptLine(sc, prompt)
-	if !ok {
+	if !ok || isCancelToken(val) {
 		return "", false
 	}
 	if val == "" && strings.TrimSpace(current) != "" {
@@ -70,102 +70,16 @@ func warnWSSCertHostnameMismatch(out io.Writer, cfg config.Config) {
 	for _, ln := range enabledWSSListeners(cfg) {
 		matched, err := sysops.CertMatchesHostname(ln.TLSCertFile, publicHost)
 		if err == nil && !matched {
-			fmt.Fprintf(out, "  %s Active WSS cert (%s) does not cover %s (Cloudflare Full Strict may return Error 526; use a wildcard cert or Option 4 -> 2 to update cert).\n",
+			fmt.Fprintf(out, "  %s Active WSS cert (%s) does not cover %s (Cloudflare Full Strict may return Error 526; use a wildcard cert or Option 15 -> 4 to update cert).\n",
 				st.amber("[WARN]"), ln.TLSCertFile, publicHost)
 		}
 	}
 }
 
-func (a *App) promptAndAcquireWSSCert(ctx context.Context, sc *bufio.Scanner, domain string) (certPath, keyPath string, cancelled bool, err error) {
-	out := a.out()
-	fmt.Fprintln(out)
-	fmt.Fprintln(out, "  Select SSL Certificate Method:")
-	fmt.Fprintln(out, "   1. Auto Let's Encrypt (Certbot standalone)")
-	fmt.Fprintln(out, "   2. Cloudflare Origin Certificate (Paste Cert & Key PEM)")
-	fmt.Fprintln(out, "   3. Existing Certificate & Key Paths on Disk")
-	fmt.Fprintln(out, "   0. Cancel")
-
-	sslChoice, ok := a.promptLine(sc, "Select SSL method [0-3]: ")
-	if !ok || sslChoice == "0" {
-		return "", "", true, nil
-	}
-
-	switch sslChoice {
-	case "1":
-		installed, instErr := a.ensureCertbotInstalled(ctx, sc)
-		if instErr != nil {
-			return "", "", false, instErr
-		}
-		if !installed {
-			return "", "", true, nil
-		}
-		email, emailOK := a.promptLine(sc, "Let's Encrypt email (optional, blank = no email): ")
-		if !emailOK {
-			return "", "", true, nil
-		}
-		certPath, keyPath, err = a.issueLetsEncryptCert(ctx, domain, email)
-		return certPath, keyPath, false, err
-	case "2":
-		certPath, keyPath, err = a.promptSingleDomainPEM(sc, domain)
-		if err != nil {
-			if errors.Is(err, ErrCancelled) {
-				fmt.Fprintln(out, "Cancelled.")
-				return "", "", true, nil
-			}
-			return "", "", false, err
-		}
-		return certPath, keyPath, false, nil
-	case "3":
-		srcCertPath, ok := a.promptLine(sc, "Certificate PEM path: ")
-		if !ok || srcCertPath == "" {
-			return "", "", false, fmt.Errorf("certificate path is required")
-		}
-		srcKeyPath, ok := a.promptLine(sc, "Private key PEM path: ")
-		if !ok || srcKeyPath == "" {
-			return "", "", false, fmt.Errorf("private key path is required")
-		}
-		certPath, keyPath, err = a.importDiskKeyPair(srcCertPath, srcKeyPath, domain)
-		return certPath, keyPath, false, err
-	default:
-		return "", "", false, fmt.Errorf("invalid SSL method %q", sslChoice)
-	}
-}
-
-func (a *App) menuAccessManage(ctx context.Context, sc *bufio.Scanner) error {
-	out := a.out()
-	st := styleFor(out)
-	fmt.Fprintln(out)
-	fmt.Fprintln(out, st.breadcrumb("VexTunnel", "Monitor & Operations", "Domain, SSL & Access Setup", "Manage Current Access"))
-	fmt.Fprintln(out, st.rule(dashboardBoxWidth(termWidth(out))))
-	fmt.Fprintln(out)
-	fmt.Fprintln(out, "   1. Update VPN Host / Sub Link URL Only")
-	fmt.Fprintln(out, "   2. Enable or Rotate WSS (TLS) Listener & Certificate")
-	fmt.Fprintln(out, "   3. Replace or Uninstall cloudflared Tunnel")
-	fmt.Fprintln(out, "   4. Configure VLESS Engine (Enable / WS Path)")
-	fmt.Fprintln(out, "   0. Back")
-	fmt.Fprintln(out)
-
-	choice, err := a.promptRequired(sc, "Select management action [0-4]: ")
-	if err != nil {
-		return err
-	}
-	switch choice {
-	case "1":
-		return a.menuAccessManageHosts(ctx, sc)
-	case "2":
-		return a.menuAccessManageRotateCert(ctx, sc)
-	case "3":
-		return a.menuAccessManageTunnel(ctx, sc)
-	case "4":
-		return a.menuAccessManageVLESS(ctx, sc)
-	default:
-		return fmt.Errorf("invalid management choice %q", choice)
-	}
-}
-
 func (a *App) menuAccessManageHosts(ctx context.Context, sc *bufio.Scanner) error {
 	out := a.out()
-	writeSectionHeader(out, "Update VPN Host / Sub Link URL Only")
+	writeSectionHeader(out, "Update Domain or Sub Link URL Only")
+	a.printFormCancelHint()
 
 	currentHost := strings.TrimSpace(a.Config.Portal.PublicHost)
 	vpnInput, ok := a.promptWithDefault(sc, "VPN Host", "e.g. vpn.example.com or VPS IPv4", currentHost)
@@ -201,7 +115,7 @@ func (a *App) menuAccessManageHosts(ctx context.Context, sc *bufio.Scanner) erro
 	fmt.Fprintln(out)
 	fmt.Fprintln(out, "Updated VPN Host and Sub Link Base URL.")
 	fmt.Fprintf(out, "  VPN Host                 : %s\n", vpnHost)
-	fmt.Fprintf(out, "  Sub Link Base            : %s\n", subBaseURL)
+	fmt.Fprintf(out, "  Sub Link URL             : %s\n", subBaseURL)
 	warnWSSCertHostnameMismatch(out, a.Config)
 	fmt.Fprintln(out, "  Cloudflare Checklist:")
 	fmt.Fprintf(out, "    - Update DNS A record for %s to your VPS IP (if using a domain).\n", vpnHost)
@@ -210,39 +124,44 @@ func (a *App) menuAccessManageHosts(ctx context.Context, sc *bufio.Scanner) erro
 }
 
 func validateVPNHostInput(raw string) (string, error) {
-	trimmed := strings.TrimSpace(raw)
+	trimmed := normalizeDomainInput(raw)
 	if addr, err := netip.ParseAddr(trimmed); err == nil && addr.Unmap().Is4() {
 		return addr.Unmap().String(), nil
 	}
 	if err := sysops.ValidateDomain(trimmed); err != nil {
 		return "", err
 	}
-	return strings.ToLower(trimmed), nil
+	return trimmed, nil
 }
 
-func (a *App) menuAccessManageRotateCert(ctx context.Context, sc *bufio.Scanner) error {
+func (a *App) menuAccessUpdateSSL(ctx context.Context, sc *bufio.Scanner) error {
 	out := a.out()
-	writeSectionHeader(out, "Enable or Rotate WSS (TLS) Listener & Certificate")
+	writeSectionHeader(out, "Update SSL Certificates (Let's Encrypt / Cloudflare Origin / Disk)")
+	a.printFormCancelHint()
 
-	defPort := defaultWSSPort(a.Config)
-	portPrompt := fmt.Sprintf("WSS / HTTPS Port [%d] (CF CDN: 443, 2053, 2083, 2087, 2096, 8443): ", defPort)
-	portInput, ok := a.promptLine(sc, portPrompt)
-	if !ok {
-		return nil
-	}
-	port, err := parseWSSPortWithDefault(portInput, defPort)
-	if err != nil {
-		return err
+	hadWSS := hasEnabledListenerMode(a.Config, config.ModeWSS)
+	port := defaultWSSPort(a.Config)
+	if hadWSS {
+		fmt.Fprintf(out, "  Keeping active WSS port : 0.0.0.0:%d (change port via Option 15 -> 2)\n", port)
+	} else {
+		var err error
+		port, err = a.promptFreeWSSPort(ctx, sc, port)
+		if err != nil {
+			if errors.Is(err, ErrCancelled) {
+				return nil
+			}
+			return err
+		}
 	}
 
 	domainInput, ok := a.promptWithDefault(sc, "Certificate Domain", "e.g. vpn.example.com", defaultDomainHost(a.Config.Portal.PublicHost))
 	if !ok {
 		return nil
 	}
-	if err := sysops.ValidateDomain(domainInput); err != nil {
+	domain := normalizeDomainInput(domainInput)
+	if err := sysops.ValidateDomain(domain); err != nil {
 		return err
 	}
-	domain := strings.ToLower(domainInput)
 
 	certPath, keyPath, cancelled, err := a.promptAndAcquireWSSCert(ctx, sc, domain)
 	if err != nil || cancelled {
@@ -264,27 +183,35 @@ func (a *App) menuAccessManageRotateCert(ctx context.Context, sc *bufio.Scanner)
 	fmt.Fprintf(out, "  Certificate      : %s\n", certPath)
 	fmt.Fprintf(out, "  Private Key      : %s\n", keyPath)
 	warnWSSCertHostnameMismatch(out, a.Config)
-	return a.promptApplyFirewallNow(ctx, sc, port)
+	if !hadWSS {
+		return a.promptApplyFirewallNow(ctx, sc, port)
+	}
+	fmt.Fprintln(out)
+	return nil
 }
 
 func (a *App) menuAccessManageTunnel(ctx context.Context, sc *bufio.Scanner) error {
 	out := a.out()
-	writeSectionHeader(out, "Replace or Uninstall cloudflared Tunnel")
+	writeSectionHeader(out, "Manage Cloudflare Tunnel (Install / Replace / Uninstall)")
+	a.printFormCancelHint()
 
-	fmt.Fprintln(out, "   1. Replace with a new Cloudflare Tunnel Token")
+	fmt.Fprintln(out, "   1. Install or Replace Cloudflare Tunnel Token")
 	fmt.Fprintln(out, "   2. Uninstall cloudflared service")
 	fmt.Fprintln(out, "   0. Back")
 	fmt.Fprintln(out)
 
-	choice, ok := a.promptLine(sc, "Select tunnel action [0-2]: ")
-	if !ok || choice == "0" {
-		return nil
+	choice, err := a.promptRequired(sc, "Select tunnel action [0-2]: ")
+	if err != nil {
+		if errors.Is(err, ErrCancelled) {
+			return nil
+		}
+		return err
 	}
 
 	switch choice {
 	case "1":
-		token, ok := a.promptLine(sc, "New Cloudflare Tunnel Token: ")
-		if !ok || token == "" {
+		token, err := a.promptRequired(sc, "New Cloudflare Tunnel Token: ")
+		if err != nil {
 			fmt.Fprintln(out, "Cancelled.")
 			return nil
 		}
@@ -301,8 +228,8 @@ func (a *App) menuAccessManageTunnel(ctx context.Context, sc *bufio.Scanner) err
 		fmt.Fprintln(out, "\nReplaced cloudflared tunnel service cleanly.")
 		return nil
 	case "2":
-		confirm, ok := a.promptLine(sc, "Uninstall cloudflared systemd service? [y/N]: ")
-		if !ok || !isYes(confirm) {
+		confirmed, err := a.promptConfirm(sc, "Uninstall cloudflared systemd service? [y/N]: ", false)
+		if err != nil || !confirmed {
 			fmt.Fprintln(out, "Cancelled.")
 			return nil
 		}

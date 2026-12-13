@@ -62,6 +62,10 @@ func (a *App) menuAccessManageVLESS(ctx context.Context, sc *bufio.Scanner) erro
 	}
 
 	if enabled {
+		if !hasEnabledListenerMode(a.Config, config.ModeWSS) {
+			st := styleFor(out)
+			fmt.Fprintf(out, "  %s No active WSS (HTTPS/TLS) listener is configured. VLESS TCP+TLS and WS+TLS require an active WSS listener (Option 15 -> 1 or 4).\n", st.amber("[WARN]"))
+		}
 		defPath := strings.TrimSpace(cur.WSPath)
 		if defPath == "" {
 			defPath = "/vless"

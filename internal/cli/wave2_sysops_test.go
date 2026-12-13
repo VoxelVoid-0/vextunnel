@@ -235,9 +235,9 @@ func TestCLISSLMethod3DiskImportAndFail2banAutoSync(t *testing.T) {
 	}
 	runner.calls = nil
 
-	// Option 15 -> 2 (Single-Domain) -> vpn.example.com -> port 8443 -> SSL Method 3 -> extCert, extKey
+	// Option 15 -> 1 (Mode Wizard) -> 2 (Cloudflare CDN) -> port 8443 -> vpn.example.com -> SSL source 2 (Disk) -> extCert, extKey
 	script := strings.Join([]string{
-		"15", "2", "vpn.example.com", "8443", "3", extCert, extKey, "n", "0",
+		"15", "1", "2", "8443", "vpn.example.com", "2", extCert, extKey, "n", "0",
 	}, "\n") + "\n"
 
 	var out bytes.Buffer

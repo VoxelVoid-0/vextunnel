@@ -65,12 +65,11 @@ func TestMenuAccessManageUpdateHostsAndCertMismatchWarn(t *testing.T) {
 		Config:     cfg,
 		ConfigPath: cfgPath,
 		Runner:     runner,
-		// 15 -> 4 -> 1, update VPN Host to new-vpn.example.com, Enter to keep Sub Link URL,
-		// then open 15 again and back out ("0", "0") to inspect status header with mismatch [WARN].
+		// 15 -> 3 (Update Domain or Sub Link URL Only), update VPN Host to new-vpn.example.com,
+		// Enter to keep Sub Link URL, then open 15 again and back out ("0", "0") to inspect status header with mismatch [WARN].
 		In: strings.NewReader(strings.Join([]string{
 			"15",
-			"4",
-			"1",
+			"3",
 			"new-vpn.example.com",
 			"",
 			"15",
@@ -86,9 +85,10 @@ func TestMenuAccessManageUpdateHostsAndCertMismatchWarn(t *testing.T) {
 
 	got := out.String()
 	for _, want := range []string{
-		"1. Cloudflare Zero Trust (cloudflared Tunnel) [Recommended]",
-		"4. Manage / Update Current Access",
-		"VexTunnel › Monitor & Operations › Domain, SSL & Access Setup › Manage Current Access",
+		"1. Setup / Switch Access Mode (Direct IP, Let's Encrypt, Cloudflare CDN, Zero Trust)",
+		"2. Change Listener Ports (1-Step WS / WSS Port Editor & 3X-UI Co-existence)",
+		"3. Update Domain or Sub Link URL Only",
+		"VPN Listeners : WS :80 (enabled) · WSS 0.0.0.0:443",
 		"VPN Host [old-vpn.example.com]:",
 		"Sub Link Base URL [https://sub1.example.com]:",
 		"Updated VPN Host and Sub Link Base URL.",
@@ -157,10 +157,9 @@ func TestMenuAccessManageRotateWSSCertPreservesZeroTrust(t *testing.T) {
 		},
 		In: strings.NewReader(strings.Join([]string{
 			"15",
-			"4",
-			"2",
-			"", // default port 443
-			"", // default domain vpn.newdomain.com
+			"4", // Update SSL Certificates
+			"",  // default port 443 (since no WSS yet)
+			"",  // default domain vpn.newdomain.com
 			"2",
 			wildCert,
 			wildKey,
@@ -224,12 +223,12 @@ func TestMenuAccessManageTunnelReplaceAndUninstall(t *testing.T) {
 		ConfigPath: cfgPath,
 		Runner:     runner,
 		In: strings.NewReader(strings.Join([]string{
-			// Replace tunnel token (15 -> 4 -> 3 -> 1)
-			"15", "4", "3", "1", newTok,
-			// Uninstall declined (15 -> 4 -> 3 -> 2 -> n)
-			"15", "4", "3", "2", "n",
-			// Uninstall confirmed (15 -> 4 -> 3 -> 2 -> y)
-			"15", "4", "3", "2", "y",
+			// Replace tunnel token (15 -> 6 -> 1)
+			"15", "6", "1", newTok,
+			// Uninstall declined (15 -> 6 -> 2 -> n)
+			"15", "6", "2", "n",
+			// Uninstall confirmed (15 -> 6 -> 2 -> y)
+			"15", "6", "2", "y",
 			"0",
 		}, "\n") + "\n"),
 		Out: &out,

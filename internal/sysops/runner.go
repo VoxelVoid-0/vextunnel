@@ -16,6 +16,7 @@ import (
 
 const (
 	defaultCommandTimeout = 5 * time.Second
+	serviceCommandTimeout = 20 * time.Second
 	longCommandTimeout    = 90 * time.Second
 	pkgCommandTimeout     = 180 * time.Second
 )
@@ -37,6 +38,7 @@ var (
 		"iptables":        {},
 		"nft":             {},
 		"systemctl":       {},
+		"journalctl":      {},
 		"fail2ban-client": {},
 		"ss":              {},
 		"certbot":         {},
@@ -82,6 +84,8 @@ func (r ExecRunner) Run(ctx context.Context, name string, args ...string) ([]byt
 			timeout = pkgCommandTimeout
 		case "certbot", "cloudflared":
 			timeout = longCommandTimeout
+		case "systemctl":
+			timeout = serviceCommandTimeout
 		}
 		runCtx, cancel = context.WithTimeout(ctx, timeout)
 	}

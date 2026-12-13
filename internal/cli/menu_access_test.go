@@ -69,10 +69,11 @@ func TestMenuAccessSetupSingleDomainPEM(t *testing.T) {
 	certPEM, keyPEM := generateTestCertAndKeyPEM(t, "vpn.example.com")
 	script := strings.Join([]string{
 		"15",
-		"2",
+		"1", // Setup / Switch Access Mode
+		"2", // Cloudflare CDN (Orange Cloud)
+		"",  // default WSS port 443
 		"vpn.example.com",
-		"",
-		"2",
+		"1", // Cloudflare Origin PEM
 		certPEM,
 		keyPEM,
 		"n",
@@ -98,7 +99,7 @@ func TestMenuAccessSetupSingleDomainPEM(t *testing.T) {
 	for _, want := range []string{
 		"15) Domain, SSL & Access Setup",
 		"VexTunnel › Monitor & Operations › Domain, SSL & Access Setup",
-		"Configured Single-Domain HTTPS mode for vpn.example.com.",
+		"Configured Cloudflare CDN HTTPS mode for vpn.example.com.",
 		"https://vpn.example.com/sub/<token>",
 		"404 to browsers",
 		"Option 14 -> 3 (Apply Firewall)",
@@ -144,7 +145,7 @@ func TestMenuAccessSetupCloudflareZeroTrustAndIPOnly(t *testing.T) {
 	cfgPath := filepath.Join(tmp, "config.json")
 	writeTestConfigFile(t, cfgPath)
 
-	// 1. Mode 2: Cloudflare Zero Trust config-only (blank token).
+	// 1. Mode 3: Cloudflare Zero Trust config-only (blank token, decline WSS, confirm plain WS).
 	runner := &mockSysopsRunner{active: "active", enable: "enabled"}
 	var out, errBuf bytes.Buffer
 	app := &App{
@@ -154,11 +155,13 @@ func TestMenuAccessSetupCloudflareZeroTrustAndIPOnly(t *testing.T) {
 		In: strings.NewReader(strings.Join([]string{
 			"15",
 			"1",
+			"3",
 			"vpn.example.com",
 			"https://sub.example.com/",
 			"",
-			"n",
-			"n",
+			"n", // decline WSS
+			"y", // confirm plain WS :80 only
+			"n", // decline firewall apply
 			"0",
 		}, "\n") + "\n"),
 		Out: &out,
@@ -207,14 +210,20 @@ func TestMenuAccessSetupCloudflareZeroTrustAndIPOnly(t *testing.T) {
 	out.Reset()
 	app.In = strings.NewReader(strings.Join([]string{
 		"15",
-		"3",
-		"203.0.113.10",
 		"1",
-		"y",
+		"4",
+		"203.0.113.10",
+		"", // default WS port 80
+		"1",
+		"y", // remove stale WSS
+		"n", // decline firewall
 		"15",
-		"3",
-		"",
+		"1",
+		"4",
+		"", // keep IPv4
+		"", // default WS port 80
 		"2",
+		"n", // decline firewall
 		"0",
 	}, "\n") + "\n")
 	if err := app.RunCommand(ctx, nil); err != nil {
@@ -234,8 +243,14 @@ func TestMenuAccessSetupCloudflareZeroTrustAndIPOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfgFinal.Portal.ExposeViaIngress || cfgFinal.Portal.PublicBaseURL != "" || cfgFinal.Portal.PublicHost != "203.0.113.10" {
+	if cfgFinal.Portal.ExposeViaIngress || cfgFinal.Portal.PublicBaseURL != "http://127.0.0.1:8088" || cfgFinal.Portal.PublicHost != "203.0.113.10" {
 		t.Fatalf("unexpected final IP-only config: %+v", cfgFinal.Portal)
+	}
+	if detectAccessMode(cfgFinal) != "Localhost Only" {
+		t.Fatalf("detectAccessMode = %q, want Localhost Only", detectAccessMode(cfgFinal))
+	}
+	if sub := cfgFinal.Portal.SubURL("abcdef0123456789abcdef0123456789"); sub != "http://127.0.0.1:8088/sub/abcdef0123456789abcdef0123456789" {
+		t.Fatalf("Localhost-Only SubURL must not point to public IP, got %q", sub)
 	}
 	if hasEnabledListenerMode(cfgFinal, config.ModeWSS) {
 		t.Fatalf("expected stale WSS listener to be removed, got %+v", cfgFinal.Listeners)

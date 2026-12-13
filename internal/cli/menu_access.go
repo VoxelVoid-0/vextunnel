@@ -3,8 +3,8 @@ package cli
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
-	"net/netip"
 	"strings"
 
 	"github.com/VoxelVoid-0/vextunnel/internal/config"
@@ -15,27 +15,33 @@ func (a *App) menuAccessSetup(ctx context.Context, sc *bufio.Scanner) error {
 	a.renderAccessStatusHeader(ctx)
 
 	out := a.out()
-	fmt.Fprintln(out, "   1. Cloudflare Zero Trust (cloudflared Tunnel) [Recommended]")
-	fmt.Fprintln(out, "   2. Single-Domain All-in-One (HTTPS VPN + Public Sub Link)")
-	fmt.Fprintln(out, "   3. No-Domain / IP-Only Mode")
-	fmt.Fprintln(out, "   4. Manage / Update Current Access (Change Domains, Rotate Cert, Tunnel)")
+	fmt.Fprintln(out, "   1. Setup / Switch Access Mode (Direct IP, Let's Encrypt, Cloudflare CDN, Zero Trust)")
+	fmt.Fprintln(out, "   2. Change Listener Ports (1-Step WS / WSS Port Editor & 3X-UI Co-existence)")
+	fmt.Fprintln(out, "   3. Update Domain or Sub Link URL Only")
+	fmt.Fprintln(out, "   4. Update SSL Certificates (Let's Encrypt / Cloudflare Origin / Disk)")
+	fmt.Fprintln(out, "   5. Configure VLESS Engine (Enable / WS Path / Transports)")
+	fmt.Fprintln(out, "   6. Manage Cloudflare Tunnel (Install / Replace Token / Uninstall)")
 	fmt.Fprintln(out, "   0. Back")
 	fmt.Fprintln(out)
 
-	choice, err := a.promptRequired(sc, "Select access mode [0-4]: ")
+	choice, err := a.promptRequired(sc, "Select action [0-6]: ")
 	if err != nil {
 		return err
 	}
 
 	switch choice {
 	case "1":
-		return a.menuAccessCloudflareZT(ctx, sc)
+		return a.menuAccessModeWizard(ctx, sc)
 	case "2":
-		return a.menuAccessSingleDomain(ctx, sc)
+		return a.menuAccessChangePorts(ctx, sc)
 	case "3":
-		return a.menuAccessIPOnly(ctx, sc)
+		return a.menuAccessManageHosts(ctx, sc)
 	case "4":
-		return a.menuAccessManage(ctx, sc)
+		return a.menuAccessUpdateSSL(ctx, sc)
+	case "5":
+		return a.menuAccessManageVLESS(ctx, sc)
+	case "6":
+		return a.menuAccessManageTunnel(ctx, sc)
 	default:
 		return fmt.Errorf("invalid access setup choice %q", choice)
 	}
@@ -50,34 +56,13 @@ func (a *App) renderAccessStatusHeader(ctx context.Context) {
 	if host == "" {
 		host = "(not set)"
 	}
-	ingressState := "disabled"
-	if cfg.Portal.ExposeViaIngress {
-		ingressState = "enabled"
-	}
 
-	fmt.Fprintf(out, "  Access Mode     : %s\n", st.boldWhite(detectAccessMode(cfg)))
-	fmt.Fprintf(out, "  VPN Host        : %s\n", host)
-	fmt.Fprintf(out, "  Sub Link Base   : %s\n", subLinkBaseDisplay(cfg))
-	fmt.Fprintf(out, "  Ingress /sub/   : %s\n", ingressState)
-	fmt.Fprintf(out, "  VLESS Engine    : %s\n", formatVLESSStatusSummary(cfg.VLESS))
-
-	wssList := enabledWSSListeners(cfg)
-	if len(wssList) == 0 {
-		fmt.Fprintf(out, "  WSS Listeners   : none\n")
-	} else {
-		for _, ln := range wssList {
-			expiryNote := "cert unreadable"
-			if _, daysLeft, err := sysops.InspectCertExpiry(ln.TLSCertFile); err == nil {
-				if daysLeft >= 0 {
-					expiryNote = fmt.Sprintf("%d days left", daysLeft)
-				} else {
-					expiryNote = fmt.Sprintf("EXPIRED %d days ago", -daysLeft)
-				}
-			}
-			fmt.Fprintf(out, "  WSS Listener    : %s (%s, %s)\n", ln.Addr, ln.TLSCertFile, expiryNote)
-		}
-		warnWSSCertHostnameMismatch(out, cfg)
-	}
+	fmt.Fprintf(out, "  Access Mode   : %s\n", st.boldWhite(detectAccessMode(cfg)))
+	fmt.Fprintf(out, "  VPN Host      : %s\n", host)
+	fmt.Fprintf(out, "  Sub Link URL  : %s\n", subLinkBaseDisplay(cfg))
+	fmt.Fprintf(out, "  VPN Listeners : %s\n", formatListenersSummary(cfg.Listeners))
+	warnWSSCertHostnameMismatch(out, cfg)
+	fmt.Fprintf(out, "  VLESS Engine  : %s\n", formatVLESSStatusSummary(cfg.VLESS))
 
 	certbotStatus := "missing"
 	if sysops.CheckCommandAvailable(ctx, a.runner(), "certbot") {
@@ -91,40 +76,117 @@ func (a *App) renderAccessStatusHeader(ctx context.Context) {
 			cfStatus = "installed"
 		}
 	}
-	fmt.Fprintf(out, "  Host Tools      : certbot=%s   cloudflared=%s\n\n", certbotStatus, cfStatus)
+	fmt.Fprintf(out, "  Host Tools    : certbot=%s   cloudflared=%s\n\n", certbotStatus, cfStatus)
 }
 
-func (a *App) menuAccessSingleDomain(ctx context.Context, sc *bufio.Scanner) error {
+func (a *App) menuAccessModeWizard(ctx context.Context, sc *bufio.Scanner) error {
 	out := a.out()
-	writeSectionHeader(out, "Single-Domain All-in-One (HTTPS VPN + Public Sub Link)")
+	writeSectionHeader(out, "Setup / Switch Access Mode")
+	a.printFormCancelHint()
 
-	domain, ok := a.promptWithDefault(sc, "Domain", "e.g. vpn.example.com", defaultDomainHost(a.Config.Portal.PublicHost))
+	fmt.Fprintln(out, "   1. Domain + Let's Encrypt        — Direct VPS HTTPS on :443 or custom port")
+	fmt.Fprintln(out, "   2. Cloudflare CDN (Orange Cloud) — Proxied WSS on 443/2053/2083/2087/2096/8443 + Origin Cert")
+	fmt.Fprintln(out, "   3. Cloudflare Zero Trust Tunnel  — cloudflared for /sub/ links + dedicated WS/WSS port for VPN")
+	fmt.Fprintln(out, "   4. Direct IP Only (No Domain)    — Plain HTTP WS on :80/:8080")
+	fmt.Fprintln(out, "   0. Back")
+	fmt.Fprintln(out)
+
+	choice, err := a.promptRequired(sc, "Select access mode [0-4]: ")
+	if err != nil {
+		return err
+	}
+	switch choice {
+	case "1":
+		return a.menuAccessLetsEncrypt(ctx, sc)
+	case "2":
+		return a.menuAccessCloudflareCDN(ctx, sc)
+	case "3":
+		return a.menuAccessCloudflareZT(ctx, sc)
+	case "4":
+		return a.menuAccessIPOnly(ctx, sc)
+	default:
+		return fmt.Errorf("invalid access mode %q", choice)
+	}
+}
+
+func (a *App) menuAccessLetsEncrypt(ctx context.Context, sc *bufio.Scanner) error {
+	out := a.out()
+	writeSectionHeader(out, "Domain + Let's Encrypt (Direct VPS HTTPS)")
+	a.printFormCancelHint()
+
+	port, err := a.promptFreeWSSPort(ctx, sc, defaultWSSPort(a.Config))
+	if err != nil {
+		if errors.Is(err, ErrCancelled) {
+			return nil
+		}
+		return err
+	}
+
+	rawDomain, ok := a.promptWithDefault(sc, "Domain", "e.g. vpn.example.com", defaultDomainHost(a.Config.Portal.PublicHost))
 	if !ok {
 		return nil
 	}
+	domain := normalizeDomainInput(rawDomain)
 	if err := sysops.ValidateDomain(domain); err != nil {
 		return err
 	}
-	domain = strings.ToLower(domain)
 
-	defPort := defaultWSSPort(a.Config)
-	portPrompt := fmt.Sprintf("WSS / HTTPS Port [%d] (CF CDN: 443, 2053, 2083, 2087, 2096, 8443): ", defPort)
-	portInput, ok := a.promptLine(sc, portPrompt)
-	if !ok {
+	installed, instErr := a.ensureCertbotInstalled(ctx, sc)
+	if instErr != nil {
+		return instErr
+	}
+	if !installed {
 		return nil
 	}
-	port, err := parseWSSPortWithDefault(portInput, defPort)
+	email, err := a.promptOptional(sc, "Let's Encrypt email (optional, blank = no email): ")
+	if err != nil {
+		if errors.Is(err, ErrCancelled) {
+			return nil
+		}
+		return err
+	}
+	certPath, keyPath, err := a.issueLetsEncryptCert(ctx, domain, email)
 	if err != nil {
 		return err
 	}
 
-	certPath, keyPath, cancelled, err := a.promptAndAcquireWSSCert(ctx, sc, domain)
+	return a.finishSingleDomainHTTPS(ctx, sc, "Domain + Let's Encrypt HTTPS", domain, port, certPath, keyPath)
+}
+
+func (a *App) menuAccessCloudflareCDN(ctx context.Context, sc *bufio.Scanner) error {
+	out := a.out()
+	writeSectionHeader(out, "Cloudflare CDN (Orange Cloud) HTTPS")
+	a.printFormCancelHint()
+
+	port, err := a.promptFreeWSSPort(ctx, sc, defaultWSSPort(a.Config))
+	if err != nil {
+		if errors.Is(err, ErrCancelled) {
+			return nil
+		}
+		return err
+	}
+
+	rawDomain, ok := a.promptWithDefault(sc, "Domain", "e.g. vpn.example.com", defaultDomainHost(a.Config.Portal.PublicHost))
+	if !ok {
+		return nil
+	}
+	domain := normalizeDomainInput(rawDomain)
+	if err := sysops.ValidateDomain(domain); err != nil {
+		return err
+	}
+
+	certPath, keyPath, cancelled, err := a.promptCloudflareCDNCert(ctx, sc, domain)
 	if err != nil || cancelled {
 		return err
 	}
 
+	return a.finishSingleDomainHTTPS(ctx, sc, "Cloudflare CDN HTTPS", domain, port, certPath, keyPath)
+}
+
+func (a *App) finishSingleDomainHTTPS(ctx context.Context, sc *bufio.Scanner, modeLabel, domain string, port int, certPath, keyPath string) error {
+	out := a.out()
 	baseURL := formatHTTPSBaseURL(domain, port)
-	err = a.applyConfigChange(ctx, func(cfg *config.Config) error {
+	err := a.applyConfigChange(ctx, func(cfg *config.Config) error {
 		cfg.Listeners = upsertWSSListener(cfg.Listeners, port, certPath, keyPath)
 		cfg.Portal.Enabled = true
 		cfg.Portal.ListenAddr = ensureLoopbackListenAddr(cfg.Portal.ListenAddr)
@@ -140,7 +202,7 @@ func (a *App) menuAccessSingleDomain(ctx context.Context, sc *bufio.Scanner) err
 	a.syncFail2banBestEffort(ctx)
 
 	fmt.Fprintln(out)
-	fmt.Fprintf(out, "Configured Single-Domain HTTPS mode for %s.\n", domain)
+	fmt.Fprintf(out, "Configured %s mode for %s.\n", modeLabel, domain)
 	fmt.Fprintf(out, "  WSS Listener     : 0.0.0.0:%d\n", port)
 	fmt.Fprintf(out, "  Certificate      : %s\n", certPath)
 	fmt.Fprintf(out, "  Private Key      : %s\n", keyPath)
@@ -149,161 +211,83 @@ func (a *App) menuAccessSingleDomain(ctx context.Context, sc *bufio.Scanner) err
 	return a.promptApplyFirewallNow(ctx, sc, port)
 }
 
-func (a *App) menuAccessCloudflareZT(ctx context.Context, sc *bufio.Scanner) error {
-	out := a.out()
-	writeSectionHeader(out, "Cloudflare Zero Trust (cloudflared Tunnel)")
-
-	vpnHost, ok := a.promptWithDefault(sc, "VPN Host domain", "e.g. vpn.example.com", defaultDomainHost(a.Config.Portal.PublicHost))
-	if !ok {
-		return nil
-	}
-	if err := sysops.ValidateDomain(vpnHost); err != nil {
-		return err
-	}
-	vpnHost = strings.ToLower(vpnHost)
-
-	currentSub := strings.TrimRight(strings.TrimSpace(a.Config.Portal.PublicBaseURL), "/")
-	subInput, ok := a.promptWithDefault(sc, "Sub Link Base URL", "e.g. https://sub.example.com", currentSub)
-	if !ok {
-		return nil
-	}
-	subBaseURL, subHost, err := validateAndParseBaseURL(subInput)
-	if err != nil {
-		return err
-	}
-
-	fmt.Fprintln(out, "  Note: Leave Tunnel Token blank to keep the existing cloudflared service untouched")
-	fmt.Fprintln(out, "        (ideal when only changing a subdomain on the same Cloudflare account).")
-	fmt.Fprintln(out, "        Pasting a new token automatically replaces any existing cloudflared service.")
-	token, ok := a.promptLine(sc, "Cloudflare Tunnel Token (blank = keep existing / configure VexTunnel only): ")
-	if !ok {
-		return nil
-	}
-	if token != "" {
-		if err := sysops.ValidateCloudflaredToken(token); err != nil {
-			return err
+func detectAccessMode(cfg config.Config) string {
+	hasWSS := hasEnabledListenerMode(cfg, config.ModeWSS)
+	if cfg.Portal.ExposeViaIngress {
+		if hasWSS {
+			return "Single-Domain HTTPS"
 		}
-		installed, err := a.ensureCloudflaredInstalled(ctx, sc)
-		if err != nil {
-			return err
-		}
-		if !installed {
-			return nil
-		}
-		if err := sysops.InstallCloudflaredTunnel(ctx, a.runner(), token); err != nil {
-			return err
-		}
-		fmt.Fprintln(out, "Installed cloudflared tunnel service.")
+		return "Direct IP via Ingress (HTTP)"
 	}
-
-	var portalAddr string
-	err = a.applyConfigChange(ctx, func(cfg *config.Config) error {
-		cfg.Portal.Enabled = true
-		cfg.Portal.ListenAddr = ensureLoopbackListenAddr(cfg.Portal.ListenAddr)
-		portalAddr = cfg.Portal.ListenAddr
-		cfg.Portal.PublicHost = vpnHost
-		cfg.Portal.PublicBaseURL = subBaseURL
-		cfg.Portal.ExposeViaIngress = false
-		syncPortalPublicPort(cfg)
-		return nil
-	})
-	if err != nil {
-		return err
+	base := strings.TrimSpace(cfg.Portal.PublicBaseURL)
+	if base != "" && !isLoopbackBaseURL(base) {
+		return "Cloudflare Zero Trust / External"
 	}
-
-	fmt.Fprintln(out)
-	fmt.Fprintln(out, "Configured Cloudflare Zero Trust mode (portal bound strictly to loopback).")
-	fmt.Fprintf(out, "  VPN Host                 : %s\n", vpnHost)
-	fmt.Fprintf(out, "  Sub Link Base            : %s\n", subBaseURL)
-	fmt.Fprintf(out, "  Zero Trust Route Mapping : %s -> http://%s\n\n", subHost, portalAddr)
-
-	enableWSS, confirmErr := a.promptConfirm(sc, "Enable HTTPS/WSS VPN listener (port 443/8443) as well? [y/N]: ", false)
-	if confirmErr != nil {
-		return nil
-	}
-	if enableWSS {
-		return a.menuAccessManageRotateCert(ctx, sc)
-	}
-	return a.promptApplyFirewallNow(ctx, sc, 0)
+	return "Localhost Only"
 }
 
-func (a *App) menuAccessIPOnly(ctx context.Context, sc *bufio.Scanner) error {
-	out := a.out()
-	writeSectionHeader(out, "No-Domain / IP-Only Mode")
+func isLoopbackBaseURL(raw string) bool {
+	lower := strings.ToLower(strings.TrimSpace(raw))
+	return strings.HasPrefix(lower, "http://127.0.0.1") ||
+		strings.HasPrefix(lower, "https://127.0.0.1") ||
+		strings.HasPrefix(lower, "http://localhost") ||
+		strings.HasPrefix(lower, "https://localhost")
+}
 
-	defaultIP := defaultIPv4Host(a.Config.Portal.PublicHost)
-	prompt := "VPS public IPv4: "
-	if defaultIP != "" {
-		prompt = fmt.Sprintf("VPS public IPv4 [%s]: ", defaultIP)
+func formatListenersSummary(listeners []config.ListenerConfig) string {
+	if len(listeners) == 0 {
+		return "none"
 	}
-	ipInput, ok := a.promptLine(sc, prompt)
-	if !ok {
-		return nil
-	}
-	if ipInput == "" {
-		ipInput = defaultIP
-	}
-	addr, err := netip.ParseAddr(ipInput)
-	if err != nil || !addr.Unmap().Is4() {
-		return fmt.Errorf("invalid IPv4 address %q", ipInput)
-	}
-	ipStr := addr.Unmap().String()
-
-	fmt.Fprintln(out)
-	fmt.Fprintln(out, "  Select Sub Link Access Mode:")
-	fmt.Fprintf(out, "   1. Direct HTTP Sub Link via Port 80 (http://%s/sub/<token>)\n", ipStr)
-	fmt.Fprintln(out, "   2. Localhost Only (Private 127.0.0.1:8088)")
-	fmt.Fprintln(out, "   0. Cancel")
-
-	subChoice, ok := a.promptLine(sc, "Select option [0-2]: ")
-	if !ok || subChoice == "0" {
-		return nil
-	}
-
-	switch subChoice {
-	case "1":
-		stripWSS := false
-		if hasEnabledListenerMode(a.Config, config.ModeWSS) {
-			confirm, ok := a.promptLine(sc, "Remove stale WSS listener(s)? [y/N]: ")
-			if !ok {
-				return nil
+	parts := make([]string, 0, len(listeners))
+	for _, ln := range listeners {
+		label := strings.ToUpper(ln.Mode)
+		if ln.Mode == config.ModeDirectSSH {
+			label = "DirectSSH"
+		}
+		addr := strings.TrimSpace(ln.Addr)
+		if !ln.Enabled {
+			parts = append(parts, fmt.Sprintf("%s %s (disabled)", label, addr))
+			continue
+		}
+		if ln.Mode == config.ModeWSS {
+			note := "TLS, cert unreadable"
+			if _, daysLeft, err := sysops.InspectCertExpiry(ln.TLSCertFile); err == nil {
+				if daysLeft >= 0 {
+					note = fmt.Sprintf("TLS, %dd left", daysLeft)
+				} else {
+					note = fmt.Sprintf("TLS, EXPIRED %dd ago", -daysLeft)
+				}
 			}
-			stripWSS = strings.EqualFold(confirm, "y") || strings.EqualFold(confirm, "yes")
+			parts = append(parts, fmt.Sprintf("%s %s (%s)", label, addr, note))
+			continue
 		}
-		err = a.applyConfigChange(ctx, func(cfg *config.Config) error {
-			cfg.Listeners = removeWSSListenersEnsureWS(cfg.Listeners, stripWSS)
-			cfg.Portal.Enabled = true
-			cfg.Portal.ListenAddr = ensureLoopbackListenAddr(cfg.Portal.ListenAddr)
-			cfg.Portal.PublicHost = ipStr
-			cfg.Portal.PublicPort = 80
-			cfg.Portal.PublicBaseURL = "http://" + ipStr
-			cfg.Portal.ExposeViaIngress = true
-			return nil
-		})
-		if err != nil {
-			return err
-		}
-		a.syncFail2banBestEffort(ctx)
-		fmt.Fprintf(out, "\nConfigured Direct HTTP mode: http://%s/sub/<token>\n", ipStr)
-	case "2":
-		err = a.applyConfigChange(ctx, func(cfg *config.Config) error {
-			cfg.Portal.Enabled = true
-			cfg.Portal.ListenAddr = ensureLoopbackListenAddr(cfg.Portal.ListenAddr)
-			cfg.Portal.PublicHost = ipStr
-			cfg.Portal.PublicBaseURL = ""
-			cfg.Portal.ExposeViaIngress = false
-			syncPortalPublicPort(cfg)
-			return nil
-		})
-		if err != nil {
-			return err
-		}
-		fmt.Fprintln(out, "\nConfigured Localhost-Only portal mode (127.0.0.1:8088).")
-	default:
-		return fmt.Errorf("invalid IP-only choice %q", subChoice)
+		parts = append(parts, fmt.Sprintf("%s %s (enabled)", label, addr))
 	}
+	return strings.Join(parts, " · ")
+}
 
-	fmt.Fprintln(out, "  Hint: For temporary HTTPS without a domain, run: cloudflared tunnel --url http://127.0.0.1:8088")
-	fmt.Fprintln(out)
-	return nil
+func subLinkBaseDisplay(cfg config.Config) string {
+	if base := strings.TrimRight(strings.TrimSpace(cfg.Portal.PublicBaseURL), "/"); base != "" {
+		return base
+	}
+	if cfg.Portal.Enabled && !cfg.Portal.ExposeViaIngress {
+		if addr := strings.TrimSpace(cfg.Portal.ListenAddr); addr != "" {
+			return "http://" + addr + " (localhost only)"
+		}
+		return "http://127.0.0.1:8088 (localhost only)"
+	}
+	if host := strings.TrimSpace(cfg.Portal.PublicHost); host != "" {
+		switch cfg.Portal.PublicPort {
+		case 0, 443:
+			return "https://" + host
+		case 80:
+			return "http://" + host
+		default:
+			return fmt.Sprintf("https://%s:%d", host, cfg.Portal.PublicPort)
+		}
+	}
+	if addr := strings.TrimSpace(cfg.Portal.ListenAddr); addr != "" {
+		return "http://" + addr
+	}
+	return "http://127.0.0.1:8088"
 }

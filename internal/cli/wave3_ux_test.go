@@ -233,15 +233,14 @@ func TestWave3Option15WSSChainFirewallAndOption14Profiles(t *testing.T) {
 		},
 	}
 
-	// Option 15 -> 1 (Zero Trust) -> chain WSS ("y") -> port 8443 -> PEM -> apply firewall ("y") -> exit
+	// Option 15 -> 1 -> 3 (Zero Trust) -> enable WSS ("y", no double domain prompt, single restart) -> port 8443 -> PEM -> apply firewall ("y") -> exit
 	script15 := strings.Join([]string{
-		"15", "1",
+		"15", "1", "3",
 		"vpn.example.com",
 		"https://sub.example.com",
 		"",
 		"y",    // enable WSS too
 		"8443", // WSS port
-		"",     // default domain vpn.example.com
 		"2",    // PEM paste
 		certPEM,
 		keyPEM,
