@@ -512,9 +512,9 @@
             <button type="button" class="chip lvl-chip chip-danger" data-log-level="ERROR">ERROR <span class="lvl-count mono-num" id="log-cnt-error">0</span></button>
           </div>
           <div class="logs-toolbar-actions">
-            <button type="button" class="btn btn-subtle btn-sm" id="daemon-pause-btn" aria-pressed="false" title="Pause or resume live daemon log polling">
+            <button type="button" class="btn btn-subtle btn-sm daemon-live-btn is-live" id="daemon-pause-btn" aria-pressed="false" title="Click to pause live log updates">
               <span class="pause-dot" id="daemon-pause-dot"></span>
-              <span id="daemon-pause-label">Pause</span>
+              <span id="daemon-pause-label">Live</span>
             </button>
             <button type="button" class="btn btn-subtle btn-sm" id="daemon-copy-btn" title="Copy visible logs to clipboard">Copy</button>
             <button type="button" class="btn btn-subtle btn-sm" id="daemon-download-btn" title="Download visible logs as .log file">Download .log</button>
@@ -541,8 +541,8 @@
             <option value="system">Backup / System</option>
           </select>
           <div class="logs-toolbar-actions">
-            <button type="button" class="btn btn-primary btn-sm" id="audit-apply-btn">Apply</button>
-            <button type="button" class="btn btn-subtle btn-sm" id="audit-clear-btn">Clear</button>
+            <button type="button" class="btn btn-subtle btn-sm audit-apply-btn" id="audit-apply-btn">Apply</button>
+            <button type="button" class="btn btn-subtle btn-sm" id="audit-clear-btn" disabled>Clear</button>
           </div>
         </div>
         <div class="card table-card audit-table-card">
@@ -552,86 +552,157 @@
     </section>
 
     <!-- 5. SETTINGS & SECURITY VIEW -->
-    <section id="view-settings" class="view-pane is-hidden">
-      <div class="page-head">
-        <div>
-          <h1 class="page-title">Settings &amp; Security</h1>
-          <p class="page-sub">Operator credentials, active browser sessions, and subscription branding.</p>
+    <section id="view-settings" class="view-pane settings-pane is-hidden">
+      <!-- Slim 4-Segment Settings Summary Strip -->
+      <div class="settings-summary-strip" id="settings-summary-strip" aria-label="Settings and security summary">
+        <div class="setsum-seg">
+          <span class="setsum-lbl">Operator</span>
+          <span class="setsum-val setsum-operator mono-num"><span class="online-dot"></span><span id="settings-sum-operator">admin</span></span>
+        </div>
+        <div class="setsum-seg">
+          <span class="setsum-lbl">Browser Sessions</span>
+          <span class="setsum-val mono-num" id="settings-sum-sessions">1 active</span>
+        </div>
+        <div class="setsum-seg">
+          <span class="setsum-lbl">Portal Branding</span>
+          <span class="pill" id="settings-sum-branding">Default</span>
+        </div>
+        <div class="setsum-seg setsum-seg-sec">
+          <span class="setsum-lbl">Security Mode</span>
+          <span class="pill pill-ok settings-sec-pill" id="settings-sum-security">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>
+            <span>Zero os/exec · Strict CSP</span>
+          </span>
         </div>
       </div>
 
-      <div class="split-grid">
-        <div class="card">
+      <div class="split-grid settings-top-grid">
+        <div class="card settings-card">
           <div class="section-head">
             <div>
               <h2 class="section-title">Change Operator Password</h2>
               <div class="section-sub">Minimum 10 characters. Signs out all other browser sessions automatically.</div>
             </div>
           </div>
-          <form id="password-form" class="stack-form" novalidate>
+          <form id="password-form" class="stack-form settings-form" novalidate>
             <div class="form-row">
               <label class="form-label" for="pw-current">Current password</label>
-              <input class="input" id="pw-current" type="password" autocomplete="current-password" required>
+              <div class="pw-field">
+                <input class="input pw-input" id="pw-current" type="password" autocomplete="current-password" required>
+                <button type="button" class="pw-eye-btn" data-pw-toggle="pw-current" aria-label="Show current password" aria-pressed="false" title="Show password">
+                  <svg class="icon-eye-open" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+                  <svg class="icon-eye-off" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path><line x1="1" y1="1" x2="23" y2="23"></line></svg>
+                </button>
+              </div>
             </div>
             <div class="form-row">
               <label class="form-label" for="pw-new">New password</label>
-              <input class="input" id="pw-new" type="password" autocomplete="new-password" required>
+              <div class="pw-field">
+                <input class="input pw-input" id="pw-new" type="password" autocomplete="new-password" required>
+                <button type="button" class="pw-eye-btn" data-pw-toggle="pw-new" aria-label="Show new password" aria-pressed="false" title="Show password">
+                  <svg class="icon-eye-open" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+                  <svg class="icon-eye-off" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path><line x1="1" y1="1" x2="23" y2="23"></line></svg>
+                </button>
+              </div>
             </div>
             <div class="form-row">
               <label class="form-label" for="pw-confirm">Confirm new password</label>
-              <input class="input" id="pw-confirm" type="password" autocomplete="new-password" required>
+              <div class="pw-field">
+                <input class="input pw-input" id="pw-confirm" type="password" autocomplete="new-password" required>
+                <button type="button" class="pw-eye-btn" data-pw-toggle="pw-confirm" aria-label="Show confirm password" aria-pressed="false" title="Show password">
+                  <svg class="icon-eye-open" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+                  <svg class="icon-eye-off" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path><line x1="1" y1="1" x2="23" y2="23"></line></svg>
+                </button>
+              </div>
+              <div class="pw-checklist" id="pw-checklist" aria-live="polite">
+                <span class="pw-check-pill" id="pw-check-len"><span class="pw-check-dot"></span><span>10+ characters</span></span>
+                <span class="pw-check-pill" id="pw-check-match"><span class="pw-check-dot"></span><span>Passwords match</span></span>
+              </div>
             </div>
-            <div class="form-actions">
+            <div class="form-actions settings-form-actions">
               <button type="submit" class="btn btn-primary" id="pw-save-btn">Update password</button>
             </div>
           </form>
         </div>
 
-        <div class="card">
+        <div class="card settings-card">
           <div class="section-head">
             <div>
               <h2 class="section-title">Runtime Portal Branding</h2>
               <div class="section-sub">Applies immediately to client <code>/sub/</code> pages without restarting the daemon.</div>
             </div>
           </div>
-          <form id="portal-branding-form" class="stack-form" novalidate>
+          <form id="portal-branding-form" class="stack-form settings-form" novalidate>
             <div class="form-row">
-              <label class="form-label" for="portal-title-input">Portal title override (max 64 chars)</label>
+              <div class="form-label-row">
+                <label class="form-label" for="portal-title-input">Portal title override</label>
+                <span class="char-counter mono-num" id="portal-title-count">0 / 64</span>
+              </div>
               <input class="input" id="portal-title-input" type="text" maxlength="64" placeholder="Leave blank to use config default">
               <div class="field-hint" id="portal-default-hint">Config default: VexTunnel</div>
             </div>
             <div class="form-row">
-              <label class="form-label" for="portal-notice-input">Announcement banner (max 280 chars)</label>
-              <textarea class="input textarea" id="portal-notice-input" rows="3" maxlength="280" placeholder="Optional status or maintenance notice shown on subscriber pages"></textarea>
+              <div class="form-label-row">
+                <label class="form-label" for="portal-notice-input">Announcement banner</label>
+                <span class="char-counter mono-num" id="portal-notice-count">0 / 280</span>
+              </div>
+              <textarea class="input textarea" id="portal-notice-input" rows="2" maxlength="280" placeholder="Optional status or maintenance notice shown on subscriber pages"></textarea>
             </div>
-            <div class="form-actions">
+            <div class="branding-preview" id="branding-preview" aria-label="Subscriber portal header preview">
+              <div class="branding-preview-top">
+                <span class="branding-preview-badge">SUBSCRIBER PORTAL PREVIEW</span>
+                <span class="branding-preview-host mono-num" id="branding-preview-host">/sub/</span>
+              </div>
+              <div class="branding-preview-title" id="branding-preview-title">VexTunnel</div>
+              <div class="branding-preview-notice is-hidden" id="branding-preview-notice"></div>
+            </div>
+            <div class="form-actions settings-form-actions">
+              <button type="button" class="btn btn-subtle" id="portal-clear-btn">Clear</button>
               <button type="submit" class="btn btn-primary" id="portal-save-btn">Save branding</button>
             </div>
           </form>
         </div>
       </div>
 
-      <div class="card">
+      <div class="card admin-sessions-card">
         <div class="section-head">
           <div>
             <h2 class="section-title">Active Browser Sessions</h2>
             <div class="section-sub">Cookie tokens are stored hashed with SHA-256 in SQLite.</div>
           </div>
           <div class="head-actions">
-            <button type="button" class="btn btn-subtle btn-sm" id="sessions-auth-refresh-btn">Refresh</button>
+            <button type="button" class="icon-btn is-icon-only btn-sm admin-sessions-refresh-btn" id="sessions-auth-refresh-btn" aria-label="Refresh active browser sessions" title="Refresh">
+              <svg class="refresh-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"></polyline><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path></svg>
+            </button>
             <button type="button" class="btn btn-danger btn-sm" id="revoke-other-sessions-btn">Revoke all others</button>
           </div>
         </div>
         <div id="admin-sessions-wrap" class="table-scroll"></div>
       </div>
 
-      <div class="card callout-card">
-        <h2 class="section-title">Privilege &amp; OS Security Boundary</h2>
-        <p class="callout-copy">
-          The VexTunnel daemon runs unprivileged with zero shell execution (<code>os/exec</code> disabled by architecture).
-          To change listener ports, issue or renew Let's Encrypt TLS certificates, configure Cloudflare Zero Trust, or tune BBR/CAKE, firewall, and Fail2ban rules, run
-          <code>sudo vextunnel cli</code> on the host and open <strong>Option 15 (Domain, SSL &amp; Access Setup)</strong> or <strong>Option 14 (System Ops)</strong>.
-        </p>
+      <div class="card sec-posture-strip" id="settings-security-strip">
+        <div class="sec-posture-main">
+          <span class="sec-shield-icon" aria-hidden="true">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path><polyline points="9 12 11 14 15 10"></polyline></svg>
+          </span>
+          <div class="sec-posture-copy">
+            <div class="sec-posture-head">
+              <h2 class="section-title">Privilege &amp; OS Security Boundary</h2>
+              <div class="sec-posture-pills">
+                <span class="pill pill-ok">Unprivileged Daemon</span>
+                <span class="pill pill-ok">Zero os/exec</span>
+                <span class="pill pill-accent">SHA-256 Sessions</span>
+              </div>
+            </div>
+            <p class="sec-posture-desc">
+              For listener ports, Let's Encrypt TLS, Cloudflare Zero Trust, BBR/CAKE, firewall, or Fail2ban changes, open <strong>Option 15 · Domain, SSL &amp; Access</strong> or <strong>Option 14 · System Ops</strong> in the host CLI.
+            </p>
+          </div>
+        </div>
+        <button type="button" class="cli-copy-pill" id="copy-cli-cmd-btn" title="Copy sudo vextunnel cli command">
+          <span class="cli-copy-code mono-num">sudo vextunnel cli</span>
+          <svg class="cli-copy-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
+        </button>
       </div>
     </section>
   </main>

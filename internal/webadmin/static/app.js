@@ -46,6 +46,8 @@
     daemonFilter: { level: '', q: '' },
     auditLogs: [],
     auditFilter: { username: '', q: '', category: '' },
+    adminSessionsRefreshing: false,
+    portalConfig: { defaultTitle: 'VexTunnel', publicHost: '' },
     editPendingFirstUse: false,
     confirmFn: null,
     speedMode: 'tunnel',
@@ -761,7 +763,7 @@
     else if (state.view === 'users') triggerUsersRefresh();
     else if (state.view === 'sessions') triggerSessionsRefresh();
     else if (state.view === 'logs') triggerLogsRefresh();
-    else if (state.view === 'settings') { loadPortalBranding(); loadAdminSessions(); }
+    else if (state.view === 'settings') { loadPortalBranding(); triggerAdminSessionsRefresh(); }
   }
 
   /* 2. USERS VIEW — WAVE 2 HIGH-DENSITY TABLE & INFO MODAL */
@@ -2405,9 +2407,11 @@
     var btn = byId('daemon-pause-btn');
     if (btn) {
       btn.classList.toggle('is-paused', state.daemonPaused);
+      btn.classList.toggle('is-live', !state.daemonPaused);
       btn.setAttribute('aria-pressed', state.daemonPaused ? 'true' : 'false');
+      btn.setAttribute('title', state.daemonPaused ? 'Click to resume live log updates' : 'Click to pause live log updates');
     }
-    setText('daemon-pause-label', state.daemonPaused ? 'Resume' : 'Pause');
+    setText('daemon-pause-label', state.daemonPaused ? 'Paused' : 'Live');
   }
 
   function renderDaemonLogs() {
@@ -2597,7 +2601,25 @@
     return td;
   }
 
+  function syncAuditClearState() {
+    var clearBtn = byId('audit-clear-btn');
+    if (!clearBtn) return;
+    var uEl = byId('audit-user-input');
+    var sEl = byId('audit-search-input');
+    var cEl = byId('audit-category-select');
+    var hasFilter = Boolean(
+      (uEl && uEl.value.trim()) ||
+      (sEl && sEl.value.trim()) ||
+      (cEl && cEl.value) ||
+      state.auditFilter.username ||
+      state.auditFilter.q ||
+      state.auditFilter.category
+    );
+    clearBtn.disabled = !hasFilter;
+  }
+
   function renderAuditLogs() {
+    syncAuditClearState();
     setText('logs-audit-count', state.auditLogs.length);
     var wrap = byId('audit-table-wrap');
     clearNode(wrap);
@@ -2700,34 +2722,244 @@
     else finish();
   }
 
-  /* 5. SETTINGS & SECURITY VIEW */
+  /* 5. SETTINGS & SECURITY VIEW — WAVE 4 POLISH */
+  function syncPasswordChecklist() {
+    var nwEl = byId('pw-new');
+    var cfEl = byId('pw-confirm');
+    var lenPill = byId('pw-check-len');
+    var matchPill = byId('pw-check-match');
+    var nw = nwEl ? nwEl.value : '';
+    var cf = cfEl ? cfEl.value : '';
+
+    if (lenPill) {
+      lenPill.classList.toggle('is-ok', nw.length >= 10);
+      lenPill.classList.toggle('is-warn', nw.length > 0 && nw.length < 10);
+    }
+    if (matchPill) {
+      var isMatch = nw.length > 0 && cf.length > 0 && nw === cf;
+      var isMismatch = cf.length > 0 && nw !== cf;
+      matchPill.classList.toggle('is-ok', isMatch);
+      matchPill.classList.toggle('is-err', isMismatch);
+    }
+  }
+
+  function resetPasswordEyeToggles() {
+    var toggles = document.querySelectorAll('[data-pw-toggle]');
+    for (var i = 0; i < toggles.length; i++) {
+      var btn = toggles[i];
+      var targetId = btn.getAttribute('data-pw-toggle');
+      var inp = targetId ? byId(targetId) : null;
+      if (inp) inp.type = 'password';
+      btn.classList.remove('is-visible');
+      btn.setAttribute('aria-pressed', 'false');
+      btn.setAttribute('title', 'Show password');
+    }
+  }
+
+  function syncSettingsSummaryBranding(titleOverride, noticeOverride) {
+    var badge = byId('settings-sum-branding');
+    if (!badge) return;
+    var hasCustom = Boolean(String(titleOverride || '').trim() || String(noticeOverride || '').trim());
+    badge.textContent = hasCustom ? 'Custom' : 'Default';
+    badge.className = hasCustom ? 'pill pill-accent' : 'pill';
+  }
+
+  function syncBrandingPreview() {
+    var titleEl = byId('portal-title-input');
+    var noticeEl = byId('portal-notice-input');
+    var titleVal = titleEl ? titleEl.value : '';
+    var noticeVal = noticeEl ? noticeEl.value : '';
+
+    var tCnt = byId('portal-title-count');
+    if (tCnt) {
+      tCnt.textContent = titleVal.length + ' / 64';
+      tCnt.classList.toggle('is-near-max', titleVal.length >= 58);
+    }
+    var nCnt = byId('portal-notice-count');
+    if (nCnt) {
+      nCnt.textContent = noticeVal.length + ' / 280';
+      nCnt.classList.toggle('is-near-max', noticeVal.length >= 252);
+    }
+
+    var defTitle = state.portalConfig.defaultTitle || 'VexTunnel';
+    setText('branding-preview-title', titleVal.trim() || defTitle);
+
+    var pubHost = state.portalConfig.publicHost || (state.lastSys && state.lastSys.public_host ? String(state.lastSys.public_host).trim() : '');
+    setText('branding-preview-host', pubHost ? (pubHost + '/sub/') : '/sub/');
+
+    var noticePrev = byId('branding-preview-notice');
+    if (noticePrev) {
+      var cleanNotice = noticeVal.trim();
+      noticePrev.textContent = cleanNotice;
+      noticePrev.classList.toggle('is-hidden', !cleanNotice);
+    }
+
+    var clearBtn = byId('portal-clear-btn');
+    if (clearBtn) clearBtn.disabled = !titleVal && !noticeVal;
+  }
+
   function loadPortalBranding() {
-    apiFetch('/api/settings/portal')
+    return apiFetch('/api/settings/portal')
       .then(function (data) {
-        byId('portal-title-input').value = data.title_override || '';
-        byId('portal-notice-input').value = data.notice_override || '';
-        var hint = 'Config default: ' + (data.default_title || 'VexTunnel');
-        if (data.public_host) hint += ' · Public host: ' + data.public_host;
+        var titleOv = data.title_override || '';
+        var noticeOv = data.notice_override || '';
+        state.portalConfig.defaultTitle = data.default_title || 'VexTunnel';
+        state.portalConfig.publicHost = data.public_host || '';
+
+        var titleInput = byId('portal-title-input');
+        var noticeInput = byId('portal-notice-input');
+        if (titleInput) titleInput.value = titleOv;
+        if (noticeInput) noticeInput.value = noticeOv;
+
+        var hint = 'Config default: ' + state.portalConfig.defaultTitle;
+        if (state.portalConfig.publicHost) hint += ' · Public host: ' + state.portalConfig.publicHost;
         setText('portal-default-hint', hint);
+
+        syncSettingsSummaryBranding(titleOv, noticeOv);
+        syncBrandingPreview();
       })
       .catch(function () {});
   }
 
+  function formatCompactUTC(iso) {
+    if (!iso) return '—';
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return String(iso);
+    return d.toISOString().replace('T', ' ').slice(0, 16) + 'Z';
+  }
+
+  function formatRemainingShort(iso) {
+    if (!iso) return null;
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return null;
+    var diffSec = Math.floor((d.getTime() - Date.now()) / 1000);
+    if (diffSec <= 0) return { text: 'expired', soon: true };
+    if (diffSec < 3600) {
+      return { text: 'in ' + Math.max(1, Math.floor(diffSec / 60)) + 'm', soon: true };
+    }
+    if (diffSec < 86400) {
+      return { text: 'in ' + Math.floor(diffSec / 3600) + 'h', soon: diffSec < 7200 };
+    }
+    return { text: 'in ' + Math.floor(diffSec / 86400) + 'd', soon: false };
+  }
+
+  function parseAdminUserAgent(rawUA) {
+    var ua = String(rawUA || '').trim();
+    if (!ua) return { label: 'Unknown client', isMobile: false, raw: '' };
+
+    var os = '';
+    var isMobile = false;
+    if (/iPhone|iPad|iPod|CPU (?:iPhone )?OS /i.test(ua)) {
+      os = 'iOS';
+      isMobile = true;
+    } else if (/Android/i.test(ua)) {
+      os = 'Android';
+      isMobile = true;
+    } else if (/Windows NT|Windows/i.test(ua)) {
+      os = 'Windows';
+    } else if (/Macintosh|Mac OS X/i.test(ua)) {
+      os = 'macOS';
+    } else if (/CrOS/i.test(ua)) {
+      os = 'ChromeOS';
+    } else if (/Linux|X11/i.test(ua)) {
+      os = 'Linux';
+    }
+
+    var browser = '';
+    var ver = '';
+    var m = null;
+    if ((m = ua.match(/(?:Edg|EdgA|EdgiOS)\/(\d+)/))) {
+      browser = 'Edge';
+      ver = m[1];
+    } else if ((m = ua.match(/(?:OPR|Opera)\/(\d+)/))) {
+      browser = 'Opera';
+      ver = m[1];
+    } else if ((m = ua.match(/(?:Firefox|FxiOS)\/(\d+)/))) {
+      browser = 'Firefox';
+      ver = m[1];
+    } else if ((m = ua.match(/CriOS\/(\d+)/))) {
+      browser = 'Chrome';
+      ver = m[1];
+    } else if ((m = ua.match(/Chrome\/(\d+)/))) {
+      browser = 'Chrome';
+      ver = m[1];
+    } else if (/Safari\//.test(ua) && !/Chrome\/|Chromium\//.test(ua)) {
+      browser = 'Safari';
+      var sv = ua.match(/Version\/(\d+)/);
+      if (sv) ver = sv[1];
+    } else if ((m = ua.match(/curl\/([0-9.]+)/i))) {
+      browser = 'curl';
+      ver = m[1];
+    }
+
+    var label = '';
+    if (browser) {
+      label = ver ? (browser + ' ' + ver) : browser;
+      if (os) label += ' · ' + os;
+    } else if (os) {
+      label = os;
+    } else {
+      label = ua.length > 38 ? (ua.slice(0, 37) + '…') : ua;
+    }
+    return { label: label, isMobile: isMobile, raw: ua };
+  }
+
+  function makeDeviceIconSVG(isMobile) {
+    var svg = svgNode('svg', {
+      class: 'admin-sess-ua-icon',
+      width: 14,
+      height: 14,
+      viewBox: '0 0 24 24',
+      fill: 'none',
+      stroke: 'currentColor',
+      'stroke-width': 2,
+      'stroke-linecap': 'round',
+      'stroke-linejoin': 'round',
+      'aria-hidden': 'true'
+    });
+    if (isMobile) {
+      svg.appendChild(svgNode('rect', { x: 6, y: 2, width: 12, height: 20, rx: 2, ry: 2 }));
+      svg.appendChild(svgNode('line', { x1: 12, y1: 18, x2: 12.01, y2: 18 }));
+    } else {
+      svg.appendChild(svgNode('rect', { x: 2, y: 3, width: 20, height: 14, rx: 2, ry: 2 }));
+      svg.appendChild(svgNode('line', { x1: 8, y1: 21, x2: 16, y2: 21 }));
+      svg.appendChild(svgNode('line', { x1: 12, y1: 17, x2: 12, y2: 21 }));
+    }
+    return svg;
+  }
+
   function loadAdminSessions() {
-    apiFetch('/api/auth/sessions')
+    return apiFetch('/api/auth/sessions')
       .then(function (data) {
         var wrap = byId('admin-sessions-wrap');
         clearNode(wrap);
-        if (!wrap) return;
         var list = (data && data.sessions) ? data.sessions : [];
+        setText('settings-sum-sessions', list.length + ' active');
+
+        var otherCount = 0;
+        for (var k = 0; k < list.length; k++) {
+          if (!list[k].current) otherCount++;
+        }
+        var revokeOthersBtn = byId('revoke-other-sessions-btn');
+        if (revokeOthersBtn) {
+          revokeOthersBtn.disabled = otherCount === 0;
+          revokeOthersBtn.setAttribute(
+            'title',
+            otherCount === 0
+              ? 'No other active browser sessions to revoke'
+              : ('Sign out ' + otherCount + ' other active browser session(s)')
+          );
+        }
+
+        if (!wrap) return;
         if (!list.length) {
           wrap.appendChild(el('div', 'empty-box', 'No active sessions found.'));
           return;
         }
-        var tbl = el('table', 'data-table');
+        var tbl = el('table', 'admin-sessions-table');
         var thead = el('thead');
         var hr = el('tr');
-        var cols = ['Session', 'Client IP', 'Browser / User-Agent', 'Created', 'Expires', 'Action'];
+        var cols = ['Session', 'Client IP', 'Browser / OS', 'Created', 'Expires', 'Action'];
         for (var c = 0; c < cols.length; c++) hr.appendChild(el('th', '', cols[c]));
         thead.appendChild(hr);
         tbl.appendChild(thead);
@@ -2736,6 +2968,7 @@
         for (var i = 0; i < list.length; i++) {
           var s = list[i];
           var tr = el('tr');
+
           var tdId = el('td');
           tdId.appendChild(el('span', 'mono-num', s.id));
           if (s.current) {
@@ -2743,10 +2976,36 @@
             tdId.appendChild(el('span', 'pill pill-ok', 'Current'));
           }
           tr.appendChild(tdId);
-          tr.appendChild(el('td', 'mono-num', s.ip || '—'));
-          tr.appendChild(el('td', '', s.user_agent || '—'));
-          tr.appendChild(el('td', 'mono-num', formatShortTime(s.created_at)));
-          tr.appendChild(el('td', 'mono-num', formatShortTime(s.expires_at)));
+
+          tr.appendChild(el('td', 'mono-num admin-sess-ip', s.ip || '—'));
+
+          var parsedUA = parseAdminUserAgent(s.user_agent);
+          var tdUA = el('td');
+          var uaWrap = el('span', 'admin-sess-ua');
+          if (parsedUA.raw) {
+            tdUA.setAttribute('title', parsedUA.raw);
+            uaWrap.setAttribute('title', parsedUA.raw);
+          }
+          uaWrap.appendChild(makeDeviceIconSVG(parsedUA.isMobile));
+          uaWrap.appendChild(el('span', 'admin-sess-ua-label', parsedUA.label));
+          tdUA.appendChild(uaWrap);
+          tr.appendChild(tdUA);
+
+          var tdCreated = el('td', 'mono-num admin-sess-time', formatCompactUTC(s.created_at));
+          if (s.created_at) tdCreated.setAttribute('title', formatShortTime(s.created_at));
+          tr.appendChild(tdCreated);
+
+          var tdExp = el('td');
+          if (s.expires_at) tdExp.setAttribute('title', formatShortTime(s.expires_at));
+          var expWrap = el('span', 'admin-sess-exp-cell');
+          expWrap.appendChild(el('span', 'mono-num admin-sess-time', formatCompactUTC(s.expires_at)));
+          var rem = formatRemainingShort(s.expires_at);
+          if (rem) {
+            expWrap.appendChild(el('span', 'admin-sess-rel' + (rem.soon ? ' is-soon' : ''), rem.text));
+          }
+          tdExp.appendChild(expWrap);
+          tr.appendChild(tdExp);
+
           var tdAct = el('td');
           var rBtn = el('button', 'btn btn-sm ' + (s.current ? 'btn-subtle' : 'btn-danger'), s.current ? 'Sign out' : 'Revoke');
           rBtn.type = 'button';
@@ -2762,12 +3021,40 @@
       .catch(function (err) { showToast(err.message, true); });
   }
 
+  function triggerAdminSessionsRefresh() {
+    if (state.adminSessionsRefreshing) return;
+    state.adminSessionsRefreshing = true;
+    var btn = byId('sessions-auth-refresh-btn');
+    var icon = btn ? btn.querySelector('svg') : null;
+    if (icon) icon.classList.add('is-spinning');
+    if (btn) btn.setAttribute('aria-busy', 'true');
+
+    var startedAt = Date.now();
+    var p = loadAdminSessions();
+    var finish = function () {
+      var elapsed = Date.now() - startedAt;
+      var wait = Math.max(0, 450 - elapsed);
+      setTimeout(function () {
+        if (icon) icon.classList.remove('is-spinning');
+        if (btn) btn.removeAttribute('aria-busy');
+        state.adminSessionsRefreshing = false;
+      }, wait);
+    };
+    if (p && typeof p.then === 'function') p.then(finish, finish);
+    else finish();
+  }
+
   /* Event Wiring */
   function bindEvents() {
     setText('admin-username-label', state.username);
+    setText('settings-sum-operator', state.username);
     var opChip = byId('rail-operator-chip');
     if (opChip) opChip.setAttribute('title', 'Signed in as ' + state.username);
     applySidebarState();
+    syncDaemonPauseUI();
+    syncAuditClearState();
+    syncPasswordChecklist();
+    syncBrandingPreview();
 
     var sidebarToggleBtn = byId('sidebar-toggle-btn');
     if (sidebarToggleBtn) sidebarToggleBtn.addEventListener('click', toggleSidebar);
@@ -2942,6 +3229,20 @@
         return;
       }
 
+      var pwToggle = t.closest('[data-pw-toggle]');
+      if (pwToggle) {
+        var targetInputId = pwToggle.getAttribute('data-pw-toggle');
+        var pwInp = targetInputId ? byId(targetInputId) : null;
+        if (pwInp) {
+          var show = pwInp.type === 'password';
+          pwInp.type = show ? 'text' : 'password';
+          pwToggle.classList.toggle('is-visible', show);
+          pwToggle.setAttribute('aria-pressed', show ? 'true' : 'false');
+          pwToggle.setAttribute('title', show ? 'Hide password' : 'Show password');
+        }
+        return;
+      }
+
       var revokeBtn = t.closest('[data-revoke-admin-sess]');
       if (revokeBtn) {
         var adminSid = revokeBtn.getAttribute('data-revoke-admin-sess');
@@ -3070,15 +3371,18 @@
       state.auditFilter.category = this.value;
       renderAuditLogs();
     });
+    byId('audit-user-input').addEventListener('input', syncAuditClearState);
     byId('audit-user-input').addEventListener('keydown', function (ev) {
       if (ev.key === 'Enter') {
         ev.preventDefault();
         state.auditFilter.username = this.value.trim();
+        syncAuditClearState();
         loadAuditLogs();
       }
     });
     byId('audit-apply-btn').addEventListener('click', function () {
       state.auditFilter.username = byId('audit-user-input').value.trim();
+      syncAuditClearState();
       loadAuditLogs();
     });
     byId('audit-clear-btn').addEventListener('click', function () {
@@ -3086,12 +3390,16 @@
       byId('audit-search-input').value = '';
       byId('audit-category-select').value = '';
       state.auditFilter = { username: '', q: '', category: '' };
+      syncAuditClearState();
       loadAuditLogs();
     });
 
     byId('create-backup-btn').addEventListener('click', function () {
       createSQLiteBackup(this);
     });
+
+    byId('pw-new').addEventListener('input', syncPasswordChecklist);
+    byId('pw-confirm').addEventListener('input', syncPasswordChecklist);
 
     byId('password-form').addEventListener('submit', function (ev) {
       ev.preventDefault();
@@ -3118,11 +3426,21 @@
       })
         .then(function (res) {
           byId('password-form').reset();
+          resetPasswordEyeToggles();
+          syncPasswordChecklist();
           showToast('Password updated. Revoked ' + (res.revoked_sessions || 0) + ' other session(s).', false);
           loadAdminSessions();
         })
         .catch(function (err) { showToast(err.message, true); })
         .finally(function () { btn.disabled = false; });
+    });
+
+    byId('portal-title-input').addEventListener('input', syncBrandingPreview);
+    byId('portal-notice-input').addEventListener('input', syncBrandingPreview);
+    byId('portal-clear-btn').addEventListener('click', function () {
+      byId('portal-title-input').value = '';
+      byId('portal-notice-input').value = '';
+      syncBrandingPreview();
     });
 
     byId('portal-branding-form').addEventListener('submit', function (ev) {
@@ -3144,7 +3462,7 @@
         .finally(function () { btn.disabled = false; });
     });
 
-    byId('sessions-auth-refresh-btn').addEventListener('click', loadAdminSessions);
+    byId('sessions-auth-refresh-btn').addEventListener('click', triggerAdminSessionsRefresh);
     byId('revoke-other-sessions-btn').addEventListener('click', function () {
       apiFetch('/api/auth/sessions/revoke-others', { method: 'POST' })
         .then(function (res) {
@@ -3153,6 +3471,13 @@
         })
         .catch(function (err) { showToast(err.message, true); });
     });
+
+    var copyCliBtn = byId('copy-cli-cmd-btn');
+    if (copyCliBtn) {
+      copyCliBtn.addEventListener('click', function () {
+        copyText('sudo vextunnel cli', 'Copied: sudo vextunnel cli');
+      });
+    }
   }
 
   bindEvents();
