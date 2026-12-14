@@ -386,6 +386,30 @@
     return m;
   }
 
+  function updateKPIProgress(barId, rawPct, avail, opts) {
+    var bar = byId(barId);
+    if (!bar) return;
+    var options = opts || {};
+    var pct = avail ? Math.max(0, Math.min(100, Number(rawPct || 0))) : 0;
+    var displayPct = (pct > 0 && pct < 2) ? 2 : pct;
+    bar.value = Number(displayPct.toFixed(2));
+    if (options.muted) {
+      bar.classList.add('is-muted');
+      bar.classList.remove('is-em', 'is-cy', 'is-warn', 'is-danger');
+      return;
+    }
+    bar.classList.remove('is-muted');
+    if (options.baseTone) {
+      bar.classList.add(options.baseTone);
+    }
+    if (options.percentTone) {
+      bar.classList.toggle('is-warn', pct >= 75 && pct < 90);
+      bar.classList.toggle('is-danger', pct >= 90);
+    } else {
+      bar.classList.remove('is-warn', 'is-danger');
+    }
+  }
+
   function renderSparkline(lineId, areaId, values, width, height, scaleMax, padY, opts) {
     var lineEl = byId(lineId);
     var areaEl = byId(areaId);
@@ -394,22 +418,42 @@
     var options = opts || {};
     var baseY = height - padY;
     if (!values || !values.length) {
-      lineEl.setAttribute('d', 'M 0 ' + baseY.toFixed(1) + ' L ' + width + ' ' + baseY.toFixed(1));
+      lineEl.setAttribute('d', options.rightAlign ? '' : ('M 0 ' + baseY.toFixed(1) + ' L ' + width + ' ' + baseY.toFixed(1)));
       if (areaEl) areaEl.setAttribute('d', '');
       return;
     }
 
-    var pts = values.length === 1 ? [values[0], values[0]] : values;
+    var pts = values;
     var maxVal = scaleMax > 0 ? scaleMax : Math.max(1, arrayMax(pts) * 1.15);
-
     var usableH = Math.max(4, height - padY * 2);
-    var stepX = width / Math.max(1, pts.length - 1);
     var coords = [];
-    for (var i = 0; i < pts.length; i++) {
-      var clamped = Math.max(0, Math.min(maxVal, pts[i]));
-      var x = i * stepX;
-      var y = padY + usableH * (1 - clamped / maxVal);
-      coords.push({ x: x, y: y });
+
+    if (options.rightAlign) {
+      var slots = Math.max(2, Number(options.maxSlots || HIST_MAX));
+      var slotStepX = width / (slots - 1);
+      if (pts.length === 1) {
+        var clamped0 = Math.max(0, Math.min(maxVal, pts[0]));
+        var y0 = padY + usableH * (1 - clamped0 / maxVal);
+        coords.push({ x: Math.max(0, width - slotStepX), y: y0 });
+        coords.push({ x: width, y: y0 });
+      } else {
+        var count = pts.length;
+        for (var r = 0; r < count; r++) {
+          var clampedR = Math.max(0, Math.min(maxVal, pts[r]));
+          var xR = Math.max(0, width - (count - 1 - r) * slotStepX);
+          var yR = padY + usableH * (1 - clampedR / maxVal);
+          coords.push({ x: xR, y: yR });
+        }
+      }
+    } else {
+      var stretchPts = pts.length === 1 ? [pts[0], pts[0]] : pts;
+      var stepX = width / Math.max(1, stretchPts.length - 1);
+      for (var i = 0; i < stretchPts.length; i++) {
+        var clamped = Math.max(0, Math.min(maxVal, stretchPts[i]));
+        var x = i * stepX;
+        var y = padY + usableH * (1 - clamped / maxVal);
+        coords.push({ x: x, y: y });
+      }
     }
 
     var d = 'M ' + coords[0].x.toFixed(1) + ' ' + coords[0].y.toFixed(1);
@@ -432,8 +476,9 @@
       lineEl.classList.toggle('is-danger', latest >= 90);
     }
     if (areaEl) {
+      var firstPt = coords[0];
       var lastPt = coords[coords.length - 1];
-      areaEl.setAttribute('d', d + ' L ' + lastPt.x.toFixed(1) + ' ' + height + ' L 0 ' + height + ' Z');
+      areaEl.setAttribute('d', d + ' L ' + lastPt.x.toFixed(1) + ' ' + height + ' L ' + firstPt.x.toFixed(1) + ' ' + height + ' Z');
     }
   }
 
@@ -477,8 +522,8 @@
       setText('ov-peak-val', formatBPS(windowPeak));
     }
 
-    renderSparkline('spark-down-line', 'spark-down-area', downHist, 600, 180, scaleMax, 6);
-    renderSparkline('spark-up-line', 'spark-up-area', upHist, 600, 180, scaleMax, 6);
+    renderSparkline('spark-down-line', 'spark-down-area', downHist, 600, 180, scaleMax, 6, { rightAlign: true, maxSlots: HIST_MAX });
+    renderSparkline('spark-up-line', 'spark-up-area', upHist, 600, 180, scaleMax, 6, { rightAlign: true, maxSlots: HIST_MAX });
   }
 
   function renderEndpointsCard() {
@@ -673,15 +718,13 @@
         var cpuPct = cpuAvail ? Math.max(0, Math.min(100, Number(h.cpu_percent || 0))) : 0;
         setText('ss-cpu-pct', formatPct(cpuPct, cpuAvail));
         setText('ss-cpu-sub', (h.cpus || 1) + ((h.cpus || 1) === 1 ? ' Core' : ' Cores'));
-        pushHist(state.history.cpu, cpuPct);
-        renderSparkline('spark-cpu-line', 'spark-cpu-area', state.history.cpu, 240, 28, 100, 2, { percentTone: true });
+        updateKPIProgress('kpi-bar-cpu', cpuPct, cpuAvail, { baseTone: 'is-em', percentTone: true });
 
         var ramAvail = Boolean(h.ram_available);
         var ramPct = ramAvail ? Math.max(0, Math.min(100, Number(h.ram_used_pct || 0))) : 0;
         setText('ss-ram-pct', formatPct(ramPct, ramAvail));
         setText('ss-ram-sub', ramAvail ? (formatMiB(h.ram_used_mib) + ' / ' + formatMiB(h.ram_total_mib)) : 'Unavailable');
-        pushHist(state.history.ram, ramPct);
-        renderSparkline('spark-ram-line', 'spark-ram-area', state.history.ram, 240, 28, 100, 2, { percentTone: true });
+        updateKPIProgress('kpi-bar-ram', ramPct, ramAvail, { baseTone: 'is-cy', percentTone: true });
 
         var swapTotal = Number(h.swap_total_bytes || 0);
         var swapUsed = Number(h.swap_used_bytes || 0);
@@ -691,23 +734,13 @@
         setText('ss-swap-sub', swapTotal > 0 ? (formatBytes(swapUsed) + ' / ' + formatBytes(swapTotal)) : 'Off');
         var swapValEl = byId('ss-swap-pct');
         if (swapValEl) swapValEl.classList.toggle('is-muted', swapMuted);
-        var swapLine = byId('spark-swap-line');
-        var swapArea = byId('spark-swap-area');
-        if (swapLine) {
-          swapLine.classList.toggle('is-muted', swapMuted);
-          swapLine.classList.toggle('is-em', !swapMuted);
-          if (swapMuted) swapLine.classList.remove('is-warn', 'is-danger');
-        }
-        if (swapArea) swapArea.classList.toggle('is-muted', swapMuted);
-        pushHist(state.history.swap, swapPct);
-        renderSparkline('spark-swap-line', 'spark-swap-area', state.history.swap, 240, 28, 100, 2, { percentTone: !swapMuted });
+        updateKPIProgress('kpi-bar-swap', swapPct, swapTotal > 0, { baseTone: 'is-em', muted: swapMuted, percentTone: !swapMuted });
 
         var diskAvail = Boolean(h.disk_available);
         var diskPct = diskAvail ? Math.max(0, Math.min(100, Number(h.disk_used_pct || 0))) : 0;
         setText('ss-disk-pct', formatPct(diskPct, diskAvail));
         setText('ss-disk-sub', diskAvail ? (Number(h.disk_used_gib || 0).toFixed(1) + ' / ' + Number(h.disk_total_gib || 0).toFixed(1) + ' GiB') : 'Unavailable');
-        pushHist(state.history.disk, diskPct);
-        renderSparkline('spark-disk-line', 'spark-disk-area', state.history.disk, 240, 28, 100, 2, { percentTone: true });
+        updateKPIProgress('kpi-bar-disk', diskPct, diskAvail, { baseTone: 'is-em', percentTone: true });
 
         renderSpeedCard();
         renderConcurrency(sys);
@@ -1137,8 +1170,19 @@
     var tbl = el('table', 'users-table');
     var thead = el('thead');
     var hr = el('tr');
-    var cols = ['Actions', 'Enabled', 'Online', 'Subscriber', 'Group', 'Protocols', 'Traffic', 'Speed', 'Remaining', 'Expiry'];
-    for (var c = 0; c < cols.length; c++) hr.appendChild(el('th', '', cols[c]));
+    var cols = [
+      { label: 'Subscriber', cls: '' },
+      { label: 'Online', cls: '' },
+      { label: 'Enabled', cls: '' },
+      { label: 'Group', cls: '' },
+      { label: 'Protocols', cls: '' },
+      { label: 'Traffic', cls: '' },
+      { label: 'Speed', cls: '' },
+      { label: 'Remaining', cls: '' },
+      { label: 'Expiry', cls: '' },
+      { label: 'Actions', cls: 'uact-col' }
+    ];
+    for (var c = 0; c < cols.length; c++) hr.appendChild(el('th', cols[c].cls, cols[c].label));
     thead.appendChild(hr);
     tbl.appendChild(thead);
 
@@ -1147,36 +1191,7 @@
       var u = page[i];
       var tr = el('tr', u.locked ? 'is-locked' : '');
 
-      // 1. Actions (Leftmost — 5 compact icon-only buttons)
-      var tdAct = el('td');
-      var actRow = el('div', 'uact-row');
-      actRow.appendChild(makeIconActionBtn('qr', 'QR / Share', 'qr', u.username, 'is-qr'));
-      actRow.appendChild(makeIconActionBtn('info', 'Subscriber Info', 'info', u.username, 'is-info'));
-      actRow.appendChild(makeIconActionBtn('reset', 'Reset Traffic', 'reset-quota', u.username, ''));
-      actRow.appendChild(makeIconActionBtn('edit', 'Edit', 'edit', u.username, ''));
-      actRow.appendChild(makeIconActionBtn('delete', 'Delete', 'delete', u.username, 'is-danger'));
-      tdAct.appendChild(actRow);
-      tr.appendChild(tdAct);
-
-      // 2. Enabled (Inline Toggle Switch)
-      var tdEn = el('td');
-      var sw = el('button', 'toggle-switch');
-      sw.type = 'button';
-      sw.setAttribute('role', 'switch');
-      sw.setAttribute('aria-checked', u.locked ? 'false' : 'true');
-      sw.setAttribute('aria-label', (u.locked ? 'Unlock ' : 'Lock ') + u.username);
-      sw.setAttribute('title', u.locked ? 'Locked — click to enable' : 'Enabled — click to lock');
-      sw.setAttribute('data-user-act', 'toggle-lock');
-      sw.setAttribute('data-username', u.username);
-      tdEn.appendChild(sw);
-      tr.appendChild(tdEn);
-
-      // 3. Online
-      var tdOn = el('td');
-      tdOn.appendChild(buildOnlinePill(u));
-      tr.appendChild(tdOn);
-
-      // 4. Subscriber (Clickable username + optional 1-line truncated note)
+      // 1. Subscriber (First on the left — clickable username + optional 1-line truncated note)
       var tdSub = el('td');
       var subCell = el('div', 'user-sub-cell');
       var nameBtn = el('button', 'user-name-btn', u.username);
@@ -1193,7 +1208,25 @@
       tdSub.appendChild(subCell);
       tr.appendChild(tdSub);
 
-      // 5. Group
+      // 2. Online
+      var tdOn = el('td');
+      tdOn.appendChild(buildOnlinePill(u));
+      tr.appendChild(tdOn);
+
+      // 3. Enabled (Inline Toggle Switch)
+      var tdEn = el('td');
+      var sw = el('button', 'toggle-switch');
+      sw.type = 'button';
+      sw.setAttribute('role', 'switch');
+      sw.setAttribute('aria-checked', u.locked ? 'false' : 'true');
+      sw.setAttribute('aria-label', (u.locked ? 'Unlock ' : 'Lock ') + u.username);
+      sw.setAttribute('title', u.locked ? 'Locked — click to enable' : 'Enabled — click to lock');
+      sw.setAttribute('data-user-act', 'toggle-lock');
+      sw.setAttribute('data-username', u.username);
+      tdEn.appendChild(sw);
+      tr.appendChild(tdEn);
+
+      // 4. Group
       var tdGrp = el('td');
       if (u.group_name) {
         var gPill = el('span', 'pill pill-accent group-pill', u.group_name);
@@ -1204,7 +1237,7 @@
       }
       tr.appendChild(tdGrp);
 
-      // 6. Protocols
+      // 5. Protocols
       var tdProtos = el('td');
       var pWrap = el('div', 'proto-inline');
       var protos = u.protocols || ['ssh'];
@@ -1214,12 +1247,12 @@
       tdProtos.appendChild(pWrap);
       tr.appendChild(tdProtos);
 
-      // 7. Traffic (Single-line inline bar with pure SVG)
+      // 6. Traffic (Single-line inline bar with pure SVG)
       var tdTraffic = el('td');
       tdTraffic.appendChild(buildTrafficInlineCell(u));
       tr.appendChild(tdTraffic);
 
-      // 8. Speed
+      // 7. Speed
       var tdSpeed = el('td');
       var upBps = Number(u.live_up_bps || 0);
       var dnBps = Number(u.live_down_bps || 0);
@@ -1230,15 +1263,29 @@
       }
       tr.appendChild(tdSpeed);
 
-      // 9. Remaining
+      // 8. Remaining
       var tdRem = el('td');
       tdRem.appendChild(buildRemainingPill(u));
       tr.appendChild(tdRem);
 
-      // 10. Expiry
+      // 9. Expiry
       var tdExp = el('td');
       tdExp.appendChild(buildExpiryBadge(u));
       tr.appendChild(tdExp);
+
+      // 10. Actions (Far right — non-destructive group + divider + Delete)
+      var tdAct = el('td', 'uact-col');
+      var actRow = el('div', 'uact-row');
+      actRow.appendChild(makeIconActionBtn('qr', 'QR / Share', 'qr', u.username, 'is-qr'));
+      actRow.appendChild(makeIconActionBtn('info', 'Subscriber Info', 'info', u.username, 'is-info'));
+      actRow.appendChild(makeIconActionBtn('reset', 'Reset Traffic', 'reset-quota', u.username, ''));
+      actRow.appendChild(makeIconActionBtn('edit', 'Edit', 'edit', u.username, ''));
+      var actDiv = el('span', 'uact-divider');
+      actDiv.setAttribute('aria-hidden', 'true');
+      actRow.appendChild(actDiv);
+      actRow.appendChild(makeIconActionBtn('delete', 'Delete', 'delete', u.username, 'is-danger'));
+      tdAct.appendChild(actRow);
+      tr.appendChild(tdAct);
 
       tbody.appendChild(tr);
     }

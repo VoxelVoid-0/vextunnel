@@ -123,16 +123,7 @@
             <span class="kpi-sub mono-num" id="ss-cpu-sub">— Cores</span>
           </div>
           <div class="kpi-val mono-num" id="ss-cpu-pct">0%</div>
-          <svg class="kpi-spark-svg" viewBox="0 0 240 28" preserveAspectRatio="none" aria-hidden="true">
-            <defs>
-              <linearGradient id="grad-cpu" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" class="stop-mini-top"></stop>
-                <stop offset="100%" class="stop-mini-bot"></stop>
-              </linearGradient>
-            </defs>
-            <path id="spark-cpu-area" class="spark-area-cpu" d=""></path>
-            <path id="spark-cpu-line" class="spark-line is-em" d="M 0 26 L 240 26"></path>
-          </svg>
+          <progress class="kpi-progress is-em" id="kpi-bar-cpu" max="100" value="0" aria-label="CPU usage"></progress>
         </div>
 
         <div class="kpi-card">
@@ -141,16 +132,7 @@
             <span class="kpi-sub mono-num" id="ss-ram-sub">— / —</span>
           </div>
           <div class="kpi-val mono-num" id="ss-ram-pct">0%</div>
-          <svg class="kpi-spark-svg" viewBox="0 0 240 28" preserveAspectRatio="none" aria-hidden="true">
-            <defs>
-              <linearGradient id="grad-ram" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" class="stop-cy-mini-top"></stop>
-                <stop offset="100%" class="stop-cy-mini-bot"></stop>
-              </linearGradient>
-            </defs>
-            <path id="spark-ram-area" class="spark-area-ram" d=""></path>
-            <path id="spark-ram-line" class="spark-line is-cy" d="M 0 26 L 240 26"></path>
-          </svg>
+          <progress class="kpi-progress is-cy" id="kpi-bar-ram" max="100" value="0" aria-label="RAM usage"></progress>
         </div>
 
         <div class="kpi-card">
@@ -159,16 +141,7 @@
             <span class="kpi-sub mono-num" id="ss-swap-sub">Off</span>
           </div>
           <div class="kpi-val mono-num is-muted" id="ss-swap-pct">0%</div>
-          <svg class="kpi-spark-svg" viewBox="0 0 240 28" preserveAspectRatio="none" aria-hidden="true">
-            <defs>
-              <linearGradient id="grad-swap" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" class="stop-mini-top"></stop>
-                <stop offset="100%" class="stop-mini-bot"></stop>
-              </linearGradient>
-            </defs>
-            <path id="spark-swap-area" class="spark-area-swap is-muted" d=""></path>
-            <path id="spark-swap-line" class="spark-line is-muted" d="M 0 26 L 240 26"></path>
-          </svg>
+          <progress class="kpi-progress is-muted" id="kpi-bar-swap" max="100" value="0" aria-label="Swap usage"></progress>
         </div>
 
         <div class="kpi-card">
@@ -177,16 +150,7 @@
             <span class="kpi-sub mono-num" id="ss-disk-sub">— / — GiB</span>
           </div>
           <div class="kpi-val mono-num" id="ss-disk-pct">0%</div>
-          <svg class="kpi-spark-svg" viewBox="0 0 240 28" preserveAspectRatio="none" aria-hidden="true">
-            <defs>
-              <linearGradient id="grad-disk" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" class="stop-mini-top"></stop>
-                <stop offset="100%" class="stop-mini-bot"></stop>
-              </linearGradient>
-            </defs>
-            <path id="spark-disk-area" class="spark-area-disk" d=""></path>
-            <path id="spark-disk-line" class="spark-line is-em" d="M 0 26 L 240 26"></path>
-          </svg>
+          <progress class="kpi-progress is-em" id="kpi-bar-disk" max="100" value="0" aria-label="Storage usage"></progress>
         </div>
       </div>
 
@@ -225,9 +189,14 @@
               <line class="chart-gridline" x1="0" y1="144" x2="600" y2="144"></line>
               <path id="spark-down-area" class="spark-area-down" d=""></path>
               <path id="spark-up-area" class="spark-area-up" d=""></path>
-              <path id="spark-down-line" class="spark-line is-cy" d="M 0 174 L 600 174"></path>
-              <path id="spark-up-line" class="spark-line is-em" d="M 0 174 L 600 174"></path>
+              <path id="spark-down-line" class="spark-line is-cy" d=""></path>
+              <path id="spark-up-line" class="spark-line is-em" d=""></path>
             </svg>
+            <div class="speed-chart-axis mono-num" aria-hidden="true">
+              <span id="ov-speed-axis-start">-90s</span>
+              <span id="ov-speed-axis-mid">-45s</span>
+              <span id="ov-speed-axis-now">Now</span>
+            </div>
           </div>
 
           <div class="speed-hero-foot">

@@ -5,8 +5,9 @@
   --bg-card: #11161E;
   --bg-elevated: #181F2A;
   --bg-hover: #202938;
-  --border-subtle: rgba(255, 255, 255, 0.07);
+  --border-subtle: rgba(255, 255, 255, 0.08);
   --border-strong: rgba(255, 255, 255, 0.14);
+  --kpi-track: rgba(255, 255, 255, 0.07);
 
   --accent-cyan: #06B6D4;
   --accent-cyan-bright: #22D3EE;
@@ -85,6 +86,7 @@
   --bg-hover: #E2E8F0;
   --border-subtle: #E2E8F0;
   --border-strong: #CBD5E1;
+  --kpi-track: #E2E8F0;
 
   --accent-cyan: #0284C7;
   --accent-cyan-bright: #0284C7;
@@ -352,8 +354,20 @@ html[data-sidebar="expanded"] .rail-btn {
 
 .rail-btn.is-active {
   background: var(--accent-cyan-soft);
-  border-color: var(--accent-cyan-border);
+  border-color: transparent;
   color: var(--accent-cyan-bright);
+}
+
+.rail-btn.is-active::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 3px;
+  height: 20px;
+  border-radius: 0 999px 999px 0;
+  background: var(--accent-cyan-bright);
 }
 
 .rail-icon {
@@ -643,11 +657,11 @@ html[data-sidebar="expanded"] .operator-status-dot {
   background: var(--bg-card);
   border: 1px solid var(--border-subtle);
   border-radius: 11px;
-  padding: 11px 14px 9px;
+  padding: 12px 14px 13px;
   box-shadow: var(--shadow-card);
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 5px;
   min-width: 0;
   transition: border-color 0.14s ease;
 }
@@ -713,12 +727,51 @@ html[data-sidebar="expanded"] .operator-status-dot {
   color: var(--text-muted);
 }
 
-.kpi-spark-svg {
-  width: 100%;
-  height: 28px;
+.kpi-progress {
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  appearance: none;
   display: block;
-  margin-top: 2px;
+  width: 100%;
+  height: 4px;
+  margin-top: 5px;
+  border: none;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--kpi-track);
 }
+
+.kpi-progress::-webkit-progress-bar {
+  background: var(--kpi-track);
+  border-radius: 999px;
+}
+
+.kpi-progress::-webkit-progress-value {
+  border-radius: 999px;
+  background: var(--status-emerald-bright);
+  transition: width 0.25s ease, background-color 0.2s ease;
+}
+
+.kpi-progress::-moz-progress-bar {
+  border-radius: 999px;
+  background: var(--status-emerald-bright);
+  transition: width 0.25s ease, background-color 0.2s ease;
+}
+
+.kpi-progress.is-em::-webkit-progress-value { background: var(--status-emerald-bright); }
+.kpi-progress.is-em::-moz-progress-bar { background: var(--status-emerald-bright); }
+
+.kpi-progress.is-cy::-webkit-progress-value { background: var(--accent-cyan-bright); }
+.kpi-progress.is-cy::-moz-progress-bar { background: var(--accent-cyan-bright); }
+
+.kpi-progress.is-muted::-webkit-progress-value { background: var(--text-muted); }
+.kpi-progress.is-muted::-moz-progress-bar { background: var(--text-muted); }
+
+.kpi-progress.is-warn::-webkit-progress-value { background: var(--status-amber); }
+.kpi-progress.is-warn::-moz-progress-bar { background: var(--status-amber); }
+
+.kpi-progress.is-danger::-webkit-progress-value { background: var(--status-rose); }
+.kpi-progress.is-danger::-moz-progress-bar { background: var(--status-rose); }
 
 /* Row 3: Hero Split (2.2fr Left Speed Card / 1fr Right Stacked Column) */
 .hero-split {
@@ -841,11 +894,12 @@ html[data-sidebar="expanded"] .operator-status-dot {
   flex: 1;
   min-height: 225px;
   display: flex;
+  flex-direction: column;
   align-items: stretch;
   border-radius: 9px;
   background: var(--bg-base);
   border: 1px solid var(--border-subtle);
-  padding: 8px 6px 4px;
+  padding: 8px 8px 5px;
   overflow: hidden;
 }
 
@@ -865,9 +919,25 @@ html[data-sidebar="expanded"] .operator-status-dot {
 
 .speed-hero-svg {
   width: 100%;
-  height: 100%;
-  min-height: 210px;
+  flex: 1 1 0;
+  min-height: 192px;
   display: block;
+}
+
+.speed-chart-axis {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 2px 0;
+  margin-top: 2px;
+  border-top: 1px solid var(--border-subtle);
+  font-size: 0.65rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  opacity: 0.78;
+  line-height: 1.2;
+  flex-shrink: 0;
+  user-select: none;
 }
 
 .chart-gridline {
@@ -1678,12 +1748,29 @@ html[data-sidebar="expanded"] .operator-status-dot {
   line-height: 1.45;
 }
 
-/* Leftmost Icon-Only Actions + Pure-CSS Non-Clipping Tooltips */
+/* Right-Aligned Icon-Only Actions + Separated Destructive Delete + Pure-CSS Tooltips */
+.users-table th.uact-col,
+.users-table td.uact-col {
+  text-align: right;
+  white-space: nowrap;
+}
+
 .uact-row {
   display: inline-flex;
   align-items: center;
+  justify-content: flex-end;
   flex-wrap: nowrap;
   gap: 4px;
+}
+
+.uact-divider {
+  display: inline-block;
+  width: 1px;
+  height: 18px;
+  margin: 0 4px;
+  background: var(--border-strong);
+  opacity: 0.75;
+  flex-shrink: 0;
 }
 
 .uact-btn {
@@ -1757,8 +1844,10 @@ html[data-sidebar="expanded"] .operator-status-dot {
   transition: opacity 0.12s ease;
 }
 
-.uact-btn:first-child[data-tooltip]::after {
-  left: 0;
+.uact-btn:last-child[data-tooltip]::after,
+.uact-btn.is-danger[data-tooltip]::after {
+  left: auto;
+  right: 0;
   transform: none;
 }
 
@@ -3652,8 +3741,9 @@ html[data-sidebar="expanded"] .operator-status-dot {
     min-height: 180px;
   }
   .speed-hero-svg {
+    flex: 1 1 0;
     width: 100%;
-    height: 100%;
+    height: auto;
     min-height: 0;
     display: block;
   }
@@ -3779,6 +3869,16 @@ html[data-sidebar="expanded"] .operator-status-dot {
     padding: 0 10px;
     gap: 7px;
     justify-content: center;
+  }
+  .rail-btn.is-active::before {
+    top: auto;
+    bottom: 0;
+    left: 8px;
+    right: 8px;
+    width: auto;
+    height: 2.5px;
+    transform: none;
+    border-radius: 999px 999px 0 0;
   }
   .rail-label,
   html[data-sidebar="expanded"] .rail-label {
