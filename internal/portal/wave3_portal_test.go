@@ -78,9 +78,9 @@ func TestPortalWave3MultiEndpointStatusBannerAndHTTPClipboard(t *testing.T) {
 		"font-size: 16px;",
 		".toast.is-error",
 		"border-color: var(--danger);",
-		"#0B0E11",
-		"#12161B",
-		"#1A1F26",
+		"#090C11",
+		"#11161E",
+		"#181F2A",
 		"#06B6D4",
 		"#34D399",
 	} {

@@ -170,13 +170,38 @@ func TestHostMetadataParsersAndIPSelection(t *testing.T) {
 		t.Fatalf("SelectHostIPs = (%q, %q), want (198.51.100.22, 2001:db8::42)", v4, v6)
 	}
 
-	// Private-only host falls back to RFC1918 unicast.
+	// Private-only host falls back to RFC1918 unicast and avoids docker0/CGNAT when a primary NIC IP exists.
 	privV4, _ := SelectHostIPs([]net.Addr{
 		&net.IPNet{IP: net.ParseIP("127.0.0.1"), Mask: net.CIDRMask(8, 32)},
+		&net.IPNet{IP: net.ParseIP("169.254.10.2"), Mask: net.CIDRMask(16, 32)},
+		&net.IPNet{IP: net.ParseIP("172.17.0.1"), Mask: net.CIDRMask(16, 32)},
+		&net.IPNet{IP: net.ParseIP("100.64.0.5"), Mask: net.CIDRMask(10, 32)},
 		&net.IPNet{IP: net.ParseIP("10.0.0.9"), Mask: net.CIDRMask(24, 32)},
 	})
 	if privV4 != "10.0.0.9" {
 		t.Fatalf("SelectHostIPs private fallback = %q, want 10.0.0.9", privV4)
+	}
+
+	// Linux /proc/net/fib_trie fallback extracts local host IPv4 cleanly when AF_NETLINK is restricted.
+	fibSample := `Local:
+  +-- 0.0.0.0/0 2 0 2
+     |-- 10.0.0.14
+        /32 host LOCAL
+     |-- 10.0.0.255
+        /32 link BROADCAST
+     |-- 127.0.0.1
+        /32 host LOCAL
+     |-- 169.254.169.254
+        /32 host LOCAL
+     |-- 172.17.0.1
+        /32 host LOCAL
+`
+	fibV4, _ := SelectHostIPs(ParseProcFibTrie(fibSample))
+	if fibV4 != "10.0.0.14" {
+		t.Fatalf("ParseProcFibTrie + SelectHostIPs = %q, want 10.0.0.14", fibV4)
+	}
+	if !isVirtualInterfaceName("docker0") || !isVirtualInterfaceName("cni0") || !isVirtualInterfaceName("veth1a2b") || !isVirtualInterfaceName("tun0") || isVirtualInterfaceName("ens3") {
+		t.Fatal("isVirtualInterfaceName classification mismatch")
 	}
 
 	// Collector propagates extended metadata cleanly.

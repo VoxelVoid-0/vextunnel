@@ -212,15 +212,26 @@ func TestAuthenticatedSPAAndConstantBasePathRedirect(t *testing.T) {
 	}
 
 	for _, requiredID := range []string{
-		`class="topbar"`,
-		`id="topbar-refresh-btn"`,
+		`class="side-rail"`,
+		`id="sidebar-toggle-btn"`,
+		`vex_sidebar_expanded`,
+		`class="ov-bar ov-status-bar"`,
+		`id="ov-refresh-btn"`,
+		`class="kpi-row"`,
+		`id="kpi-card-cpu"`,
+		`class="hero-split"`,
+		`id="ov-speed-scale"`,
+		`id="spark-conc-line"`,
+		`class="ov-bar ov-footer-bar"`,
 		`id="privacy-mask-btn"`,
 		`id="ov-services-grid"`,
 		`id="conc-tcp-bar"`,
 		`data-speed-mode="tunnel"`,
 		`data-speed-mode="nic"`,
-		`#0B0E11`,
-		`#12161B`,
+		`#090C11`,
+		`#0C1017`,
+		`#11161E`,
+		`#181F2A`,
 		`id="view-overview"`,
 		`id="view-users"`,
 		`id="view-sessions"`,
@@ -232,7 +243,7 @@ func TestAuthenticatedSPAAndConstantBasePathRedirect(t *testing.T) {
 			t.Fatalf("authenticated SPA missing %s", requiredID)
 		}
 	}
-	if strings.Contains(appHTML, `<aside class="sidebar"`) {
-		t.Fatalf("authenticated SPA still contains legacy left sidebar")
+	if strings.Contains(appHTML, `class="topbar"`) {
+		t.Fatalf("authenticated SPA still contains legacy Wave 1 topbar")
 	}
 }

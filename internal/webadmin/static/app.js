@@ -1,7 +1,8 @@
 (function () {
   'use strict';
 
-  var MINI_RING_CIRC = 81.68;
+  var SPEED_MIN_SCALE = 10240; // 10 KiB/s floor prevents idle noise from spiking the chart
+  var CONC_MIN_SCALE = 10;
   var HIST_MAX = 30;
   var PAGE_LIMIT = 25;
   var POLL_MS = 3000;
@@ -40,12 +41,14 @@
     confirmFn: null,
     speedMode: 'tunnel',
     privacyMasked: false,
+    sidebarExpanded: false,
     lastSys: null,
     history: {
       tunUp: [],
       tunDown: [],
       nicTx: [],
       nicRx: [],
+      conc: [],
       cpu: [],
       ram: [],
       swap: [],
@@ -55,6 +58,7 @@
 
   try {
     state.privacyMasked = localStorage.getItem('vt-privacy-mask') === '1';
+    state.sidebarExpanded = localStorage.getItem('vex_sidebar_expanded') === 'true';
   } catch (e) {}
 
   function byId(id) { return document.getElementById(id); }
@@ -248,6 +252,25 @@
     }
   }
 
+  function applySidebarState() {
+    if (state.sidebarExpanded) {
+      document.documentElement.setAttribute('data-sidebar', 'expanded');
+    } else {
+      document.documentElement.removeAttribute('data-sidebar');
+    }
+    var btn = byId('sidebar-toggle-btn');
+    if (btn) {
+      btn.setAttribute('aria-expanded', state.sidebarExpanded ? 'true' : 'false');
+      btn.setAttribute('title', state.sidebarExpanded ? 'Collapse sidebar' : 'Expand sidebar');
+    }
+  }
+
+  function toggleSidebar() {
+    state.sidebarExpanded = !state.sidebarExpanded;
+    try { localStorage.setItem('vex_sidebar_expanded', state.sidebarExpanded ? 'true' : 'false'); } catch (e) {}
+    applySidebarState();
+  }
+
   function doLogout() {
     apiFetch('/api/auth/logout', { method: 'POST' })
       .catch(function () {})
@@ -310,33 +333,28 @@
     }
   }
 
-  /* 1. OVERVIEW VIEW — ZERO-SCROLL BENTO & PURE-SVG CHARTS */
-  function updateMiniRing(arcId, pctId, rawPct, avail) {
-    var arc = byId(arcId);
-    if (!avail) {
-      setText(pctId, 'N/A');
-      if (arc) {
-        arc.setAttribute('stroke-dashoffset', String(MINI_RING_CIRC));
-        arc.classList.remove('tone-warn', 'tone-danger');
-      }
-      return 0;
-    }
+  /* 1. OVERVIEW VIEW — ZERO-CLUTTER 4-ROW LAYOUT & PURE-SVG CHARTS */
+  function formatPct(rawPct, avail) {
+    if (!avail) return 'N/A';
     var pct = Math.max(0, Math.min(100, Number(rawPct || 0)));
-    setText(pctId, (pct < 10 && pct > 0 ? pct.toFixed(1) : pct.toFixed(0)) + '%');
-    if (arc) {
-      var offset = MINI_RING_CIRC * (1 - pct / 100);
-      arc.setAttribute('stroke-dashoffset', offset.toFixed(2));
-      arc.classList.toggle('tone-warn', pct >= 75 && pct < 90);
-      arc.classList.toggle('tone-danger', pct >= 90);
-    }
-    return pct;
+    return (pct < 10 && pct > 0 ? pct.toFixed(1) : pct.toFixed(0)) + '%';
   }
 
-  function renderSparkline(lineId, areaId, values, width, height, fixedMax, padY) {
+  function arrayMax(arr) {
+    var m = 0;
+    if (!arr) return 0;
+    for (var i = 0; i < arr.length; i++) {
+      if (arr[i] > m) m = arr[i];
+    }
+    return m;
+  }
+
+  function renderSparkline(lineId, areaId, values, width, height, scaleMax, padY, opts) {
     var lineEl = byId(lineId);
     var areaEl = byId(areaId);
     if (!lineEl) return;
 
+    var options = opts || {};
     var baseY = height - padY;
     if (!values || !values.length) {
       lineEl.setAttribute('d', 'M 0 ' + baseY.toFixed(1) + ' L ' + width + ' ' + baseY.toFixed(1));
@@ -345,13 +363,7 @@
     }
 
     var pts = values.length === 1 ? [values[0], values[0]] : values;
-    var maxVal = fixedMax > 0 ? fixedMax : 1024;
-    if (fixedMax <= 0) {
-      for (var k = 0; k < pts.length; k++) {
-        if (pts[k] > maxVal) maxVal = pts[k];
-      }
-      maxVal = maxVal * 1.15;
-    }
+    var maxVal = scaleMax > 0 ? scaleMax : Math.max(1, arrayMax(pts) * 1.15);
 
     var usableH = Math.max(4, height - padY * 2);
     var stepX = width / Math.max(1, pts.length - 1);
@@ -377,7 +389,7 @@
     }
 
     lineEl.setAttribute('d', d);
-    if (fixedMax === 100) {
+    if (options.percentTone) {
       var latest = pts[pts.length - 1];
       lineEl.classList.toggle('is-warn', latest >= 75 && latest < 90);
       lineEl.classList.toggle('is-danger', latest >= 90);
@@ -399,25 +411,37 @@
       segBtns[i].classList.toggle('is-active', segBtns[i].getAttribute('data-speed-mode') === state.speedMode);
     }
 
+    var upHist = isNic ? state.history.nicTx : state.history.tunUp;
+    var downHist = isNic ? state.history.nicRx : state.history.tunDown;
+    var upPeak = arrayMax(upHist);
+    var downPeak = arrayMax(downHist);
+    var windowPeak = Math.max(upPeak, downPeak);
+    var scaleMax = windowPeak > SPEED_MIN_SCALE ? (windowPeak * 1.18) : SPEED_MIN_SCALE;
+
+    setText('ov-speed-scale', formatBPS(scaleMax));
+
     if (isNic) {
       setText('ov-speed-up', h.net_available ? formatBPS(h.net_tx_bps) : 'N/A');
       setText('ov-speed-down', h.net_available ? formatBPS(h.net_rx_bps) : 'N/A');
-      setText('ov-sent-lbl', 'Sent (Host NIC TX)');
-      setText('ov-recv-lbl', 'Received (Host NIC RX)');
+      setText('ov-sent-lbl', 'Sent (NIC TX)');
+      setText('ov-recv-lbl', 'Received (NIC RX)');
       setText('ov-sent-val', h.net_available ? formatBytes(h.net_tx_bytes) : 'N/A');
       setText('ov-recv-val', h.net_available ? formatBytes(h.net_rx_bytes) : 'N/A');
-      renderSparkline('spark-up-line', 'spark-up-area', state.history.nicTx, 220, 96, 0, 5);
-      renderSparkline('spark-down-line', 'spark-down-area', state.history.nicRx, 220, 96, 0, 5);
+      setText('ov-peak-lbl', 'Peak (NIC)');
+      setText('ov-peak-val', h.net_available ? formatBPS(windowPeak) : 'N/A');
     } else {
       setText('ov-speed-up', formatBPS(sys.live_up_bps));
       setText('ov-speed-down', formatBPS(sys.live_down_bps));
-      setText('ov-sent-lbl', 'Sent (Persisted)');
-      setText('ov-recv-lbl', 'Received (Persisted)');
+      setText('ov-sent-lbl', 'Sent');
+      setText('ov-recv-lbl', 'Received');
       setText('ov-sent-val', formatBytes(db.total_up_bytes));
       setText('ov-recv-val', formatBytes(db.total_down_bytes));
-      renderSparkline('spark-up-line', 'spark-up-area', state.history.tunUp, 220, 96, 0, 5);
-      renderSparkline('spark-down-line', 'spark-down-area', state.history.tunDown, 220, 96, 0, 5);
+      setText('ov-peak-lbl', 'Peak');
+      setText('ov-peak-val', formatBPS(windowPeak));
     }
+
+    renderSparkline('spark-down-line', 'spark-down-area', downHist, 600, 180, scaleMax, 6);
+    renderSparkline('spark-up-line', 'spark-up-area', upHist, 600, 180, scaleMax, 6);
   }
 
   function renderEndpointsCard() {
@@ -436,12 +460,12 @@
       portalDisplay = pubHost;
     }
 
-    setText('ov-ep-public-host', pubHost ? (masked ? '•••••' : pubHost) : 'Not configured');
+    setText('ov-ep-public-host', pubHost ? (masked ? '•••••' : pubHost) : 'Not set');
     setText('ov-ep-ipv4', ipv4 ? (masked ? '•••••' : ipv4) : 'Unavailable');
     if (!sys.portal_enabled && !portalDisplay) {
       setText('ov-ep-portal', 'Disabled');
     } else if (!portalDisplay) {
-      setText('ov-ep-portal', 'Enabled (local)');
+      setText('ov-ep-portal', 'Local');
     } else {
       setText('ov-ep-portal', masked ? '•••••' : portalDisplay);
     }
@@ -451,28 +475,42 @@
     var dev = Number(sys.active_devices || 0);
     var tcp = Number(sys.active_tcp_conns || 0);
     var udp = Number(sys.active_udp_streams || 0);
+    var total = tcp + udp;
+
     setText('ov-active-devices', dev + (dev === 1 ? ' Device' : ' Devices'));
+    setText('ov-active-total', total);
     setText('ov-active-tcp', tcp);
     setText('ov-active-udp', udp);
 
     var tcpBar = byId('conc-tcp-bar');
     var udpBar = byId('conc-udp-bar');
-    var total = tcp + udp;
     if (total <= 0) {
       if (tcpBar) { tcpBar.setAttribute('x', '0'); tcpBar.setAttribute('width', '0'); }
       if (udpBar) { udpBar.setAttribute('x', '0'); udpBar.setAttribute('width', '0'); }
-      return;
+    } else {
+      var tcpPct = (tcp / total) * 100;
+      var udpPct = Math.max(0, 100 - tcpPct);
+      if (tcpBar) {
+        tcpBar.setAttribute('x', '0');
+        tcpBar.setAttribute('width', tcpPct.toFixed(2));
+      }
+      if (udpBar) {
+        udpBar.setAttribute('x', tcpPct.toFixed(2));
+        udpBar.setAttribute('width', udpPct.toFixed(2));
+      }
     }
-    var tcpPct = (tcp / total) * 100;
-    var udpPct = Math.max(0, 100 - tcpPct);
-    if (tcpBar) {
-      tcpBar.setAttribute('x', '0');
-      tcpBar.setAttribute('width', tcpPct.toFixed(2));
+
+    var peakConc = arrayMax(state.history.conc);
+    var concMuted = peakConc <= 0;
+    var concLine = byId('spark-conc-line');
+    var concArea = byId('spark-conc-area');
+    if (concLine) {
+      concLine.classList.toggle('is-muted', concMuted);
+      concLine.classList.toggle('is-cy', !concMuted);
     }
-    if (udpBar) {
-      udpBar.setAttribute('x', tcpPct.toFixed(2));
-      udpBar.setAttribute('width', udpPct.toFixed(2));
-    }
+    if (concArea) concArea.classList.toggle('is-muted', concMuted);
+    var concScale = Math.max(CONC_MIN_SCALE, peakConc * 1.2);
+    renderSparkline('spark-conc-line', 'spark-conc-area', state.history.conc, 240, 40, concScale, 3);
   }
 
   function listenerAllowsSSH(ln) {
@@ -509,28 +547,26 @@
 
     var tlsOK = listeners.length === 0 || hasEnabledWSS;
     var services = [
-      { name: 'SSH-WS (:80)', on: hasSSHWS },
-      { name: 'SSH-WSS (:443)', on: hasSSHWSS },
-      { name: 'VLESS TCP+TLS', on: Boolean(vless.enabled && vless.allow_tcp_tls && tlsOK) },
-      { name: 'VLESS WS+TLS', on: Boolean(vless.enabled && vless.allow_ws_tls && tlsOK) },
-      { name: 'UDP Mux / UDPGW', on: Boolean((vless.enabled && vless.udp_enabled) || hasSSHWS || hasSSHWSS) },
-      { name: 'Sub Portal', on: Boolean(sys.portal_enabled) }
+      { name: 'SSH-WS', detail: 'SSH over WebSocket (:80)', on: hasSSHWS },
+      { name: 'SSH-WSS', detail: 'SSH over TLS WebSocket (:443)', on: hasSSHWSS },
+      { name: 'VLESS-TCP', detail: 'VLESS TCP+TLS', on: Boolean(vless.enabled && vless.allow_tcp_tls && tlsOK) },
+      { name: 'VLESS-WS', detail: 'VLESS WebSocket+TLS', on: Boolean(vless.enabled && vless.allow_ws_tls && tlsOK) },
+      { name: 'UDP', detail: 'UDP Mux / UDPGW', on: Boolean((vless.enabled && vless.udp_enabled) || hasSSHWS || hasSSHWSS) },
+      { name: 'Portal', detail: 'Subscription Portal', on: Boolean(sys.portal_enabled) }
     ];
 
     var activeCount = 0;
     for (var j = 0; j < services.length; j++) {
       var svc = services[j];
       if (svc.on) activeCount++;
-      var tile = el('div', 'svc-tile' + (svc.on ? ' is-on' : ''));
-      var left = el('div', 'svc-left');
-      left.appendChild(el('span', 'svc-dot'));
-      left.appendChild(el('span', 'svc-name', svc.name));
-      tile.appendChild(left);
-      tile.appendChild(el('span', 'svc-state', svc.on ? 'RUNNING' : 'OFF'));
-      grid.appendChild(tile);
+      var pill = el('span', 'svc-pill' + (svc.on ? ' is-on' : ''));
+      pill.setAttribute('title', svc.detail + ' — ' + (svc.on ? 'Running' : 'Off'));
+      pill.appendChild(el('span', 'svc-dot'));
+      pill.appendChild(el('span', '', svc.name));
+      grid.appendChild(pill);
     }
 
-    setText('ov-services-count', activeCount + ' / ' + services.length);
+    setText('ov-services-count', activeCount + '/' + services.length);
   }
 
   function loadOverview() {
@@ -544,48 +580,79 @@
         var v = sys.vless || {};
         var verLabel = sys.version ? ('v' + String(sys.version).replace(/^v/, '')) : 'dev';
 
-        setText('topbar-version', verLabel);
-        setText('ov-hostname', h.hostname || 'localhost');
-        setText('ov-os-arch', (h.os || 'linux') + ' · ' + (h.arch || 'amd64'));
-        setText('ov-daemon-uptime', formatDuration(sys.uptime_sec));
-        setText('ov-host-uptime', h.uptime || '—');
-        setText('ov-cpu-model', h.cpu_model || ((h.arch || 'cpu') + ' (' + (h.cpus || 1) + 'c)'));
-        setText('ov-ram-summary', h.ram_available ? (formatMiB(h.ram_used_mib) + ' / ' + formatMiB(h.ram_total_mib)) : 'Unavailable');
-        setText('ov-kernel', h.kernel || h.os || '—');
-        setText('ov-go-runtime', Number(h.go_heap_alloc_mib || 0).toFixed(1) + ' MiB · ' + (h.go_goroutines || 0) + ' gr');
-
+        setText('rail-version', verLabel);
         setText('ov-core-version', 'VexTunnel ' + verLabel);
-        setText('ov-ws-path', 'ws_path ' + (v.ws_path || '/vless'));
-        setText('ov-max-streams', 'max_streams ' + (v.max_streams_per_user || 0));
+        setText('ov-hostname', h.hostname || 'localhost');
 
-        // Update continuous rolling histories for BOTH Tunnel and Host NIC + System metrics
+        var daemonUp = formatDuration(sys.uptime_sec);
+        var hostUp = h.uptime || '—';
+        setText('ov-uptime-meta', 'Daemon up ' + daemonUp + ' · Host up ' + hostUp);
+        var upMetaEl = byId('ov-uptime-meta');
+        if (upMetaEl) {
+          upMetaEl.setAttribute('title',
+            (h.os || 'linux') + '/' + (h.arch || 'amd64') +
+            ' · Kernel ' + (h.kernel || '—') +
+            ' · ws_path ' + (v.ws_path || '/vless') +
+            ' · max_streams ' + (v.max_streams_per_user || 0)
+          );
+        }
+
+        var cpuModel = h.cpu_model || ((h.arch || 'cpu') + ' (' + (h.cpus || 1) + 'c)');
+        var cpuCard = byId('kpi-card-cpu');
+        if (cpuCard) {
+          cpuCard.setAttribute('title',
+            cpuModel + ' · ' + (h.os || 'linux') + ' (' + (h.arch || 'amd64') + ') · Kernel ' + (h.kernel || '—')
+          );
+        }
+
+        setText('ov-go-runtime', 'Go ' + Number(h.go_heap_alloc_mib || 0).toFixed(1) + ' MiB · ' + (h.go_goroutines || 0) + ' gr');
+
+        // Continuous rolling histories for Tunnel, Host NIC, Concurrency, and Host KPIs
         pushHist(state.history.tunUp, sys.live_up_bps);
         pushHist(state.history.tunDown, sys.live_down_bps);
         pushHist(state.history.nicTx, h.net_available ? h.net_tx_bps : 0);
         pushHist(state.history.nicRx, h.net_available ? h.net_rx_bps : 0);
+        pushHist(state.history.conc, Number(sys.active_tcp_conns || 0) + Number(sys.active_udp_streams || 0));
 
-        var cpuPct = updateMiniRing('ring-cpu-arc', 'ss-cpu-pct', h.cpu_percent, h.cpu_available !== false);
+        var cpuAvail = h.cpu_available !== false;
+        var cpuPct = cpuAvail ? Math.max(0, Math.min(100, Number(h.cpu_percent || 0))) : 0;
+        setText('ss-cpu-pct', formatPct(cpuPct, cpuAvail));
         setText('ss-cpu-sub', (h.cpus || 1) + ((h.cpus || 1) === 1 ? ' Core' : ' Cores'));
         pushHist(state.history.cpu, cpuPct);
-        renderSparkline('spark-cpu-line', 'spark-cpu-area', state.history.cpu, 240, 22, 100, 2);
+        renderSparkline('spark-cpu-line', 'spark-cpu-area', state.history.cpu, 240, 28, 100, 2, { percentTone: true });
 
-        var ramPct = updateMiniRing('ring-ram-arc', 'ss-ram-pct', h.ram_used_pct, Boolean(h.ram_available));
-        setText('ss-ram-sub', h.ram_available ? (formatMiB(h.ram_used_mib) + ' / ' + formatMiB(h.ram_total_mib)) : 'Unavailable');
+        var ramAvail = Boolean(h.ram_available);
+        var ramPct = ramAvail ? Math.max(0, Math.min(100, Number(h.ram_used_pct || 0))) : 0;
+        setText('ss-ram-pct', formatPct(ramPct, ramAvail));
+        setText('ss-ram-sub', ramAvail ? (formatMiB(h.ram_used_mib) + ' / ' + formatMiB(h.ram_total_mib)) : 'Unavailable');
         pushHist(state.history.ram, ramPct);
-        renderSparkline('spark-ram-line', 'spark-ram-area', state.history.ram, 240, 22, 100, 2);
+        renderSparkline('spark-ram-line', 'spark-ram-area', state.history.ram, 240, 28, 100, 2, { percentTone: true });
 
         var swapTotal = Number(h.swap_total_bytes || 0);
         var swapUsed = Number(h.swap_used_bytes || 0);
-        var swapRawPct = swapTotal > 0 ? (swapUsed / swapTotal) * 100 : 0;
-        var swapPct = updateMiniRing('ring-swap-arc', 'ss-swap-pct', swapRawPct, true);
-        setText('ss-swap-sub', swapTotal > 0 ? (formatBytes(swapUsed) + ' / ' + formatBytes(swapTotal)) : '0 B / 0 B (Off)');
+        var swapPct = swapTotal > 0 ? Math.max(0, Math.min(100, (swapUsed / swapTotal) * 100)) : 0;
+        var swapMuted = swapTotal <= 0 || swapPct <= 0;
+        setText('ss-swap-pct', formatPct(swapPct, true));
+        setText('ss-swap-sub', swapTotal > 0 ? (formatBytes(swapUsed) + ' / ' + formatBytes(swapTotal)) : 'Off');
+        var swapValEl = byId('ss-swap-pct');
+        if (swapValEl) swapValEl.classList.toggle('is-muted', swapMuted);
+        var swapLine = byId('spark-swap-line');
+        var swapArea = byId('spark-swap-area');
+        if (swapLine) {
+          swapLine.classList.toggle('is-muted', swapMuted);
+          swapLine.classList.toggle('is-em', !swapMuted);
+          if (swapMuted) swapLine.classList.remove('is-warn', 'is-danger');
+        }
+        if (swapArea) swapArea.classList.toggle('is-muted', swapMuted);
         pushHist(state.history.swap, swapPct);
-        renderSparkline('spark-swap-line', 'spark-swap-area', state.history.swap, 240, 22, 100, 2);
+        renderSparkline('spark-swap-line', 'spark-swap-area', state.history.swap, 240, 28, 100, 2, { percentTone: !swapMuted });
 
-        var diskPct = updateMiniRing('ring-disk-arc', 'ss-disk-pct', h.disk_used_pct, Boolean(h.disk_available));
-        setText('ss-disk-sub', h.disk_available ? (Number(h.disk_used_gib || 0).toFixed(1) + ' / ' + Number(h.disk_total_gib || 0).toFixed(1) + ' GiB') : 'Unavailable');
+        var diskAvail = Boolean(h.disk_available);
+        var diskPct = diskAvail ? Math.max(0, Math.min(100, Number(h.disk_used_pct || 0))) : 0;
+        setText('ss-disk-pct', formatPct(diskPct, diskAvail));
+        setText('ss-disk-sub', diskAvail ? (Number(h.disk_used_gib || 0).toFixed(1) + ' / ' + Number(h.disk_total_gib || 0).toFixed(1) + ' GiB') : 'Unavailable');
         pushHist(state.history.disk, diskPct);
-        renderSparkline('spark-disk-line', 'spark-disk-area', state.history.disk, 240, 22, 100, 2);
+        renderSparkline('spark-disk-line', 'spark-disk-area', state.history.disk, 240, 28, 100, 2, { percentTone: true });
 
         renderSpeedCard();
         renderConcurrency(sys);
@@ -1507,9 +1574,15 @@
   /* Event Wiring */
   function bindEvents() {
     setText('admin-username-label', state.username);
+    var opChip = byId('rail-operator-chip');
+    if (opChip) opChip.setAttribute('title', 'Operator: ' + state.username);
+    applySidebarState();
 
+    var sidebarToggleBtn = byId('sidebar-toggle-btn');
+    if (sidebarToggleBtn) sidebarToggleBtn.addEventListener('click', toggleSidebar);
     byId('theme-toggle-btn').addEventListener('click', toggleTheme);
-    byId('topbar-refresh-btn').addEventListener('click', refreshActiveView);
+    var ovRefreshBtn = byId('ov-refresh-btn');
+    if (ovRefreshBtn) ovRefreshBtn.addEventListener('click', refreshActiveView);
     byId('logout-btn').addEventListener('click', doLogout);
 
     byId('privacy-mask-btn').addEventListener('click', function () {
@@ -1519,9 +1592,7 @@
     });
 
     byId('ov-act-new-user').addEventListener('click', openCreateUserModal);
-    byId('ov-act-logs').addEventListener('click', function () { switchView('logs'); });
     byId('ov-act-backup').addEventListener('click', function () { createSQLiteBackup(this); });
-    byId('ov-act-settings').addEventListener('click', function () { switchView('settings'); });
 
     document.addEventListener('visibilitychange', restartPoller);
 

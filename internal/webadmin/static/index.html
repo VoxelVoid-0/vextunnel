@@ -11,6 +11,9 @@
     if (saved === 'light') {
       document.documentElement.setAttribute('data-theme', 'light');
     }
+    if (localStorage.getItem('vex_sidebar_expanded') === 'true') {
+      document.documentElement.setAttribute('data-sidebar', 'expanded');
+    }
   } catch (e) {}
 })();
 </script>
@@ -20,9 +23,9 @@
 </head>
 <body>
 <div class="app-shell">
-  <header class="topbar" aria-label="Primary navigation">
-    <div class="topbar-inner">
-      <div class="topbar-brand">
+  <aside class="side-rail" id="side-rail" aria-label="Primary navigation">
+    <div class="rail-head">
+      <div class="rail-brand" title="VexTunnel">
         <span class="brand-mark" aria-hidden="true">
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M12 2L2 7l10 5 10-5-10-5z"></path>
@@ -30,371 +33,231 @@
             <path d="M2 12l10 5 10-5"></path>
           </svg>
         </span>
-        <span class="brand-name">VexTunnel</span>
-        <span class="version-pill" id="topbar-version">v2.3</span>
-      </div>
-
-      <nav class="top-nav" aria-label="Console views">
-        <button type="button" class="nav-btn is-active" data-nav="overview">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="14" width="7" height="7" rx="1"></rect><rect x="3" y="14" width="7" height="7" rx="1"></rect></svg>
-          <span>Overview</span>
-        </button>
-        <button type="button" class="nav-btn" data-nav="users">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>
-          <span>Users</span>
-          <span class="nav-badge" id="nav-users-count">0</span>
-        </button>
-        <button type="button" class="nav-btn" data-nav="sessions">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline></svg>
-          <span>Live Sessions</span>
-          <span class="nav-badge is-live" id="nav-sessions-count">0</span>
-        </button>
-        <button type="button" class="nav-btn" data-nav="logs">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="8" y1="13" x2="16" y2="13"></line><line x1="8" y1="17" x2="16" y2="17"></line></svg>
-          <span>Logs &amp; Audit</span>
-        </button>
-        <button type="button" class="nav-btn" data-nav="settings">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
-          <span>Settings</span>
-        </button>
-      </nav>
-
-      <div class="topbar-right">
-        <button type="button" class="icon-btn is-icon-only" id="topbar-refresh-btn" aria-label="Refresh current view" title="Refresh">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"></polyline><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path></svg>
-        </button>
-        <button type="button" class="icon-btn is-icon-only" id="theme-toggle-btn" aria-label="Toggle color theme" title="Toggle theme">
-          <svg class="icon-moon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>
-          <svg class="icon-sun" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"></circle><line x1="12" y1="1" x2="12" y2="3"></line><line x1="12" y1="21" x2="12" y2="23"></line><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line><line x1="1" y1="12" x2="3" y2="12"></line><line x1="21" y1="12" x2="23" y2="12"></line><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line></svg>
-        </button>
-        <div class="operator-chip" title="Signed-in operator">
-          <span class="pulse-dot" id="poll-dot"></span>
-          <span class="operator-name" id="admin-username-label">admin</span>
+        <div class="rail-brand-copy">
+          <span class="brand-name">VexTunnel</span>
+          <span class="version-pill" id="rail-version">v2.3</span>
         </div>
-        <button type="button" class="btn btn-sm" id="logout-btn">Sign out</button>
       </div>
+      <button type="button" class="rail-toggle-btn" id="sidebar-toggle-btn" aria-label="Toggle sidebar width" aria-expanded="false" title="Expand sidebar">
+        <svg class="rail-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"></polyline></svg>
+      </button>
     </div>
-  </header>
+
+    <nav class="rail-nav" aria-label="Console views">
+      <button type="button" class="rail-btn is-active" data-nav="overview" title="Overview">
+        <svg class="rail-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="14" width="7" height="7" rx="1"></rect><rect x="3" y="14" width="7" height="7" rx="1"></rect></svg>
+        <span class="rail-label">Overview</span>
+      </button>
+      <button type="button" class="rail-btn" data-nav="users" title="Users">
+        <svg class="rail-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>
+        <span class="rail-label">Users</span>
+        <span class="rail-badge" id="nav-users-count">0</span>
+      </button>
+      <button type="button" class="rail-btn" data-nav="sessions" title="Live Sessions">
+        <svg class="rail-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline></svg>
+        <span class="rail-label">Live Sessions</span>
+        <span class="rail-badge is-live" id="nav-sessions-count">0</span>
+      </button>
+      <button type="button" class="rail-btn" data-nav="logs" title="Logs &amp; Audit">
+        <svg class="rail-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="8" y1="13" x2="16" y2="13"></line><line x1="8" y1="17" x2="16" y2="17"></line></svg>
+        <span class="rail-label">Logs &amp; Audit</span>
+      </button>
+      <button type="button" class="rail-btn" data-nav="settings" title="Settings">
+        <svg class="rail-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
+        <span class="rail-label">Settings</span>
+      </button>
+    </nav>
+
+    <div class="rail-foot">
+      <button type="button" class="rail-util-btn" id="theme-toggle-btn" aria-label="Toggle color theme" title="Toggle theme">
+        <svg class="rail-icon icon-moon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>
+        <svg class="rail-icon icon-sun" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"></circle><line x1="12" y1="1" x2="12" y2="3"></line><line x1="12" y1="21" x2="12" y2="23"></line><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line><line x1="1" y1="12" x2="3" y2="12"></line><line x1="21" y1="12" x2="23" y2="12"></line><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line></svg>
+        <span class="rail-label">Theme</span>
+      </button>
+      <div class="rail-operator" id="rail-operator-chip" title="Signed-in operator">
+        <span class="pulse-dot" id="poll-dot"></span>
+        <span class="operator-name rail-label" id="admin-username-label">admin</span>
+      </div>
+      <button type="button" class="rail-util-btn is-logout" id="logout-btn" aria-label="Sign out" title="Sign out">
+        <svg class="rail-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path><polyline points="16 17 21 12 16 7"></polyline><line x1="21" y1="12" x2="9" y2="12"></line></svg>
+        <span class="rail-label">Sign out</span>
+      </button>
+    </div>
+  </aside>
 
   <main class="workspace">
-    <!-- 1. OVERVIEW VIEW — ZERO-SCROLL 3-COLUMN BENTO -->
+    <!-- 1. OVERVIEW VIEW — ZERO-CLUTTER 4-ROW DESKTOP LAYOUT -->
     <section id="view-overview" class="view-pane overview-pane">
-      <div class="bento-grid">
-        <!-- COLUMN 1 (Left): Host Identity + VexTunnel Core & Quick Actions -->
-        <div class="bento-col bento-col-1">
-          <div class="bento-card">
-            <div class="host-head">
-              <span class="host-os-badge" aria-hidden="true">
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="8" rx="2"></rect><rect x="2" y="13" width="20" height="8" rx="2"></rect><line x1="6" y1="7" x2="6.01" y2="7"></line><line x1="6" y1="17" x2="6.01" y2="17"></line></svg>
-              </span>
-              <div class="host-id-copy">
-                <h1 class="host-name" id="ov-hostname">—</h1>
-                <div class="host-sub" id="ov-os-arch">Sampling host telemetry...</div>
-              </div>
-            </div>
-            <div class="kv-list">
-              <div class="kv-row">
-                <span class="kv-label">
-                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
-                  Daemon Uptime
-                </span>
-                <span class="kv-val" id="ov-daemon-uptime">—</span>
-              </div>
-              <div class="kv-row">
-                <span class="kv-label">
-                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="16" rx="2"></rect><line x1="2" y1="10" x2="22" y2="10"></line></svg>
-                  Host Uptime
-                </span>
-                <span class="kv-val" id="ov-host-uptime">—</span>
-              </div>
-              <div class="kv-row">
-                <span class="kv-label">
-                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="16" height="16" rx="2"></rect><rect x="9" y="9" width="6" height="6"></rect></svg>
-                  CPU
-                </span>
-                <span class="kv-val" id="ov-cpu-model">—</span>
-              </div>
-              <div class="kv-row">
-                <span class="kv-label">
-                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 19v2"></path><path d="M10 19v2"></path><path d="M14 19v2"></path><path d="M18 19v2"></path><rect x="3" y="7" width="18" height="12" rx="2"></rect></svg>
-                  RAM
-                </span>
-                <span class="kv-val" id="ov-ram-summary">—</span>
-              </div>
-              <div class="kv-row">
-                <span class="kv-label">
-                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>
-                  Kernel
-                </span>
-                <span class="kv-val" id="ov-kernel">—</span>
-              </div>
-              <div class="kv-row">
-                <span class="kv-label">
-                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="16 18 22 12 16 6"></polyline><polyline points="8 6 2 12 8 18"></polyline></svg>
-                  Go Runtime
-                </span>
-                <span class="kv-val" id="ov-go-runtime">—</span>
-              </div>
-            </div>
-          </div>
+      <!-- ROW 1: Slim Status & Quick Action Bar -->
+      <div class="ov-bar ov-status-bar">
+        <div class="ov-status-left">
+          <span class="pill pill-ok" id="ov-daemon-status"><span class="online-dot"></span>Running</span>
+          <span class="ov-ver mono-num" id="ov-core-version">VexTunnel —</span>
+          <span class="ov-sep" aria-hidden="true">·</span>
+          <span class="ov-host mono-num" id="ov-hostname">—</span>
+          <span class="ov-sep" aria-hidden="true">·</span>
+          <span class="ov-uptime-meta mono-num" id="ov-uptime-meta" title="">Daemon up — · Host up —</span>
+        </div>
+        <div class="ov-status-actions">
+          <button type="button" class="btn btn-primary btn-sm" id="ov-act-new-user">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+            <span>New User</span>
+          </button>
+          <button type="button" class="btn btn-subtle btn-sm" id="ov-act-backup">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+            <span>Backup DB</span>
+          </button>
+          <button type="button" class="icon-btn is-icon-only btn-sm" id="ov-refresh-btn" aria-label="Refresh overview" title="Refresh">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"></polyline><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path></svg>
+          </button>
+        </div>
+      </div>
 
-          <div class="bento-card is-grow">
-            <div class="bento-head">
-              <h2 class="bento-kicker">VexTunnel Core</h2>
-              <span class="pill pill-ok" id="ov-daemon-status"><span class="online-dot"></span>Running</span>
-            </div>
-            <div class="core-meta-row">
-              <span class="core-ver" id="ov-core-version">VexTunnel —</span>
-              <div class="core-tags">
-                <span class="micro-tag" id="ov-ws-path">ws /vless</span>
-                <span class="micro-tag" id="ov-max-streams">max 0</span>
-              </div>
-            </div>
-            <div class="quick-actions-grid">
-              <button type="button" class="qa-btn is-accent" id="ov-act-new-user">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
-                <span>New User</span>
-              </button>
-              <button type="button" class="qa-btn" id="ov-act-logs">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg>
-                <span>Logs</span>
-              </button>
-              <button type="button" class="qa-btn" id="ov-act-backup">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
-                <span>Backup DB</span>
-              </button>
-              <button type="button" class="qa-btn" id="ov-act-settings">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4"></path></svg>
-                <span>Settings</span>
-              </button>
-            </div>
+      <!-- ROW 2: 4 Equal Live KPI Cards -->
+      <div class="kpi-row">
+        <div class="kpi-card has-tooltip" id="kpi-card-cpu" title="CPU hardware details">
+          <div class="kpi-top">
+            <span class="kpi-label">CPU <span class="kpi-info-hint" aria-hidden="true">i</span></span>
+            <span class="kpi-sub mono-num" id="ss-cpu-sub">— Cores</span>
           </div>
+          <div class="kpi-val mono-num" id="ss-cpu-pct">0%</div>
+          <svg class="kpi-spark-svg" viewBox="0 0 240 28" preserveAspectRatio="none" aria-hidden="true">
+            <defs>
+              <linearGradient id="grad-cpu" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" class="stop-mini-top"></stop>
+                <stop offset="100%" class="stop-mini-bot"></stop>
+              </linearGradient>
+            </defs>
+            <path id="spark-cpu-area" class="spark-area-cpu" d=""></path>
+            <path id="spark-cpu-line" class="spark-line is-em" d="M 0 26 L 240 26"></path>
+          </svg>
         </div>
 
-        <!-- COLUMN 2 (Middle): Overall Speed + Subscribers -->
-        <div class="bento-col bento-col-2">
-          <div class="bento-card">
-            <div class="bento-head">
+        <div class="kpi-card">
+          <div class="kpi-top">
+            <span class="kpi-label">RAM</span>
+            <span class="kpi-sub mono-num" id="ss-ram-sub">— / —</span>
+          </div>
+          <div class="kpi-val mono-num" id="ss-ram-pct">0%</div>
+          <svg class="kpi-spark-svg" viewBox="0 0 240 28" preserveAspectRatio="none" aria-hidden="true">
+            <defs>
+              <linearGradient id="grad-ram" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" class="stop-cy-mini-top"></stop>
+                <stop offset="100%" class="stop-cy-mini-bot"></stop>
+              </linearGradient>
+            </defs>
+            <path id="spark-ram-area" class="spark-area-ram" d=""></path>
+            <path id="spark-ram-line" class="spark-line is-cy" d="M 0 26 L 240 26"></path>
+          </svg>
+        </div>
+
+        <div class="kpi-card">
+          <div class="kpi-top">
+            <span class="kpi-label">Swap</span>
+            <span class="kpi-sub mono-num" id="ss-swap-sub">Off</span>
+          </div>
+          <div class="kpi-val mono-num is-muted" id="ss-swap-pct">0%</div>
+          <svg class="kpi-spark-svg" viewBox="0 0 240 28" preserveAspectRatio="none" aria-hidden="true">
+            <defs>
+              <linearGradient id="grad-swap" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" class="stop-mini-top"></stop>
+                <stop offset="100%" class="stop-mini-bot"></stop>
+              </linearGradient>
+            </defs>
+            <path id="spark-swap-area" class="spark-area-swap is-muted" d=""></path>
+            <path id="spark-swap-line" class="spark-line is-muted" d="M 0 26 L 240 26"></path>
+          </svg>
+        </div>
+
+        <div class="kpi-card">
+          <div class="kpi-top">
+            <span class="kpi-label">Storage</span>
+            <span class="kpi-sub mono-num" id="ss-disk-sub">— / — GiB</span>
+          </div>
+          <div class="kpi-val mono-num" id="ss-disk-pct">0%</div>
+          <svg class="kpi-spark-svg" viewBox="0 0 240 28" preserveAspectRatio="none" aria-hidden="true">
+            <defs>
+              <linearGradient id="grad-disk" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" class="stop-mini-top"></stop>
+                <stop offset="100%" class="stop-mini-bot"></stop>
+              </linearGradient>
+            </defs>
+            <path id="spark-disk-area" class="spark-area-disk" d=""></path>
+            <path id="spark-disk-line" class="spark-line is-em" d="M 0 26 L 240 26"></path>
+          </svg>
+        </div>
+      </div>
+
+      <!-- ROW 3: Hero Split — Unified Dual-Series Speed Chart + Concurrency & Subscribers -->
+      <div class="hero-split">
+        <div class="bento-card speed-hero-card">
+          <div class="speed-hero-head">
+            <div class="speed-hero-title-group">
               <h2 class="bento-kicker">Overall Speed</h2>
-              <div class="seg-toggle" role="group" aria-label="Throughput source">
-                <button type="button" class="seg-btn is-active" data-speed-mode="tunnel">Tunnel</button>
-                <button type="button" class="seg-btn" data-speed-mode="nic">Host NIC</button>
+              <div class="speed-inline-group">
+                <span class="speed-inline is-up mono-num">↑ <span id="ov-speed-up">0 B/s</span></span>
+                <span class="speed-inline is-down mono-num">↓ <span id="ov-speed-down">0 B/s</span></span>
               </div>
             </div>
-
-            <div class="speed-duo">
-              <div class="speed-col">
-                <div class="speed-dir is-up">↑ Upload</div>
-                <div class="speed-val is-up" id="ov-speed-up">0 B/s</div>
-                <svg class="spark-svg" viewBox="0 0 220 96" preserveAspectRatio="none" aria-hidden="true">
-                  <defs>
-                    <linearGradient id="grad-up" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" class="stop-em-top"></stop>
-                      <stop offset="100%" class="stop-em-bot"></stop>
-                    </linearGradient>
-                  </defs>
-                  <path id="spark-up-area" class="spark-area-up" d=""></path>
-                  <path id="spark-up-line" class="spark-line is-em" d="M 0 92 L 220 92"></path>
-                </svg>
-              </div>
-
-              <div class="speed-col">
-                <div class="speed-dir is-down">↓ Download</div>
-                <div class="speed-val is-down" id="ov-speed-down">0 B/s</div>
-                <svg class="spark-svg" viewBox="0 0 220 96" preserveAspectRatio="none" aria-hidden="true">
-                  <defs>
-                    <linearGradient id="grad-down" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" class="stop-cy-top"></stop>
-                      <stop offset="100%" class="stop-cy-bot"></stop>
-                    </linearGradient>
-                  </defs>
-                  <path id="spark-down-area" class="spark-area-down" d=""></path>
-                  <path id="spark-down-line" class="spark-line is-cy" d="M 0 92 L 220 92"></path>
-                </svg>
-              </div>
-            </div>
-
-            <div class="speed-foot">
-              <div class="speed-total-box">
-                <span class="speed-total-lbl" id="ov-sent-lbl">Sent (Persisted)</span>
-                <span class="speed-total-val" id="ov-sent-val">0 B</span>
-              </div>
-              <div class="speed-total-box">
-                <span class="speed-total-lbl" id="ov-recv-lbl">Received (Persisted)</span>
-                <span class="speed-total-val" id="ov-recv-val">0 B</span>
-              </div>
+            <div class="seg-toggle" role="group" aria-label="Throughput source">
+              <button type="button" class="seg-btn is-active" data-speed-mode="tunnel">Tunnel</button>
+              <button type="button" class="seg-btn" data-speed-mode="nic">Host NIC</button>
             </div>
           </div>
 
-          <div class="bento-card is-grow">
-            <div class="bento-head">
-              <h2 class="bento-kicker">Subscribers</h2>
-              <span class="bento-hint" id="ov-persisted-total">Total persisted: 0 B</span>
+          <div class="speed-chart-wrap">
+            <span class="chart-scale-badge mono-num" id="ov-speed-scale">10 KiB/s</span>
+            <svg class="speed-hero-svg" viewBox="0 0 600 180" preserveAspectRatio="none" aria-hidden="true">
+              <defs>
+                <linearGradient id="grad-up" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" class="stop-em-top"></stop>
+                  <stop offset="100%" class="stop-em-bot"></stop>
+                </linearGradient>
+                <linearGradient id="grad-down" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" class="stop-cy-top"></stop>
+                  <stop offset="100%" class="stop-cy-bot"></stop>
+                </linearGradient>
+              </defs>
+              <line class="chart-gridline" x1="0" y1="36" x2="600" y2="36"></line>
+              <line class="chart-gridline" x1="0" y1="90" x2="600" y2="90"></line>
+              <line class="chart-gridline" x1="0" y1="144" x2="600" y2="144"></line>
+              <path id="spark-down-area" class="spark-area-down" d=""></path>
+              <path id="spark-up-area" class="spark-area-up" d=""></path>
+              <path id="spark-down-line" class="spark-line is-cy" d="M 0 174 L 600 174"></path>
+              <path id="spark-up-line" class="spark-line is-em" d="M 0 174 L 600 174"></path>
+            </svg>
+          </div>
+
+          <div class="speed-hero-foot">
+            <div class="speed-total-box">
+              <span class="speed-total-lbl" id="ov-sent-lbl">Sent</span>
+              <span class="speed-total-val mono-num" id="ov-sent-val">0 B</span>
             </div>
-            <div class="sub-kpi-grid">
-              <button type="button" class="sub-kpi-tile" data-jump-status="">
-                <span class="sub-kpi-num" id="hc-total">0</span>
-                <span class="sub-kpi-lbl">Total</span>
-              </button>
-              <button type="button" class="sub-kpi-tile tone-ok" data-jump-status="active">
-                <span class="sub-kpi-num" id="hc-active">0</span>
-                <span class="sub-kpi-lbl">Active</span>
-              </button>
-              <button type="button" class="sub-kpi-tile tone-warn" data-jump-status="depleting">
-                <span class="sub-kpi-num" id="hc-depleting">0</span>
-                <span class="sub-kpi-lbl">Depleting</span>
-              </button>
-              <button type="button" class="sub-kpi-tile tone-danger" id="hc-issues-tile" data-jump-status="expired">
-                <span class="sub-kpi-num" id="hc-issues">0</span>
-                <span class="sub-kpi-lbl">Expired / Locked</span>
-                <span class="sub-kpi-meta" id="hc-issues-meta">0 exp · 0 exh · 0 lck</span>
-              </button>
+            <div class="speed-total-box">
+              <span class="speed-total-lbl" id="ov-recv-lbl">Received</span>
+              <span class="speed-total-val mono-num" id="ov-recv-val">0 B</span>
+            </div>
+            <div class="speed-total-box">
+              <span class="speed-total-lbl" id="ov-peak-lbl">Peak</span>
+              <span class="speed-total-val mono-num" id="ov-peak-val">0 B/s</span>
             </div>
           </div>
         </div>
 
-        <!-- COLUMN 3 (Right): System Status + Live Concurrency + Access & Endpoints -->
-        <div class="bento-col bento-col-3">
-          <div class="bento-card">
-            <div class="bento-head">
-              <h2 class="bento-kicker">System Status</h2>
-            </div>
-            <div class="sys-rows">
-              <!-- CPU -->
-              <div class="sys-row">
-                <div class="sys-row-top">
-                  <div class="mini-ring-box">
-                    <svg class="mini-ring-svg" viewBox="0 0 34 34" aria-hidden="true">
-                      <circle class="mini-ring-track" cx="17" cy="17" r="13"></circle>
-                      <circle class="mini-ring-arc" id="ring-cpu-arc" cx="17" cy="17" r="13" transform="rotate(-90 17 17)" stroke-dasharray="81.68" stroke-dashoffset="81.68"></circle>
-                    </svg>
-                    <span class="mini-ring-icon" aria-hidden="true">
-                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="16" height="16" rx="2"></rect><rect x="9" y="9" width="6" height="6"></rect></svg>
-                    </span>
-                  </div>
-                  <div class="sys-row-meta">
-                    <div class="sys-row-title">CPU</div>
-                    <div class="sys-row-sub" id="ss-cpu-sub">— cores</div>
-                  </div>
-                  <span class="sys-row-pct" id="ss-cpu-pct">0%</span>
-                </div>
-                <svg class="mini-spark-svg" viewBox="0 0 240 22" preserveAspectRatio="none" aria-hidden="true">
-                  <defs>
-                    <linearGradient id="grad-cpu" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" class="stop-mini-top"></stop>
-                      <stop offset="100%" class="stop-mini-bot"></stop>
-                    </linearGradient>
-                  </defs>
-                  <path id="spark-cpu-area" class="spark-area-cpu" d=""></path>
-                  <path id="spark-cpu-line" class="spark-line is-em" d="M 0 20 L 240 20"></path>
-                </svg>
-              </div>
-
-              <!-- RAM -->
-              <div class="sys-row">
-                <div class="sys-row-top">
-                  <div class="mini-ring-box">
-                    <svg class="mini-ring-svg" viewBox="0 0 34 34" aria-hidden="true">
-                      <circle class="mini-ring-track" cx="17" cy="17" r="13"></circle>
-                      <circle class="mini-ring-arc" id="ring-ram-arc" cx="17" cy="17" r="13" transform="rotate(-90 17 17)" stroke-dasharray="81.68" stroke-dashoffset="81.68"></circle>
-                    </svg>
-                    <span class="mini-ring-icon" aria-hidden="true">
-                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="6" width="18" height="12" rx="2"></rect><line x1="7" y1="10" x2="7" y2="14"></line><line x1="12" y1="10" x2="12" y2="14"></line><line x1="17" y1="10" x2="17" y2="14"></line></svg>
-                    </span>
-                  </div>
-                  <div class="sys-row-meta">
-                    <div class="sys-row-title">RAM</div>
-                    <div class="sys-row-sub" id="ss-ram-sub">— / —</div>
-                  </div>
-                  <span class="sys-row-pct" id="ss-ram-pct">0%</span>
-                </div>
-                <svg class="mini-spark-svg" viewBox="0 0 240 22" preserveAspectRatio="none" aria-hidden="true">
-                  <defs>
-                    <linearGradient id="grad-ram" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" class="stop-mini-top"></stop>
-                      <stop offset="100%" class="stop-mini-bot"></stop>
-                    </linearGradient>
-                  </defs>
-                  <path id="spark-ram-area" class="spark-area-ram" d=""></path>
-                  <path id="spark-ram-line" class="spark-line is-em" d="M 0 20 L 240 20"></path>
-                </svg>
-              </div>
-
-              <!-- Swap -->
-              <div class="sys-row">
-                <div class="sys-row-top">
-                  <div class="mini-ring-box">
-                    <svg class="mini-ring-svg" viewBox="0 0 34 34" aria-hidden="true">
-                      <circle class="mini-ring-track" cx="17" cy="17" r="13"></circle>
-                      <circle class="mini-ring-arc" id="ring-swap-arc" cx="17" cy="17" r="13" transform="rotate(-90 17 17)" stroke-dasharray="81.68" stroke-dashoffset="81.68"></circle>
-                    </svg>
-                    <span class="mini-ring-icon" aria-hidden="true">
-                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="17 1 21 5 17 9"></polyline><path d="M3 11V9a4 4 0 0 1 4-4h14"></path><polyline points="7 23 3 19 7 15"></polyline><path d="M21 13v2a4 4 0 0 1-4 4H3"></path></svg>
-                    </span>
-                  </div>
-                  <div class="sys-row-meta">
-                    <div class="sys-row-title">Swap</div>
-                    <div class="sys-row-sub" id="ss-swap-sub">0 B / 0 B</div>
-                  </div>
-                  <span class="sys-row-pct" id="ss-swap-pct">0%</span>
-                </div>
-                <svg class="mini-spark-svg" viewBox="0 0 240 22" preserveAspectRatio="none" aria-hidden="true">
-                  <defs>
-                    <linearGradient id="grad-swap" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" class="stop-mini-top"></stop>
-                      <stop offset="100%" class="stop-mini-bot"></stop>
-                    </linearGradient>
-                  </defs>
-                  <path id="spark-swap-area" class="spark-area-swap" d=""></path>
-                  <path id="spark-swap-line" class="spark-line is-em" d="M 0 20 L 240 20"></path>
-                </svg>
-              </div>
-
-              <!-- Storage -->
-              <div class="sys-row">
-                <div class="sys-row-top">
-                  <div class="mini-ring-box">
-                    <svg class="mini-ring-svg" viewBox="0 0 34 34" aria-hidden="true">
-                      <circle class="mini-ring-track" cx="17" cy="17" r="13"></circle>
-                      <circle class="mini-ring-arc" id="ring-disk-arc" cx="17" cy="17" r="13" transform="rotate(-90 17 17)" stroke-dasharray="81.68" stroke-dashoffset="81.68"></circle>
-                    </svg>
-                    <span class="mini-ring-icon" aria-hidden="true">
-                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="12" cy="5" rx="9" ry="3"></ellipse><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"></path><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"></path></svg>
-                    </span>
-                  </div>
-                  <div class="sys-row-meta">
-                    <div class="sys-row-title">Storage</div>
-                    <div class="sys-row-sub" id="ss-disk-sub">— / — GiB</div>
-                  </div>
-                  <span class="sys-row-pct" id="ss-disk-pct">0%</span>
-                </div>
-                <svg class="mini-spark-svg" viewBox="0 0 240 22" preserveAspectRatio="none" aria-hidden="true">
-                  <defs>
-                    <linearGradient id="grad-disk" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" class="stop-mini-top"></stop>
-                      <stop offset="100%" class="stop-mini-bot"></stop>
-                    </linearGradient>
-                  </defs>
-                  <path id="spark-disk-area" class="spark-area-disk" d=""></path>
-                  <path id="spark-disk-line" class="spark-line is-em" d="M 0 20 L 240 20"></path>
-                </svg>
-              </div>
-            </div>
-          </div>
-
-          <div class="bento-card">
+        <div class="hero-right-col">
+          <div class="bento-card conc-card">
             <div class="bento-head">
               <h2 class="bento-kicker">Live Concurrency</h2>
               <span class="pill pill-mono pill-accent" id="ov-active-devices">0 Devices</span>
             </div>
-            <div class="conc-stats">
-              <div class="conc-item">
-                <span class="conc-lbl"><span class="conc-dot is-tcp"></span>TCP</span>
-                <span class="conc-num" id="ov-active-tcp">0</span>
+            <div class="conc-summary-row">
+              <div class="conc-total-box">
+                <span class="conc-total-num mono-num" id="ov-active-total">0</span>
+                <span class="conc-total-unit">streams</span>
               </div>
-              <div class="conc-item">
-                <span class="conc-lbl"><span class="conc-dot is-udp"></span>UDP</span>
-                <span class="conc-num" id="ov-active-udp">0</span>
+              <div class="conc-breakdown">
+                <span class="conc-chip"><span class="conc-dot is-tcp"></span>TCP <strong class="mono-num" id="ov-active-tcp">0</strong></span>
+                <span class="conc-chip"><span class="conc-dot is-udp"></span>UDP <strong class="mono-num" id="ov-active-udp">0</strong></span>
               </div>
             </div>
             <svg class="split-bar-svg" viewBox="0 0 100 6" preserveAspectRatio="none" aria-hidden="true">
@@ -402,41 +265,79 @@
               <rect class="split-bar-tcp" id="conc-tcp-bar" x="0" y="0" width="0" height="6" rx="3"></rect>
               <rect class="split-bar-udp" id="conc-udp-bar" x="0" y="0" width="0" height="6" rx="3"></rect>
             </svg>
+            <svg class="conc-spark-svg" viewBox="0 0 240 40" preserveAspectRatio="none" aria-hidden="true">
+              <defs>
+                <linearGradient id="grad-conc" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" class="stop-cy-mini-top"></stop>
+                  <stop offset="100%" class="stop-cy-mini-bot"></stop>
+                </linearGradient>
+              </defs>
+              <path id="spark-conc-area" class="spark-area-conc is-muted" d=""></path>
+              <path id="spark-conc-line" class="spark-line is-muted" d="M 0 38 L 240 38"></path>
+            </svg>
           </div>
 
-          <div class="bento-card is-grow">
+          <div class="bento-card subs-card">
             <div class="bento-head">
-              <h2 class="bento-kicker">Access &amp; Endpoints</h2>
-              <button type="button" class="eye-btn" id="privacy-mask-btn" aria-label="Toggle endpoint privacy mask" title="Mask/unmask host addresses">
-                <svg class="icon-eye-open" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
-                <svg class="icon-eye-off" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path><line x1="1" y1="1" x2="23" y2="23"></line></svg>
-              </button>
+              <h2 class="bento-kicker">Subscribers</h2>
+              <span class="bento-hint mono-num" id="ov-persisted-total">Persisted: 0 B</span>
             </div>
-            <div class="kv-list">
-              <div class="kv-row">
-                <span class="kv-label">Public Host</span>
-                <span class="kv-val" id="ov-ep-public-host">—</span>
-              </div>
-              <div class="kv-row">
-                <span class="kv-label">Host IPv4</span>
-                <span class="kv-val" id="ov-ep-ipv4">—</span>
-              </div>
-              <div class="kv-row">
-                <span class="kv-label">Portal</span>
-                <span class="kv-val" id="ov-ep-portal">—</span>
-              </div>
+            <div class="sub-kpi-grid">
+              <button type="button" class="sub-kpi-tile" data-jump-status="">
+                <span class="sub-kpi-row">
+                  <span class="sub-kpi-lbl">Total</span>
+                  <span class="sub-kpi-num" id="hc-total">0</span>
+                </span>
+              </button>
+              <button type="button" class="sub-kpi-tile tone-ok" data-jump-status="active">
+                <span class="sub-kpi-row">
+                  <span class="sub-kpi-lbl">Active</span>
+                  <span class="sub-kpi-num" id="hc-active">0</span>
+                </span>
+              </button>
+              <button type="button" class="sub-kpi-tile tone-warn" data-jump-status="depleting">
+                <span class="sub-kpi-row">
+                  <span class="sub-kpi-lbl">Depleting</span>
+                  <span class="sub-kpi-num" id="hc-depleting">0</span>
+                </span>
+              </button>
+              <button type="button" class="sub-kpi-tile tone-danger" id="hc-issues-tile" data-jump-status="expired">
+                <span class="sub-kpi-row">
+                  <span class="sub-kpi-lbl">Issues</span>
+                  <span class="sub-kpi-num" id="hc-issues">0</span>
+                </span>
+                <span class="sub-kpi-meta" id="hc-issues-meta">0 exp · 0 exh · 0 lck</span>
+              </button>
             </div>
           </div>
         </div>
       </div>
 
-      <!-- BOTTOM FULL-WIDTH STRIP: VEXTUNNEL SERVICES -->
-      <div class="bento-card services-card">
-        <div class="bento-head">
-          <h2 class="bento-kicker">VexTunnel Services</h2>
-          <span class="pill pill-mono pill-ok" id="ov-services-count">0 / 6</span>
+      <!-- ROW 4: Ultra-Compact Footer Status Bar -->
+      <div class="ov-bar ov-footer-bar">
+        <div class="ov-footer-services">
+          <div class="svc-pill-strip" id="ov-services-grid"></div>
+          <span class="pill pill-mono pill-ok" id="ov-services-count">0/6</span>
         </div>
-        <div class="services-grid" id="ov-services-grid"></div>
+        <div class="ov-footer-runtime">
+          <span class="footer-chip mono-num" id="ov-go-runtime">Go —</span>
+          <span class="footer-ep">
+            <span class="footer-ep-lbl">Host</span>
+            <span class="footer-ep-val mono-num" id="ov-ep-public-host">—</span>
+          </span>
+          <span class="footer-ep">
+            <span class="footer-ep-lbl">IPv4</span>
+            <span class="footer-ep-val mono-num" id="ov-ep-ipv4">—</span>
+          </span>
+          <span class="footer-ep">
+            <span class="footer-ep-lbl">Portal</span>
+            <span class="footer-ep-val mono-num" id="ov-ep-portal">—</span>
+          </span>
+          <button type="button" class="eye-btn" id="privacy-mask-btn" aria-label="Toggle endpoint privacy mask" title="Mask/unmask host addresses">
+            <svg class="icon-eye-open" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+            <svg class="icon-eye-off" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path><line x1="1" y1="1" x2="23" y2="23"></line></svg>
+          </button>
+        </div>
       </div>
     </section>
 
