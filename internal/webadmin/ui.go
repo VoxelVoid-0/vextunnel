@@ -125,7 +125,7 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Robots-Tag", "noindex, nofollow")
 	w.Header().Set("Cache-Control", "no-store")
 
-	sess, authed := s.authenticateRequest(r)
+	sess, authed := s.authenticateRequest(w, r)
 	var out bytes.Buffer
 	if !authed {
 		bootJSON, jsonErr := marshalSafeJSONScript(loginBootPayload{BasePath: s.basePath})

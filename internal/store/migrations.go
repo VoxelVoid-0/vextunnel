@@ -82,6 +82,24 @@ var schemaMigrations = []migration{
 		},
 		postTx: backfillUserUUIDsV2,
 	},
+	{
+		version: 3,
+		stmts: []string{
+			`CREATE TABLE IF NOT EXISTS admin_2fa (
+				id              INTEGER PRIMARY KEY CHECK (id = 1),
+				totp_enabled    INTEGER NOT NULL DEFAULT 0,
+				totp_secret     TEXT    NOT NULL DEFAULT '',
+				totp_last_step  INTEGER NOT NULL DEFAULT 0,
+				totp_enabled_at TEXT    NOT NULL DEFAULT '',
+				updated_at      INTEGER NOT NULL DEFAULT 0
+			);`,
+			`CREATE TABLE IF NOT EXISTS admin_2fa_recovery_codes (
+				code_hash  TEXT    PRIMARY KEY,
+				created_at INTEGER NOT NULL,
+				used_at    INTEGER NOT NULL DEFAULT 0
+			);`,
+		},
+	},
 }
 
 func backfillUserUUIDsV2(ctx context.Context, tx *sql.Tx) error {

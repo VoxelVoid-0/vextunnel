@@ -6,6 +6,7 @@ import (
 	"crypto/subtle"
 	"fmt"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"strings"
 	"time"
@@ -26,7 +27,7 @@ func sessionFromContext(ctx context.Context) (*store.AdminSession, bool) {
 
 func (s *Server) requireSession(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		sess, ok := s.authenticateRequest(r)
+		sess, ok := s.authenticateRequest(w, r)
 		if !ok {
 			writeError(w, http.StatusUnauthorized, "unauthorized")
 			return
@@ -41,7 +42,7 @@ func (s *Server) requireSession(next http.Handler) http.Handler {
 	})
 }
 
-func (s *Server) authenticateRequest(r *http.Request) (*store.AdminSession, bool) {
+func (s *Server) authenticateRequest(w http.ResponseWriter, r *http.Request) (*store.AdminSession, bool) {
 	c, err := r.Cookie(CookieName)
 	if err != nil || strings.TrimSpace(c.Value) == "" {
 		return nil, false
@@ -49,8 +50,19 @@ func (s *Server) authenticateRequest(r *http.Request) (*store.AdminSession, bool
 	now := s.now().UTC()
 	s.maybePruneExpiredSessions(r.Context(), now)
 
-	sess, err := s.opts.Store.GetAdminSession(r.Context(), sha256Hex(c.Value))
-	if err != nil || sess.IsExpired(now) {
+	tokenHash := sha256Hex(c.Value)
+	sess, err := s.opts.Store.GetAdminSession(r.Context(), tokenHash)
+	if err != nil {
+		if w != nil {
+			http.SetCookie(w, s.expiredSessionCookie(r))
+		}
+		return nil, false
+	}
+	if sess.IsExpired(now) {
+		_ = s.opts.Store.DeleteAdminSession(r.Context(), tokenHash)
+		if w != nil {
+			http.SetCookie(w, s.expiredSessionCookie(r))
+		}
 		return nil, false
 	}
 	return sess, true
@@ -119,7 +131,41 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	twoFA, err := s.opts.Store.GetAdmin2FAState(ctx)
+	if err != nil {
+		s.logger.Error("webadmin 2fa state lookup failed", "err", err)
+		writeError(w, http.StatusInternalServerError, "internal server error")
+		return
+	}
+	if twoFA.Enabled {
+		challengeToken, expiresInSec, chErr := s.challenges.createPreAuth(storedUser, ipString(clientIP))
+		if chErr != nil {
+			s.logger.Error("webadmin 2fa challenge generation failed", "err", chErr)
+			writeError(w, http.StatusInternalServerError, "internal server error")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"requires_2fa":    true,
+			"challenge_token": challengeToken,
+			"expires_in_sec":  expiresInSec,
+		})
+		return
+	}
+
 	s.loginLimiter.RecordSuccess(clientIP)
+	s.issueAdminSession(w, r, storedUser, clientIP, "webadmin_login", "session created")
+}
+
+func (s *Server) resolveSessionTTL(ctx context.Context) time.Duration {
+	hours, err := s.opts.Store.GetAdminSessionTTLHours(ctx)
+	if err == nil && store.IsValidAdminSessionTTLHours(hours) {
+		return time.Duration(hours) * time.Hour
+	}
+	return s.sessionTTL
+}
+
+func (s *Server) issueAdminSession(w http.ResponseWriter, r *http.Request, username string, clientIP netip.Addr, auditEvent, auditDetail string) {
+	ctx := r.Context()
 	if oldCookie, err := r.Cookie(CookieName); err == nil && strings.TrimSpace(oldCookie.Value) != "" {
 		_ = s.opts.Store.DeleteAdminSession(ctx, sha256Hex(oldCookie.Value))
 	}
@@ -131,8 +177,9 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tokenHash := sha256Hex(rawToken)
+	ttl := s.resolveSessionTTL(ctx)
 	now := s.now().UTC()
-	expiresAt := now.Add(s.sessionTTL)
+	expiresAt := now.Add(ttl)
 	ipStr := ipString(clientIP)
 
 	sess := store.AdminSession{
@@ -148,11 +195,11 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	http.SetCookie(w, s.buildSessionCookie(r, rawToken, expiresAt, int(s.sessionTTL.Seconds())))
-	_ = s.opts.Store.RecordAudit(ctx, "webadmin_login", storedUser, ipStr, "session created")
+	http.SetCookie(w, s.buildSessionCookie(r, rawToken, expiresAt, int(ttl.Seconds())))
+	_ = s.opts.Store.RecordAudit(ctx, auditEvent, username, ipStr, auditDetail)
 
 	writeJSON(w, http.StatusOK, map[string]any{
-		"username":   storedUser,
+		"username":   username,
 		"csrf_token": s.csrfTokenForSession(tokenHash),
 		"expires_at": expiresAt,
 	})
@@ -161,7 +208,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	sess, _ := sessionFromContext(r.Context())
 	_ = s.opts.Store.DeleteAdminSession(r.Context(), sess.TokenHash)
-	http.SetCookie(w, s.buildSessionCookie(r, "", time.Unix(0, 0).UTC(), -1))
+	http.SetCookie(w, s.expiredSessionCookie(r))
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
@@ -256,6 +303,10 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 	_ = s.opts.Store.RecordAudit(ctx, "webadmin_password_change", storedUser, ipString(clientIP),
 		fmt.Sprintf("revoked_other_sessions=%d", revoked))
 	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "revoked_sessions": revoked})
+}
+
+func (s *Server) expiredSessionCookie(r *http.Request) *http.Cookie {
+	return s.buildSessionCookie(r, "", time.Unix(0, 0).UTC(), -1)
 }
 
 func (s *Server) buildSessionCookie(r *http.Request, value string, expires time.Time, maxAge int) *http.Cookie {

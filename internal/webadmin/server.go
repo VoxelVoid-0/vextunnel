@@ -31,7 +31,7 @@ const (
 	// CSRFHeaderName is the required header carrying the session-bound CSRF token.
 	CSRFHeaderName = "X-Vex-CSRF"
 
-	defaultSessionTTL       = 24 * time.Hour
+	defaultSessionTTL       = store.DefaultAdminSessionTTLHours * time.Hour
 	defaultMaxSessions      = 10
 	maxWebAdminAuthFailures = 5
 	defaultAuthBanDuration  = 300 * time.Second
@@ -86,6 +86,7 @@ type Server struct {
 	csrfSecret    []byte
 	dummyHash     string
 	loginLimiter  *security.AuthRateLimiter
+	challenges    *challengeStore
 	cfMatcher     *security.CloudflareMatcher
 	logger        *slog.Logger
 	now           func() time.Time
@@ -160,6 +161,7 @@ func New(opts Options) (*Server, error) {
 		csrfSecret:   csrfSecret,
 		dummyHash:    dummyHash,
 		loginLimiter: security.NewAuthRateLimiterWithClock(maxFail, banDur, banDur, nowFn),
+		challenges:   newChallengeStore(nowFn),
 		cfMatcher:    cfMatcher,
 		logger:       logger,
 		now:          nowFn,
@@ -251,6 +253,9 @@ func (s *Server) Shutdown(ctx context.Context) error {
 func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /{$}", s.handleIndex)
 	mux.HandleFunc("POST /api/auth/login", s.handleLogin)
+	mux.HandleFunc("POST /api/auth/login/2fa", s.handleLogin2FA)
+	mux.HandleFunc("POST /api/login", s.handleLogin)
+	mux.HandleFunc("POST /api/login/2fa", s.handleLogin2FA)
 	mux.Handle("POST /api/auth/logout", s.requireSession(http.HandlerFunc(s.handleLogout)))
 	mux.Handle("GET /api/auth/me", s.requireSession(http.HandlerFunc(s.handleMe)))
 	mux.Handle("POST /api/auth/password", s.requireSession(http.HandlerFunc(s.handleChangePassword)))
@@ -259,6 +264,11 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.Handle("POST /api/auth/sessions/revoke-others", s.requireSession(http.HandlerFunc(s.handleRevokeOtherSessions)))
 	mux.Handle("GET /api/settings/portal", s.requireSession(http.HandlerFunc(s.handleGetPortalSettings)))
 	mux.Handle("PUT /api/settings/portal", s.requireSession(http.HandlerFunc(s.handlePutPortalSettings)))
+	mux.Handle("GET /api/settings/security", s.requireSession(http.HandlerFunc(s.handleGetSecuritySettings)))
+	mux.Handle("PUT /api/settings/session-policy", s.requireSession(http.HandlerFunc(s.handlePutSessionPolicy)))
+	mux.Handle("POST /api/settings/2fa/setup", s.requireSession(http.HandlerFunc(s.handle2FASetup)))
+	mux.Handle("POST /api/settings/2fa/confirm", s.requireSession(http.HandlerFunc(s.handle2FAConfirm)))
+	mux.Handle("POST /api/settings/2fa/recovery-codes", s.requireSession(http.HandlerFunc(s.handle2FARecoveryCodes)))
 	mux.Handle("GET /api/users/{name}/qr", s.requireSession(http.HandlerFunc(s.handleUserQR)))
 	mux.Handle("/api/v1/", s.requireSession(s.handleAdminBridge()))
 }
