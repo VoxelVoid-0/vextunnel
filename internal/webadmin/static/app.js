@@ -47,6 +47,23 @@
     auditLogs: [],
     auditFilter: { username: '', q: '', category: '' },
     adminSessionsRefreshing: false,
+    adminSessionsCount: 0,
+    security: {
+      sessionTTLHours: 12,
+      selectedTTLHours: 12,
+      allowedTTLHours: [2, 4, 8, 12, 16],
+      totpEnabled: false,
+      totpEnabledAt: '',
+      recoveryRemaining: 0,
+      tuiResetCommand: 'sudo vextunnel admin reset-2fa'
+    },
+    twoFASetup: {
+      step: 1,
+      setupToken: '',
+      secret: '',
+      recoveryCodes: []
+    },
+    modalLocked: false,
     portalConfig: { defaultTitle: 'VexTunnel', publicHost: '', portalBaseURL: '' },
     editPendingFirstUse: false,
     confirmFn: null,
@@ -322,6 +339,7 @@
       if (state.logTab === 'daemon' && !state.auditLogs.length) loadAuditLogs();
       else if (state.logTab === 'audit' && !state.daemonLogs.length) loadDaemonLogs();
     } else if (view === 'settings') {
+      loadSecuritySettings();
       loadPortalBranding();
       loadAdminSessions();
     }
@@ -1277,20 +1295,37 @@
   }
 
   /* Modals Management */
-  function closeModals() {
+  function closeModals(force) {
+    if (state.modalLocked && !force) {
+      showToast('Confirm you have saved the recovery codes before closing.', true);
+      return;
+    }
+    state.modalLocked = false;
     var bd = byId('modal-backdrop');
     if (bd) bd.classList.add('is-hidden');
-    var boxes = ['modal-create-user', 'modal-edit-user', 'modal-user-qr', 'modal-user-info', 'modal-confirm'];
+    var boxes = [
+      'modal-create-user',
+      'modal-edit-user',
+      'modal-user-qr',
+      'modal-user-info',
+      'modal-2fa-setup',
+      'modal-2fa-regen',
+      'modal-confirm'
+    ];
     for (var i = 0; i < boxes.length; i++) {
       var b = byId(boxes[i]);
       if (b) b.classList.add('is-hidden');
     }
+    var qrImg = byId('tfa-qr-img');
+    if (qrImg) qrImg.removeAttribute('src');
+    clearNode(byId('tfa-recovery-grid'));
+    state.twoFASetup = { step: 1, setupToken: '', secret: '', recoveryCodes: [] };
     state.confirmFn = null;
     state.infoUsername = null;
   }
 
   function openModal(boxId) {
-    closeModals();
+    closeModals(true);
     var bd = byId('modal-backdrop');
     var box = byId(boxId);
     if (bd) bd.classList.remove('is-hidden');
@@ -2527,6 +2562,17 @@
 
   function auditEventToneClass(evName) {
     var ev = String(evName || '').toLowerCase();
+    if (ev === 'webadmin_login_2fa') return 'pill-violet';
+    if (ev === 'admin_2fa_enabled') return 'pill-ok';
+    if (ev === 'admin_2fa_failed') return 'pill-danger';
+    if (
+      ev === 'admin_2fa_recovery_used' ||
+      ev === 'admin_2fa_recovery_regenerated' ||
+      ev === 'admin_2fa_reset_cli' ||
+      ev === 'admin_session_policy_updated'
+    ) {
+      return 'pill-warn';
+    }
     if (
       ev.indexOf('delete') !== -1 || ev.indexOf('kick') !== -1 ||
       ev.indexOf('fail') !== -1 || ev.indexOf('deny') !== -1 ||
@@ -2555,6 +2601,19 @@
 
   function auditEventCategory(evName) {
     var ev = String(evName || '').toLowerCase();
+    if (ev === 'webadmin_login_2fa' || ev === 'admin_2fa_failed' || ev === 'admin_2fa_recovery_used') {
+      return 'auth';
+    }
+    if (
+      ev === 'admin_2fa_enabled' ||
+      ev === 'admin_2fa_recovery_regenerated' ||
+      ev === 'admin_2fa_reset_cli' ||
+      ev === 'admin_session_policy_updated' ||
+      ev.indexOf('2fa') !== -1 ||
+      ev.indexOf('session_policy') !== -1
+    ) {
+      return 'security';
+    }
     if (ev.indexOf('kick') !== -1) return 'sessions';
     if (ev.indexOf('backup') !== -1 || ev.indexOf('portal') !== -1 || ev.indexOf('system') !== -1 || ev.indexOf('config') !== -1) return 'system';
     if (ev.indexOf('login') !== -1 || ev.indexOf('logout') !== -1 || ev.indexOf('auth') !== -1 || ev.indexOf('password') !== -1 || ev.indexOf('revoke') !== -1) return 'auth';
@@ -2764,6 +2823,187 @@
     badge.className = hasCustom ? 'pill pill-accent' : 'pill';
   }
 
+  function syncSettingsSummarySessions() {
+    var count = Number(state.adminSessionsCount) || 0;
+    var ttl = Number(state.security.sessionTTLHours) || 12;
+    setText('settings-sum-sessions', count + ' active · ' + ttl + 'h limit');
+  }
+
+  function renderSessionTTLPicker() {
+    var wrap = byId('session-ttl-picker');
+    if (!wrap) return;
+    clearNode(wrap);
+    var allowed = (state.security.allowedTTLHours && state.security.allowedTTLHours.length)
+      ? state.security.allowedTTLHours
+      : [2, 4, 8, 12, 16];
+    for (var i = 0; i < allowed.length; i++) {
+      var hrs = Number(allowed[i]);
+      var isAct = hrs === Number(state.security.selectedTTLHours);
+      var btn = el('button', 'ttl-pill' + (isAct ? ' is-active' : ''), hrs + 'h');
+      btn.type = 'button';
+      btn.setAttribute('data-ttl-hours', String(hrs));
+      btn.setAttribute('role', 'radio');
+      btn.setAttribute('aria-checked', isAct ? 'true' : 'false');
+      wrap.appendChild(btn);
+    }
+  }
+
+  function syncSecuritySettingsUI() {
+    var sec = state.security;
+    syncSettingsSummarySessions();
+    setText('session-ttl-badge', sec.sessionTTLHours + 'h');
+    renderSessionTTLPicker();
+
+    var sum2fa = byId('settings-sum-2fa');
+    if (sum2fa) {
+      sum2fa.textContent = sec.totpEnabled ? 'Enabled' : 'Disabled';
+      sum2fa.className = sec.totpEnabled ? 'pill pill-ok' : 'pill pill-warn';
+      sum2fa.setAttribute(
+        'title',
+        sec.totpEnabled
+          ? (sec.recoveryRemaining + ' / 8 recovery codes remaining')
+          : 'Two-factor authentication is not enabled'
+      );
+    }
+
+    var statusBadge = byId('totp-status-badge');
+    if (statusBadge) {
+      statusBadge.textContent = sec.totpEnabled ? 'Enabled' : 'Not enabled';
+      statusBadge.className = sec.totpEnabled ? 'pill pill-ok' : 'pill pill-warn';
+    }
+
+    var disabledPanel = byId('totp-disabled-panel');
+    var enabledPanel = byId('totp-enabled-panel');
+    if (disabledPanel) disabledPanel.classList.toggle('is-hidden', sec.totpEnabled);
+    if (enabledPanel) enabledPanel.classList.toggle('is-hidden', !sec.totpEnabled);
+
+    if (sec.totpEnabled) {
+      setText('totp-enabled-date', sec.totpEnabledAt ? ('Enabled ' + formatCompactUTC(sec.totpEnabledAt)) : 'Enabled');
+      var remEl = byId('totp-recovery-remaining');
+      if (remEl) {
+        var rem = Number(sec.recoveryRemaining) || 0;
+        remEl.textContent = rem + ' / 8 recovery codes remaining';
+        remEl.className = 'totp-recovery-pill mono-num' + (rem === 0 ? ' is-err' : (rem <= 2 ? ' is-warn' : ''));
+      }
+    }
+  }
+
+  function loadSecuritySettings() {
+    return apiFetch('/api/settings/security')
+      .then(function (data) {
+        if (!data) return;
+        var ttl = Number(data.session_ttl_hours) || 12;
+        state.security.sessionTTLHours = ttl;
+        state.security.selectedTTLHours = ttl;
+        if (Array.isArray(data.allowed_ttl_hours) && data.allowed_ttl_hours.length) {
+          state.security.allowedTTLHours = data.allowed_ttl_hours;
+        }
+        state.security.totpEnabled = Boolean(data.totp_enabled);
+        state.security.totpEnabledAt = data.totp_enabled_at || '';
+        state.security.recoveryRemaining = Number(data.recovery_codes_remaining) || 0;
+        syncSecuritySettingsUI();
+      })
+      .catch(function (err) {
+        showToast('Security settings load failed: ' + err.message, true);
+      });
+  }
+
+  function showModalAlert(id, msg) {
+    var box = byId(id);
+    if (!box) return;
+    box.textContent = msg;
+    box.classList.remove('is-hidden');
+  }
+
+  function clearModalAlert(id) {
+    var box = byId(id);
+    if (!box) return;
+    box.textContent = '';
+    box.classList.add('is-hidden');
+  }
+
+  function show2FAStep(step, customTitle, customStepLabel) {
+    state.twoFASetup.step = step;
+    clearModalAlert('tfa-setup-error');
+    var s1 = byId('tfa-step-1');
+    var s2 = byId('tfa-step-2');
+    var s3 = byId('tfa-step-3');
+    if (s1) s1.classList.toggle('is-hidden', step !== 1);
+    if (s2) s2.classList.toggle('is-hidden', step !== 2);
+    if (s3) s3.classList.toggle('is-hidden', step !== 3);
+
+    setText('tfa-setup-title', customTitle || 'Enable Two-Factor Authentication');
+    setText('tfa-step-pill', customStepLabel || ('Step ' + step + ' of 3'));
+
+    state.modalLocked = (step === 3);
+    var closeX = byId('tfa-close-x-btn');
+    if (closeX) closeX.classList.toggle('is-hidden', step === 3);
+  }
+
+  function open2FASetupModal() {
+    openModal('modal-2fa-setup');
+    var f1 = byId('tfa-step-1');
+    var f2 = byId('tfa-step-2');
+    if (f1) f1.reset();
+    if (f2) f2.reset();
+    resetPasswordEyeToggles();
+    show2FAStep(1);
+    var pw = byId('tfa-cur-password');
+    if (pw) pw.focus();
+  }
+
+  function showOneTimeRecoveryCodes(codes, title, stepLabel) {
+    openModal('modal-2fa-setup');
+    var list = Array.isArray(codes) ? codes.slice() : [];
+    state.twoFASetup.recoveryCodes = list;
+    var grid = byId('tfa-recovery-grid');
+    clearNode(grid);
+    if (grid) {
+      for (var i = 0; i < list.length; i++) {
+        grid.appendChild(el('div', 'recovery-code-pill', list[i]));
+      }
+    }
+    show2FAStep(3, title || 'Save One-Time Recovery Codes', stepLabel || 'Step 3 of 3');
+  }
+
+  function downloadRecoveryCodesTxt() {
+    var codes = state.twoFASetup.recoveryCodes || [];
+    if (!codes.length) {
+      showToast('No recovery codes available to download', true);
+      return;
+    }
+    var lines = [
+      'VexTunnel Operator 2FA Recovery Codes',
+      'Generated (UTC): ' + new Date().toISOString(),
+      'Each code works once if you lose access to your authenticator app.',
+      'Store this file offline in a secure location.',
+      ''
+    ];
+    for (var i = 0; i < codes.length; i++) {
+      lines.push(codes[i]);
+    }
+    var blob = new Blob([lines.join('\n') + '\n'], { type: 'text/plain;charset=utf-8' });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url;
+    a.setAttribute('download', 'vextunnel-2fa-recovery-codes.txt');
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+    showToast('Downloaded vextunnel-2fa-recovery-codes.txt', false);
+  }
+
+  function open2FARegenModal() {
+    openModal('modal-2fa-regen');
+    var form = byId('tfa-regen-form');
+    if (form) form.reset();
+    resetPasswordEyeToggles();
+    clearModalAlert('tfa-regen-error');
+    var pw = byId('tfa-regen-password');
+    if (pw) pw.focus();
+  }
+
   function formatPortalPreviewURL(baseURL, publicHost) {
     var base = stripScheme(baseURL);
     if (base) {
@@ -2951,7 +3191,8 @@
         var wrap = byId('admin-sessions-wrap');
         clearNode(wrap);
         var list = (data && data.sessions) ? data.sessions : [];
-        setText('settings-sum-sessions', list.length + ' active');
+        state.adminSessionsCount = list.length;
+        syncSettingsSummarySessions();
 
         var otherCount = 0;
         for (var k = 0; k < list.length; k++) {
@@ -3246,6 +3487,16 @@
         return;
       }
 
+      var ttlBtn = t.closest('[data-ttl-hours]');
+      if (ttlBtn) {
+        var picked = Number(ttlBtn.getAttribute('data-ttl-hours'));
+        if (picked > 0) {
+          state.security.selectedTTLHours = picked;
+          renderSessionTTLPicker();
+        }
+        return;
+      }
+
       var pwToggle = t.closest('[data-pw-toggle]');
       if (pwToggle) {
         var targetInputId = pwToggle.getAttribute('data-pw-toggle');
@@ -3493,6 +3744,229 @@
     if (copyCliBtn) {
       copyCliBtn.addEventListener('click', function () {
         copyText('sudo vextunnel cli', 'Copied: sudo vextunnel cli');
+      });
+    }
+
+    var copyReset2faBtn = byId('copy-reset-2fa-cmd-btn');
+    if (copyReset2faBtn) {
+      copyReset2faBtn.addEventListener('click', function () {
+        copyText('sudo vextunnel admin reset-2fa', 'Copied: sudo vextunnel admin reset-2fa');
+      });
+    }
+
+    var sessPolicyForm = byId('session-policy-form');
+    if (sessPolicyForm) {
+      sessPolicyForm.addEventListener('submit', function (ev) {
+        ev.preventDefault();
+        var btn = byId('session-policy-save-btn');
+        var revokeEl = byId('session-revoke-others');
+        var revokeOthers = Boolean(revokeEl && revokeEl.checked);
+        var ttlHours = Number(state.security.selectedTTLHours) || 12;
+        if (btn) btn.disabled = true;
+        apiFetch('/api/settings/session-policy', {
+          method: 'PUT',
+          body: {
+            session_ttl_hours: ttlHours,
+            revoke_other_sessions: revokeOthers
+          }
+        })
+          .then(function (res) {
+            state.security.sessionTTLHours = Number(res.session_ttl_hours) || ttlHours;
+            state.security.selectedTTLHours = state.security.sessionTTLHours;
+            if (Array.isArray(res.allowed_ttl_hours) && res.allowed_ttl_hours.length) {
+              state.security.allowedTTLHours = res.allowed_ttl_hours;
+            }
+            if (revokeEl) revokeEl.checked = false;
+            syncSecuritySettingsUI();
+            var revoked = Number(res.revoked_sessions) || 0;
+            var msg = 'Session timeout set to ' + state.security.sessionTTLHours + 'h';
+            if (revoked > 0) msg += ' · revoked ' + revoked + ' other session(s)';
+            showToast(msg, false);
+            loadAdminSessions();
+          })
+          .catch(function (err) { showToast(err.message, true); })
+          .finally(function () { if (btn) btn.disabled = false; });
+      });
+    }
+
+    var open2faSetupBtn = byId('open-2fa-setup-btn');
+    if (open2faSetupBtn) open2faSetupBtn.addEventListener('click', open2FASetupModal);
+
+    var open2faRegenBtn = byId('open-2fa-regen-btn');
+    if (open2faRegenBtn) open2faRegenBtn.addEventListener('click', open2FARegenModal);
+
+    var tfaStep1Form = byId('tfa-step-1');
+    if (tfaStep1Form) {
+      tfaStep1Form.addEventListener('submit', function (ev) {
+        ev.preventDefault();
+        var pwEl = byId('tfa-cur-password');
+        var cur = pwEl ? pwEl.value : '';
+        if (!cur) {
+          showModalAlert('tfa-setup-error', 'Enter your current operator password.');
+          if (pwEl) pwEl.focus();
+          return;
+        }
+        clearModalAlert('tfa-setup-error');
+        var btn = byId('tfa-step1-submit-btn');
+        if (btn) btn.disabled = true;
+        apiFetch('/api/settings/2fa/setup', {
+          method: 'POST',
+          body: { current_password: cur }
+        })
+          .then(function (res) {
+            state.twoFASetup.setupToken = res.setup_token || '';
+            state.twoFASetup.secret = res.secret || '';
+            if (pwEl) pwEl.value = '';
+            resetPasswordEyeToggles();
+            var qrImg = byId('tfa-qr-img');
+            if (qrImg && res.qr_data_url) qrImg.setAttribute('src', res.qr_data_url);
+            setText('tfa-secret-code', state.twoFASetup.secret || '—');
+            var codeIn = byId('tfa-verify-code');
+            if (codeIn) codeIn.value = '';
+            show2FAStep(2);
+            if (codeIn) codeIn.focus();
+          })
+          .catch(function (err) {
+            showModalAlert('tfa-setup-error', err.message || 'Password verification failed.');
+            if (pwEl) {
+              pwEl.value = '';
+              pwEl.focus();
+            }
+          })
+          .finally(function () { if (btn) btn.disabled = false; });
+      });
+    }
+
+    var tfaStep2BackBtn = byId('tfa-step2-back-btn');
+    if (tfaStep2BackBtn) {
+      tfaStep2BackBtn.addEventListener('click', function () {
+        state.twoFASetup.setupToken = '';
+        state.twoFASetup.secret = '';
+        var qrImg = byId('tfa-qr-img');
+        if (qrImg) qrImg.removeAttribute('src');
+        show2FAStep(1);
+        var pw = byId('tfa-cur-password');
+        if (pw) pw.focus();
+      });
+    }
+
+    var tfaCopySecretBtn = byId('tfa-copy-secret-btn');
+    if (tfaCopySecretBtn) {
+      tfaCopySecretBtn.addEventListener('click', function () {
+        if (state.twoFASetup.secret) {
+          copyText(state.twoFASetup.secret, 'Copied Base32 setup key');
+        }
+      });
+    }
+
+    var tfaStep2Form = byId('tfa-step-2');
+    if (tfaStep2Form) {
+      tfaStep2Form.addEventListener('submit', function (ev) {
+        ev.preventDefault();
+        var codeIn = byId('tfa-verify-code');
+        var code = codeIn ? codeIn.value.replace(/\s+/g, '') : '';
+        if (!/^\d{6}$/.test(code)) {
+          showModalAlert('tfa-setup-error', 'Enter a valid 6-digit verification code.');
+          if (codeIn) codeIn.focus();
+          return;
+        }
+        clearModalAlert('tfa-setup-error');
+        var btn = byId('tfa-step2-submit-btn');
+        if (btn) btn.disabled = true;
+        apiFetch('/api/settings/2fa/confirm', {
+          method: 'POST',
+          body: {
+            setup_token: state.twoFASetup.setupToken,
+            code: code
+          }
+        })
+          .then(function (res) {
+            showToast('Two-factor authentication enabled', false);
+            showOneTimeRecoveryCodes(
+              res.recovery_codes || [],
+              'Save One-Time Recovery Codes',
+              'Step 3 of 3'
+            );
+          })
+          .catch(function (err) {
+            showModalAlert('tfa-setup-error', err.message || 'Verification failed.');
+            if (codeIn) {
+              codeIn.value = '';
+              codeIn.focus();
+            }
+          })
+          .finally(function () { if (btn) btn.disabled = false; });
+      });
+    }
+
+    var tfaCopyCodesBtn = byId('tfa-copy-codes-btn');
+    if (tfaCopyCodesBtn) {
+      tfaCopyCodesBtn.addEventListener('click', function () {
+        var codes = state.twoFASetup.recoveryCodes || [];
+        if (codes.length) {
+          copyText(codes.join('\n'), 'Copied ' + codes.length + ' recovery codes');
+        }
+      });
+    }
+
+    var tfaDownloadCodesBtn = byId('tfa-download-codes-btn');
+    if (tfaDownloadCodesBtn) {
+      tfaDownloadCodesBtn.addEventListener('click', downloadRecoveryCodesTxt);
+    }
+
+    var tfaFinishBtn = byId('tfa-finish-btn');
+    if (tfaFinishBtn) {
+      tfaFinishBtn.addEventListener('click', function () {
+        closeModals(true);
+        loadSecuritySettings();
+        loadAdminSessions();
+      });
+    }
+
+    var tfaRegenForm = byId('tfa-regen-form');
+    if (tfaRegenForm) {
+      tfaRegenForm.addEventListener('submit', function (ev) {
+        ev.preventDefault();
+        var pwEl = byId('tfa-regen-password');
+        var codeEl = byId('tfa-regen-code');
+        var pw = pwEl ? pwEl.value : '';
+        var code = codeEl ? codeEl.value.replace(/\s+/g, '') : '';
+        if (!pw) {
+          showModalAlert('tfa-regen-error', 'Enter your current operator password.');
+          if (pwEl) pwEl.focus();
+          return;
+        }
+        if (!/^\d{6}$/.test(code)) {
+          showModalAlert('tfa-regen-error', 'Enter a valid 6-digit authenticator code.');
+          if (codeEl) codeEl.focus();
+          return;
+        }
+        clearModalAlert('tfa-regen-error');
+        var btn = byId('tfa-regen-submit-btn');
+        if (btn) btn.disabled = true;
+        apiFetch('/api/settings/2fa/recovery-codes', {
+          method: 'POST',
+          body: { current_password: pw, code: code }
+        })
+          .then(function (res) {
+            if (pwEl) pwEl.value = '';
+            if (codeEl) codeEl.value = '';
+            resetPasswordEyeToggles();
+            showToast('Generated fresh recovery codes', false);
+            showOneTimeRecoveryCodes(
+              res.recovery_codes || [],
+              'New One-Time Recovery Codes',
+              'One-time view'
+            );
+          })
+          .catch(function (err) {
+            showModalAlert('tfa-regen-error', err.message || 'Could not regenerate recovery codes.');
+            if (codeEl) {
+              codeEl.value = '';
+              codeEl.focus();
+            }
+          })
+          .finally(function () { if (btn) btn.disabled = false; });
       });
     }
   }

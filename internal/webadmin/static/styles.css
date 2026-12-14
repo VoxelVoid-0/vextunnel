@@ -2822,7 +2822,8 @@ html[data-sidebar="expanded"] .operator-status-dot {
   flex-shrink: 0;
 }
 
-.settings-top-grid {
+.settings-top-grid,
+.settings-security-grid {
   gap: 12px;
   align-items: stretch;
 }
@@ -3022,6 +3023,281 @@ html[data-sidebar="expanded"] .operator-status-dot {
   font-size: 0.75rem;
   line-height: 1.4;
   word-break: break-word;
+}
+
+/* Session Timeout Policy & Two-Factor Authentication (v2.5.0) */
+.ttl-picker {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+  padding: 4px;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+}
+
+.ttl-pill {
+  height: 34px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.ttl-pill:hover {
+  color: var(--text-primary);
+  background: var(--bg-hover);
+}
+
+.ttl-pill.is-active {
+  background: var(--accent-cyan-soft);
+  border-color: var(--accent-cyan-border);
+  color: var(--accent-cyan-bright);
+}
+
+[data-theme="light"] .ttl-pill.is-active {
+  background: var(--bg-card);
+  border-color: var(--accent-cyan-border);
+  color: var(--accent-cyan);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
+}
+
+.totp-panel {
+  gap: 12px;
+}
+
+.totp-info-box {
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.totp-info-copy {
+  margin: 0;
+  font-size: 0.81rem;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.totp-app-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.totp-meta-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--status-emerald-border);
+  background: var(--status-emerald-soft);
+  font-size: 0.78rem;
+}
+
+.totp-meta-date {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.totp-meta-sep {
+  color: var(--text-muted);
+}
+
+.totp-recovery-pill {
+  font-weight: 700;
+  color: var(--status-emerald-bright);
+}
+
+.totp-recovery-pill.is-warn {
+  color: var(--status-amber);
+}
+
+.totp-recovery-pill.is-err {
+  color: var(--status-rose);
+}
+
+.totp-rescue-box {
+  padding: 11px 13px;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-base);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.totp-rescue-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.totp-rescue-title {
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  letter-spacing: 0.01em;
+}
+
+.totp-rescue-copy {
+  margin: 0;
+  font-size: 0.77rem;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.totp-rescue-copy strong {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.totp-reset-cmd-btn {
+  align-self: flex-start;
+  height: 31px;
+  padding: 0 10px;
+}
+
+/* 2FA Setup & Recovery Codes Modals */
+.tfa-modal-head-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.modal-alert {
+  margin-bottom: 12px;
+  padding: 9px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--status-rose-border);
+  background: var(--status-rose-soft);
+  color: var(--text-primary);
+  font-size: 0.8rem;
+  line-height: 1.45;
+}
+
+.tfa-step-desc {
+  margin: 0 0 2px;
+  font-size: 0.83rem;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.tfa-qr-panel {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 14px;
+  border-radius: 11px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+}
+
+.tfa-qr-frame {
+  padding: 8px;
+  border-radius: 12px;
+  background: #FFFFFF;
+  border: 1px solid #E2E8F0;
+  flex-shrink: 0;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08);
+}
+
+.tfa-qr-img {
+  width: 164px;
+  height: 164px;
+  padding: 0;
+  border-radius: 4px;
+}
+
+.tfa-secret-col {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.tfa-secret-box {
+  width: 100%;
+  padding: 9px 11px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-card);
+  color: var(--accent-cyan-bright);
+  font-size: 0.82rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  word-break: break-all;
+}
+
+.tfa-code-input {
+  height: 44px;
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 1.25rem;
+  font-weight: 700;
+  letter-spacing: 0.32em;
+  text-align: center;
+}
+
+.tfa-warning-box {
+  padding: 10px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--status-amber-border);
+  background: var(--status-amber-soft);
+  color: var(--text-primary);
+  font-size: 0.8rem;
+  line-height: 1.45;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.tfa-warning-box strong {
+  color: var(--status-amber);
+}
+
+.recovery-codes-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.recovery-code-pill {
+  padding: 9px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.9rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-align: center;
+}
+
+.tfa-recovery-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
 /* Active Browser Sessions Table */
@@ -3596,5 +3872,15 @@ html[data-sidebar="expanded"] .operator-status-dot {
   .log-row {
     grid-template-columns: 1fr;
     gap: 3px;
+  }
+  .tfa-qr-panel {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .tfa-qr-frame {
+    align-self: center;
+  }
+  .recovery-codes-grid {
+    grid-template-columns: 1fr;
   }
 }

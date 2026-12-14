@@ -536,6 +536,7 @@
           <select id="audit-category-select" class="input users-filter-select" aria-label="Filter audit logs by event category">
             <option value="">All events</option>
             <option value="auth">Auth</option>
+            <option value="security">Security</option>
             <option value="users">Users</option>
             <option value="sessions">Sessions / Kick</option>
             <option value="system">Backup / System</option>
@@ -561,11 +562,11 @@
         </div>
         <div class="setsum-seg">
           <span class="setsum-lbl">Browser Sessions</span>
-          <span class="setsum-val mono-num" id="settings-sum-sessions">1 active</span>
+          <span class="setsum-val mono-num" id="settings-sum-sessions">1 active · 12h limit</span>
         </div>
         <div class="setsum-seg">
-          <span class="setsum-lbl">Portal Branding</span>
-          <span class="pill" id="settings-sum-branding">Default</span>
+          <span class="setsum-lbl">2FA Protection</span>
+          <span class="pill pill-warn" id="settings-sum-2fa">Disabled</span>
         </div>
         <div class="setsum-seg setsum-seg-sec">
           <span class="setsum-lbl">Security Mode</span>
@@ -631,6 +632,7 @@
               <h2 class="section-title">Runtime Portal Branding</h2>
               <div class="section-sub">Applies immediately to client <code>/sub/</code> pages without restarting the daemon.</div>
             </div>
+            <span class="pill" id="settings-sum-branding">Default</span>
           </div>
           <form id="portal-branding-form" class="stack-form settings-form" novalidate>
             <div class="form-row">
@@ -661,6 +663,93 @@
               <button type="submit" class="btn btn-primary" id="portal-save-btn">Save branding</button>
             </div>
           </form>
+        </div>
+      </div>
+
+      <div class="split-grid settings-security-grid">
+        <div class="card settings-card" id="session-policy-card">
+          <div class="section-head">
+            <div>
+              <h2 class="section-title">Hard Session Timeout</h2>
+              <div class="section-sub">Maximum browser session lifetime enforced server-side.</div>
+            </div>
+            <span class="pill pill-accent mono-num" id="session-ttl-badge">12h</span>
+          </div>
+          <form id="session-policy-form" class="stack-form settings-form" novalidate>
+            <div class="form-row">
+              <span class="form-label">Session lifetime</span>
+              <div class="ttl-picker" id="session-ttl-picker" role="radiogroup" aria-label="Hard session lifetime">
+                <button type="button" class="ttl-pill" data-ttl-hours="2" role="radio" aria-checked="false">2h</button>
+                <button type="button" class="ttl-pill" data-ttl-hours="4" role="radio" aria-checked="false">4h</button>
+                <button type="button" class="ttl-pill" data-ttl-hours="8" role="radio" aria-checked="false">8h</button>
+                <button type="button" class="ttl-pill is-active" data-ttl-hours="12" role="radio" aria-checked="true">12h</button>
+                <button type="button" class="ttl-pill" data-ttl-hours="16" role="radio" aria-checked="false">16h</button>
+              </div>
+              <div class="field-hint">Hard absolute expiry from sign-in. No sliding refresh; expired cookies cannot be reused.</div>
+            </div>
+            <div class="form-row">
+              <label class="check-item check-box-card">
+                <input type="checkbox" id="session-revoke-others">
+                <span>Revoke other active browser sessions when saving</span>
+              </label>
+            </div>
+            <div class="form-actions settings-form-actions">
+              <button type="submit" class="btn btn-primary" id="session-policy-save-btn">Save policy</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="card settings-card" id="totp-settings-card">
+          <div class="section-head">
+            <div>
+              <h2 class="section-title">Two-Factor Authentication (TOTP)</h2>
+              <div class="section-sub">Require a 6-digit authenticator code on operator sign-in.</div>
+            </div>
+            <span class="pill pill-warn" id="totp-status-badge">Not enabled</span>
+          </div>
+
+          <div id="totp-disabled-panel" class="totp-panel settings-form">
+            <div class="totp-info-box">
+              <p class="totp-info-copy">
+                Protect operator sign-in with time-based one-time passcodes (RFC 6238). Works with Google Authenticator, Authy, Ente Auth, 1Password, and other standard authenticator apps.
+              </p>
+              <div class="totp-app-tags">
+                <span class="pill">Google Authenticator</span>
+                <span class="pill">Authy</span>
+                <span class="pill">Ente Auth</span>
+                <span class="pill">1Password</span>
+              </div>
+            </div>
+            <div class="form-actions settings-form-actions">
+              <button type="button" class="btn btn-primary" id="open-2fa-setup-btn">Enable 2FA</button>
+            </div>
+          </div>
+
+          <div id="totp-enabled-panel" class="totp-panel settings-form is-hidden">
+            <div class="totp-meta-strip" id="totp-enabled-meta">
+              <span class="totp-meta-date mono-num" id="totp-enabled-date">Enabled —</span>
+              <span class="totp-meta-sep" aria-hidden="true">·</span>
+              <span class="totp-recovery-pill mono-num" id="totp-recovery-remaining">8 / 8 recovery codes remaining</span>
+            </div>
+
+            <div class="totp-rescue-box" id="totp-tui-notice">
+              <div class="totp-rescue-head">
+                <span class="totp-rescue-title">Host-Only 2FA Removal</span>
+                <span class="pill">No web disable</span>
+              </div>
+              <p class="totp-rescue-copy">
+                Disabled only via host CLI: run the command below on the server or open <strong>sudo vextunnel cli → Option 16</strong>.
+              </p>
+              <button type="button" class="cli-copy-pill totp-reset-cmd-btn" id="copy-reset-2fa-cmd-btn" title="Copy sudo vextunnel admin reset-2fa">
+                <span class="cli-copy-code mono-num">sudo vextunnel admin reset-2fa</span>
+                <svg class="cli-copy-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
+              </button>
+            </div>
+
+            <div class="form-actions settings-form-actions">
+              <button type="button" class="btn btn-subtle" id="open-2fa-regen-btn">Regenerate recovery codes</button>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -905,6 +994,107 @@
         <button type="button" class="btn btn-primary btn-sm" id="uinfo-qr-btn">Open QR / Share</button>
       </div>
     </div>
+  </div>
+
+  <!-- Guided 2FA Setup & One-Time Recovery Codes Modal -->
+  <div id="modal-2fa-setup" class="modal-box is-hidden">
+    <div class="modal-head">
+      <div class="tfa-modal-head-left">
+        <h2 class="modal-title" id="tfa-setup-title">Enable Two-Factor Authentication</h2>
+        <span class="pill pill-accent mono-num" id="tfa-step-pill">Step 1 of 3</span>
+      </div>
+      <button type="button" class="icon-btn is-icon-only" id="tfa-close-x-btn" data-close-modal="1" aria-label="Close">✕</button>
+    </div>
+
+    <div id="tfa-setup-error" class="modal-alert is-hidden" role="alert"></div>
+
+    <!-- Step 1: Confirm Password -->
+    <form id="tfa-step-1" class="stack-form" novalidate>
+      <p class="tfa-step-desc">Confirm your current operator password to generate a new authenticator setup key.</p>
+      <div class="form-row">
+        <label class="form-label" for="tfa-cur-password">Current password</label>
+        <div class="pw-field">
+          <input class="input pw-input" id="tfa-cur-password" type="password" autocomplete="current-password" required>
+          <button type="button" class="pw-eye-btn" data-pw-toggle="tfa-cur-password" aria-label="Show current password" aria-pressed="false" title="Show password">
+            <svg class="icon-eye-open" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+            <svg class="icon-eye-off" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path><line x1="1" y1="1" x2="23" y2="23"></line></svg>
+          </button>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn btn-subtle" data-close-modal="1">Cancel</button>
+        <button type="submit" class="btn btn-primary" id="tfa-step1-submit-btn">Continue</button>
+      </div>
+    </form>
+
+    <!-- Step 2: Scan QR & Verify -->
+    <form id="tfa-step-2" class="stack-form is-hidden" novalidate>
+      <p class="tfa-step-desc">Scan this QR code with your authenticator app, or enter the Base32 setup key manually, then verify with a 6-digit code.</p>
+      <div class="tfa-qr-panel">
+        <div class="tfa-qr-frame">
+          <img id="tfa-qr-img" class="qr-img tfa-qr-img" alt="Two-factor authentication QR code">
+        </div>
+        <div class="tfa-secret-col">
+          <span class="form-label">Manual setup key (Base32)</span>
+          <div class="tfa-secret-box mono-num" id="tfa-secret-code">—</div>
+          <button type="button" class="btn btn-subtle btn-sm" id="tfa-copy-secret-btn">Copy key</button>
+        </div>
+      </div>
+      <div class="form-row">
+        <label class="form-label" for="tfa-verify-code">6-digit verification code</label>
+        <input class="input tfa-code-input" id="tfa-verify-code" type="text" inputmode="numeric" autocomplete="one-time-code" autocapitalize="off" spellcheck="false" maxlength="6" placeholder="000000" required>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn btn-subtle" id="tfa-step2-back-btn">Back</button>
+        <button type="submit" class="btn btn-primary" id="tfa-step2-submit-btn">Verify &amp; Enable 2FA</button>
+      </div>
+    </form>
+
+    <!-- Step 3: Save One-Time Recovery Codes -->
+    <div id="tfa-step-3" class="stack-form is-hidden">
+      <div class="tfa-warning-box" role="alert">
+        <strong>Shown once only. Store these offline.</strong>
+        <span>Each code can be used once if you lose access to your authenticator app.</span>
+      </div>
+      <div id="tfa-recovery-grid" class="recovery-codes-grid" aria-label="One-time recovery codes"></div>
+      <div class="tfa-recovery-actions">
+        <button type="button" class="btn btn-subtle btn-sm" id="tfa-copy-codes-btn">Copy All</button>
+        <button type="button" class="btn btn-subtle btn-sm" id="tfa-download-codes-btn">Download .txt</button>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn btn-primary" id="tfa-finish-btn">I have saved these codes</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Regenerate Recovery Codes Modal -->
+  <div id="modal-2fa-regen" class="modal-box modal-sm is-hidden">
+    <div class="modal-head">
+      <h2 class="modal-title">Regenerate Recovery Codes</h2>
+      <button type="button" class="icon-btn is-icon-only" data-close-modal="1" aria-label="Close">✕</button>
+    </div>
+    <div id="tfa-regen-error" class="modal-alert is-hidden" role="alert"></div>
+    <form id="tfa-regen-form" class="stack-form" novalidate>
+      <p class="tfa-step-desc">Generating a fresh set of 8 recovery codes immediately invalidates all unused previous codes.</p>
+      <div class="form-row">
+        <label class="form-label" for="tfa-regen-password">Current password</label>
+        <div class="pw-field">
+          <input class="input pw-input" id="tfa-regen-password" type="password" autocomplete="current-password" required>
+          <button type="button" class="pw-eye-btn" data-pw-toggle="tfa-regen-password" aria-label="Show current password" aria-pressed="false" title="Show password">
+            <svg class="icon-eye-open" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+            <svg class="icon-eye-off" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path><line x1="1" y1="1" x2="23" y2="23"></line></svg>
+          </button>
+        </div>
+      </div>
+      <div class="form-row">
+        <label class="form-label" for="tfa-regen-code">Current 6-digit authenticator code</label>
+        <input class="input tfa-code-input" id="tfa-regen-code" type="text" inputmode="numeric" autocomplete="one-time-code" autocapitalize="off" spellcheck="false" maxlength="6" placeholder="000000" required>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn btn-subtle" data-close-modal="1">Cancel</button>
+        <button type="submit" class="btn btn-primary" id="tfa-regen-submit-btn">Generate new codes</button>
+      </div>
+    </form>
   </div>
 
   <!-- Confirm Modal -->

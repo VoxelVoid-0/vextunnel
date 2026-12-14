@@ -30,6 +30,9 @@
   --danger: #F43F5E;
   --danger-soft: rgba(244, 63, 94, 0.12);
   --danger-border: rgba(244, 63, 94, 0.32);
+  --warn: #F59E0B;
+  --warn-soft: rgba(245, 158, 11, 0.12);
+  --warn-border: rgba(245, 158, 11, 0.32);
   --shadow-card: 0 18px 44px rgba(0, 0, 0, 0.45);
   --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
@@ -51,6 +54,9 @@
   --danger: #E11D48;
   --danger-soft: rgba(225, 29, 72, 0.10);
   --danger-border: rgba(225, 29, 72, 0.28);
+  --warn: #D97706;
+  --warn-soft: rgba(217, 119, 6, 0.10);
+  --warn-border: rgba(217, 119, 6, 0.28);
   --shadow-card: 0 12px 32px rgba(15, 23, 42, 0.08);
 }
 
@@ -121,7 +127,9 @@ body {
 
 .theme-btn:focus-visible,
 .field-input:focus-visible,
-.submit-btn:focus-visible {
+.submit-btn:focus-visible,
+.link-btn:focus-visible,
+.back-btn:focus-visible {
   outline: 2px solid var(--accent-bright);
   outline-offset: 2px;
 }
@@ -208,6 +216,98 @@ body {
   opacity: 0.6;
   cursor: not-allowed;
 }
+
+.totp-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 14px;
+  padding: 8px 11px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--surface-well);
+  font-size: 0.78rem;
+  color: var(--ink-secondary);
+}
+
+.totp-countdown {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  color: var(--accent-bright);
+}
+
+.totp-meta-row.is-expired {
+  border-color: var(--warn-border);
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+.totp-meta-row.is-expired .totp-countdown {
+  color: var(--warn);
+}
+
+.totp-input {
+  height: 48px;
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 1.35rem;
+  font-weight: 700;
+  letter-spacing: 0.34em;
+  text-align: center;
+  padding: 0 12px;
+}
+
+.totp-input.is-recovery {
+  font-size: 1.05rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.totp-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.link-btn {
+  border: none;
+  background: transparent;
+  padding: 4px 6px;
+  border-radius: 6px;
+  color: var(--accent-bright);
+  font-family: inherit;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.link-btn:hover {
+  text-decoration: underline;
+}
+
+.back-btn {
+  width: 100%;
+  height: 36px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--surface-well);
+  color: var(--ink-secondary);
+  font-family: inherit;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.14s ease, color 0.14s ease, background-color 0.14s ease;
+}
+
+.back-btn:hover {
+  color: var(--ink);
+  border-color: var(--border-strong);
+  background: var(--surface-hover);
+}
 </style>
 </head>
 <body>
@@ -237,8 +337,8 @@ body {
     </button>
   </div>
 
-  <h1 class="auth-title">Sign in</h1>
-  <p class="auth-sub">Enter operator credentials to continue.</p>
+  <h1 class="auth-title" id="auth-title">Sign in</h1>
+  <p class="auth-sub" id="auth-sub">Enter operator credentials to continue.</p>
 
   <div id="login-error" class="alert-box is-hidden" role="alert"></div>
 
@@ -252,6 +352,22 @@ body {
       <input class="field-input" id="password" name="password" type="password" autocomplete="current-password" required>
     </div>
     <button type="submit" id="submit-btn" class="submit-btn">Sign in</button>
+  </form>
+
+  <form id="totp-form" class="is-hidden" autocomplete="off" novalidate>
+    <div class="totp-meta-row" id="totp-meta-row">
+      <span id="totp-step-label">Step 2 of 2</span>
+      <span class="totp-countdown" id="totp-countdown">Challenge expires in 5:00</span>
+    </div>
+    <div class="field">
+      <label class="field-label" id="totp-code-label" for="totp-code">Authentication code</label>
+      <input class="field-input totp-input" id="totp-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" autocapitalize="off" spellcheck="false" maxlength="6" placeholder="000000" required>
+    </div>
+    <button type="submit" id="totp-submit-btn" class="submit-btn">Verify &amp; Sign in</button>
+    <div class="totp-actions">
+      <button type="button" id="totp-mode-toggle" class="link-btn">Use a recovery code instead</button>
+      <button type="button" id="totp-back-btn" class="back-btn">Back to sign in</button>
+    </div>
   </form>
 </main>
 
@@ -267,6 +383,8 @@ body {
   } catch (e) {}
 
   var prefix = (boot.base_path && boot.base_path !== '/') ? boot.base_path.replace(/\/+$/, '') : '';
+  var titleEl = document.getElementById('auth-title');
+  var subEl = document.getElementById('auth-sub');
   var form = document.getElementById('login-form');
   var userEl = document.getElementById('username');
   var passEl = document.getElementById('password');
@@ -274,10 +392,124 @@ body {
   var btnEl = document.getElementById('submit-btn');
   var themeBtn = document.getElementById('theme-toggle');
 
+  var totpForm = document.getElementById('totp-form');
+  var totpMetaRow = document.getElementById('totp-meta-row');
+  var totpCountdownEl = document.getElementById('totp-countdown');
+  var totpLabelEl = document.getElementById('totp-code-label');
+  var totpCodeEl = document.getElementById('totp-code');
+  var totpSubmitBtn = document.getElementById('totp-submit-btn');
+  var totpModeToggle = document.getElementById('totp-mode-toggle');
+  var totpBackBtn = document.getElementById('totp-back-btn');
+
+  var challengeToken = '';
+  var challengeExpiresAt = 0;
+  var countdownTimer = null;
+  var useRecovery = false;
+
   function showError(msg) {
     if (!errEl) return;
     errEl.textContent = msg;
     errEl.classList.remove('is-hidden');
+  }
+
+  function clearError() {
+    if (!errEl) return;
+    errEl.textContent = '';
+    errEl.classList.add('is-hidden');
+  }
+
+  function stopCountdown() {
+    if (countdownTimer) {
+      clearInterval(countdownTimer);
+      countdownTimer = null;
+    }
+  }
+
+  function formatMMSS(sec) {
+    var s = Math.max(0, Math.floor(sec));
+    var m = Math.floor(s / 60);
+    var rem = s % 60;
+    return m + ':' + (rem < 10 ? '0' : '') + rem;
+  }
+
+  function updateCountdownUI() {
+    var remSec = Math.ceil((challengeExpiresAt - Date.now()) / 1000);
+    if (remSec <= 0) {
+      stopCountdown();
+      if (totpMetaRow) totpMetaRow.classList.add('is-expired');
+      if (totpCountdownEl) totpCountdownEl.textContent = 'Challenge expired';
+      if (totpSubmitBtn) totpSubmitBtn.disabled = true;
+      showError('Verification challenge expired. Return to sign in and try again.');
+      return false;
+    }
+    if (totpMetaRow) totpMetaRow.classList.remove('is-expired');
+    if (totpCountdownEl) totpCountdownEl.textContent = 'Challenge expires in ' + formatMMSS(remSec);
+    return true;
+  }
+
+  function applyTotpMode(recoveryMode) {
+    useRecovery = Boolean(recoveryMode);
+    clearError();
+    if (subEl) {
+      subEl.textContent = useRecovery
+        ? 'Enter an 8-character single-use recovery code.'
+        : 'Enter the 6-digit code from your authenticator app.';
+    }
+    if (totpLabelEl) {
+      totpLabelEl.textContent = useRecovery ? 'Recovery code' : 'Authentication code';
+    }
+    if (totpCodeEl) {
+      totpCodeEl.value = '';
+      totpCodeEl.setAttribute('inputmode', useRecovery ? 'text' : 'numeric');
+      totpCodeEl.setAttribute('autocomplete', useRecovery ? 'off' : 'one-time-code');
+      totpCodeEl.setAttribute('maxlength', useRecovery ? '9' : '6');
+      totpCodeEl.setAttribute('placeholder', useRecovery ? 'XXXX-XXXX' : '000000');
+      totpCodeEl.classList.toggle('is-recovery', useRecovery);
+      totpCodeEl.focus();
+    }
+    if (totpModeToggle) {
+      totpModeToggle.textContent = useRecovery
+        ? 'Use 6-digit authenticator code'
+        : 'Use a recovery code instead';
+    }
+  }
+
+  function enterStep2(token, expiresInSec) {
+    challengeToken = token;
+    var ttl = Number(expiresInSec);
+    if (!isFinite(ttl) || ttl <= 0) ttl = 300;
+    challengeExpiresAt = Date.now() + ttl * 1000;
+    clearError();
+    if (passEl) passEl.value = '';
+    if (titleEl) titleEl.textContent = 'Two-Factor Verification';
+    if (form) form.classList.add('is-hidden');
+    if (totpForm) totpForm.classList.remove('is-hidden');
+    if (totpSubmitBtn) {
+      totpSubmitBtn.disabled = false;
+      totpSubmitBtn.textContent = 'Verify & Sign in';
+    }
+    applyTotpMode(false);
+    stopCountdown();
+    updateCountdownUI();
+    countdownTimer = setInterval(updateCountdownUI, 1000);
+  }
+
+  function returnToStep1() {
+    stopCountdown();
+    challengeToken = '';
+    challengeExpiresAt = 0;
+    useRecovery = false;
+    clearError();
+    if (totpCodeEl) totpCodeEl.value = '';
+    if (totpForm) totpForm.classList.add('is-hidden');
+    if (form) form.classList.remove('is-hidden');
+    if (titleEl) titleEl.textContent = 'Sign in';
+    if (subEl) subEl.textContent = 'Enter operator credentials to continue.';
+    if (passEl) {
+      passEl.value = '';
+      if (userEl && userEl.value.trim()) passEl.focus();
+      else if (userEl) userEl.focus();
+    }
   }
 
   if (themeBtn) {
@@ -293,6 +525,16 @@ body {
     });
   }
 
+  if (totpModeToggle) {
+    totpModeToggle.addEventListener('click', function () {
+      applyTotpMode(!useRecovery);
+    });
+  }
+
+  if (totpBackBtn) {
+    totpBackBtn.addEventListener('click', returnToStep1);
+  }
+
   if (userEl) {
     userEl.focus();
   }
@@ -306,7 +548,7 @@ body {
         showError('Enter both username and password.');
         return;
       }
-      if (errEl) errEl.classList.add('is-hidden');
+      clearError();
       if (btnEl) {
         btnEl.disabled = true;
         btnEl.textContent = 'Signing in...';
@@ -334,6 +576,10 @@ body {
             if (passEl) passEl.value = '';
             return;
           }
+          if (result.body && result.body.requires_2fa && result.body.challenge_token) {
+            enterStep2(result.body.challenge_token, result.body.expires_in_sec);
+            return;
+          }
           window.location.replace(prefix + '/');
         })
         .catch(function () {
@@ -343,6 +589,81 @@ body {
           if (btnEl) {
             btnEl.disabled = false;
             btnEl.textContent = 'Sign in';
+          }
+        });
+    });
+  }
+
+  if (totpForm) {
+    totpForm.addEventListener('submit', function (ev) {
+      ev.preventDefault();
+      if (!challengeToken || !updateCountdownUI()) {
+        return;
+      }
+      var raw = totpCodeEl ? totpCodeEl.value.trim() : '';
+      var code = useRecovery ? raw.toUpperCase() : raw.replace(/\s+/g, '');
+      if (!code) {
+        showError(useRecovery ? 'Enter a recovery code.' : 'Enter the 6-digit authenticator code.');
+        if (totpCodeEl) totpCodeEl.focus();
+        return;
+      }
+      if (!useRecovery && !/^\d{6}$/.test(code)) {
+        showError('Authentication code must be 6 digits.');
+        if (totpCodeEl) totpCodeEl.focus();
+        return;
+      }
+      clearError();
+      if (totpSubmitBtn) {
+        totpSubmitBtn.disabled = true;
+        totpSubmitBtn.textContent = 'Verifying...';
+      }
+
+      fetch(prefix + '/api/login/2fa', {
+        method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json'
+        },
+        body: JSON.stringify({
+          challenge_token: challengeToken,
+          code: code,
+          use_recovery: useRecovery
+        })
+      })
+        .then(function (res) {
+          return res.json().catch(function () { return {}; }).then(function (body) {
+            return { ok: res.ok, status: res.status, body: body };
+          });
+        })
+        .then(function (result) {
+          if (!result.ok) {
+            var msg = (result.body && result.body.error) ? result.body.error : ('Verification failed (HTTP ' + result.status + ')');
+            showError(msg);
+            if (totpCodeEl) totpCodeEl.value = '';
+            var lower = String(msg).toLowerCase();
+            if (lower.indexOf('expired') !== -1 || lower.indexOf('challenge') !== -1) {
+              stopCountdown();
+              if (totpMetaRow) totpMetaRow.classList.add('is-expired');
+              if (totpCountdownEl) totpCountdownEl.textContent = 'Challenge expired';
+              if (totpSubmitBtn) totpSubmitBtn.disabled = true;
+              return;
+            }
+            if (totpCodeEl) totpCodeEl.focus();
+            return;
+          }
+          stopCountdown();
+          window.location.replace(prefix + '/');
+        })
+        .catch(function () {
+          showError('Network error while verifying 2FA code.');
+        })
+        .finally(function () {
+          var isExpired = !challengeToken || Date.now() >= challengeExpiresAt || (totpMetaRow && totpMetaRow.classList.contains('is-expired'));
+          if (totpSubmitBtn) {
+            totpSubmitBtn.disabled = isExpired;
+            totpSubmitBtn.textContent = 'Verify & Sign in';
           }
         });
     });
