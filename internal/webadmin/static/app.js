@@ -1,7 +1,8 @@
 (function () {
   'use strict';
 
-  var RING_CIRC = 289.03;
+  var MINI_RING_CIRC = 81.68;
+  var HIST_MAX = 30;
   var PAGE_LIMIT = 25;
   var POLL_MS = 3000;
   var GiB = 1073741824;
@@ -36,8 +37,25 @@
     auditLogs: [],
     auditFilter: { username: '', q: '' },
     editPendingFirstUse: false,
-    confirmFn: null
+    confirmFn: null,
+    speedMode: 'tunnel',
+    privacyMasked: false,
+    lastSys: null,
+    history: {
+      tunUp: [],
+      tunDown: [],
+      nicTx: [],
+      nicRx: [],
+      cpu: [],
+      ram: [],
+      swap: [],
+      disk: []
+    }
   };
+
+  try {
+    state.privacyMasked = localStorage.getItem('vt-privacy-mask') === '1';
+  } catch (e) {}
 
   function byId(id) { return document.getElementById(id); }
 
@@ -134,6 +152,31 @@
 
   function formatBPS(bps) {
     return formatBytes(bps) + '/s';
+  }
+
+  function formatMiB(mib) {
+    var n = Number(mib || 0);
+    if (!isFinite(n) || n <= 0) return '0 MiB';
+    if (n >= 1024) return (n / 1024).toFixed(1) + ' GiB';
+    return Math.round(n) + ' MiB';
+  }
+
+  function stripScheme(raw) {
+    return String(raw || '').trim().replace(/^[a-z]+:\/\//i, '').replace(/\/+$/, '');
+  }
+
+  function protoPillClass(proto) {
+    var p = String(proto || 'ssh').toLowerCase();
+    if (p.indexOf('vless') === 0) return 'pill pill-mono pill-vless';
+    if (p === 'ssh') return 'pill pill-mono pill-ssh';
+    return 'pill pill-mono';
+  }
+
+  function pushHist(arr, val) {
+    var n = Number(val || 0);
+    if (!isFinite(n) || n < 0) n = 0;
+    arr.push(n);
+    if (arr.length > HIST_MAX) arr.shift();
   }
 
   function formatDuration(sec) {
@@ -267,60 +310,227 @@
     }
   }
 
-  /* 1. OVERVIEW VIEW */
-  function updateRing(arcId, pctId, rawPct, avail) {
+  /* 1. OVERVIEW VIEW — ZERO-SCROLL BENTO & PURE-SVG CHARTS */
+  function updateMiniRing(arcId, pctId, rawPct, avail) {
     var arc = byId(arcId);
     if (!avail) {
       setText(pctId, 'N/A');
-      if (arc) arc.setAttribute('stroke-dashoffset', String(RING_CIRC));
-      return;
+      if (arc) {
+        arc.setAttribute('stroke-dashoffset', String(MINI_RING_CIRC));
+        arc.classList.remove('tone-warn', 'tone-danger');
+      }
+      return 0;
     }
     var pct = Math.max(0, Math.min(100, Number(rawPct || 0)));
-    setText(pctId, pct.toFixed(0) + '%');
+    setText(pctId, (pct < 10 && pct > 0 ? pct.toFixed(1) : pct.toFixed(0)) + '%');
     if (arc) {
-      var offset = RING_CIRC * (1 - pct / 100);
+      var offset = MINI_RING_CIRC * (1 - pct / 100);
       arc.setAttribute('stroke-dashoffset', offset.toFixed(2));
       arc.classList.toggle('tone-warn', pct >= 75 && pct < 90);
       arc.classList.toggle('tone-danger', pct >= 90);
     }
+    return pct;
   }
 
-  function renderListenersBadges(list) {
-    var wrap = byId('ov-listeners-list');
-    clearNode(wrap);
-    if (!wrap) return;
-    if (!list || !list.length) {
-      wrap.appendChild(el('span', 'pill', 'No listeners reported'));
+  function renderSparkline(lineId, areaId, values, width, height, fixedMax, padY) {
+    var lineEl = byId(lineId);
+    var areaEl = byId(areaId);
+    if (!lineEl) return;
+
+    var baseY = height - padY;
+    if (!values || !values.length) {
+      lineEl.setAttribute('d', 'M 0 ' + baseY.toFixed(1) + ' L ' + width + ' ' + baseY.toFixed(1));
+      if (areaEl) areaEl.setAttribute('d', '');
       return;
     }
-    for (var i = 0; i < list.length; i++) {
-      var ln = list[i];
-      var mode = String(ln.mode || 'ws').toUpperCase();
-      var txt = (ln.label ? ln.label + ' · ' : '') + mode + ' ' + (ln.addr || '');
-      if (ln.protocols && ln.protocols.length) {
-        txt += ' [' + ln.protocols.join(',') + ']';
+
+    var pts = values.length === 1 ? [values[0], values[0]] : values;
+    var maxVal = fixedMax > 0 ? fixedMax : 1024;
+    if (fixedMax <= 0) {
+      for (var k = 0; k < pts.length; k++) {
+        if (pts[k] > maxVal) maxVal = pts[k];
       }
-      var cls = 'pill pill-mono ' + (ln.enabled ? 'pill-ok' : '');
-      wrap.appendChild(el('span', cls, txt + (ln.enabled ? '' : ' (off)')));
+      maxVal = maxVal * 1.15;
+    }
+
+    var usableH = Math.max(4, height - padY * 2);
+    var stepX = width / Math.max(1, pts.length - 1);
+    var coords = [];
+    for (var i = 0; i < pts.length; i++) {
+      var clamped = Math.max(0, Math.min(maxVal, pts[i]));
+      var x = i * stepX;
+      var y = padY + usableH * (1 - clamped / maxVal);
+      coords.push({ x: x, y: y });
+    }
+
+    var d = 'M ' + coords[0].x.toFixed(1) + ' ' + coords[0].y.toFixed(1);
+    if (coords.length === 2) {
+      d += ' L ' + coords[1].x.toFixed(1) + ' ' + coords[1].y.toFixed(1);
+    } else {
+      for (var j = 1; j < coords.length - 1; j++) {
+        var mx = (coords[j].x + coords[j + 1].x) / 2;
+        var my = (coords[j].y + coords[j + 1].y) / 2;
+        d += ' Q ' + coords[j].x.toFixed(1) + ' ' + coords[j].y.toFixed(1) + ' ' + mx.toFixed(1) + ' ' + my.toFixed(1);
+      }
+      var last = coords[coords.length - 1];
+      d += ' L ' + last.x.toFixed(1) + ' ' + last.y.toFixed(1);
+    }
+
+    lineEl.setAttribute('d', d);
+    if (fixedMax === 100) {
+      var latest = pts[pts.length - 1];
+      lineEl.classList.toggle('is-warn', latest >= 75 && latest < 90);
+      lineEl.classList.toggle('is-danger', latest >= 90);
+    }
+    if (areaEl) {
+      var lastPt = coords[coords.length - 1];
+      areaEl.setAttribute('d', d + ' L ' + lastPt.x.toFixed(1) + ' ' + height + ' L 0 ' + height + ' Z');
     }
   }
 
-  function renderVLESSBadges(v, ver) {
-    var wrap = byId('ov-vless-badges');
-    clearNode(wrap);
-    if (!wrap) return;
-    wrap.appendChild(el('span', 'pill pill-mono pill-accent', 'Daemon ' + (ver || 'dev')));
-    if (!v || !v.enabled) {
-      wrap.appendChild(el('span', 'pill', 'VLESS disabled'));
+  function renderSpeedCard() {
+    var sys = state.lastSys || {};
+    var h = sys.host || {};
+    var db = sys.db || {};
+    var isNic = state.speedMode === 'nic';
+
+    var segBtns = document.querySelectorAll('[data-speed-mode]');
+    for (var i = 0; i < segBtns.length; i++) {
+      segBtns[i].classList.toggle('is-active', segBtns[i].getAttribute('data-speed-mode') === state.speedMode);
+    }
+
+    if (isNic) {
+      setText('ov-speed-up', h.net_available ? formatBPS(h.net_tx_bps) : 'N/A');
+      setText('ov-speed-down', h.net_available ? formatBPS(h.net_rx_bps) : 'N/A');
+      setText('ov-sent-lbl', 'Sent (Host NIC TX)');
+      setText('ov-recv-lbl', 'Received (Host NIC RX)');
+      setText('ov-sent-val', h.net_available ? formatBytes(h.net_tx_bytes) : 'N/A');
+      setText('ov-recv-val', h.net_available ? formatBytes(h.net_rx_bytes) : 'N/A');
+      renderSparkline('spark-up-line', 'spark-up-area', state.history.nicTx, 220, 96, 0, 5);
+      renderSparkline('spark-down-line', 'spark-down-area', state.history.nicRx, 220, 96, 0, 5);
+    } else {
+      setText('ov-speed-up', formatBPS(sys.live_up_bps));
+      setText('ov-speed-down', formatBPS(sys.live_down_bps));
+      setText('ov-sent-lbl', 'Sent (Persisted)');
+      setText('ov-recv-lbl', 'Received (Persisted)');
+      setText('ov-sent-val', formatBytes(db.total_up_bytes));
+      setText('ov-recv-val', formatBytes(db.total_down_bytes));
+      renderSparkline('spark-up-line', 'spark-up-area', state.history.tunUp, 220, 96, 0, 5);
+      renderSparkline('spark-down-line', 'spark-down-area', state.history.tunDown, 220, 96, 0, 5);
+    }
+  }
+
+  function renderEndpointsCard() {
+    var sys = state.lastSys || {};
+    var h = sys.host || {};
+    var masked = state.privacyMasked;
+    var eyeBtn = byId('privacy-mask-btn');
+    if (eyeBtn) eyeBtn.classList.toggle('is-masked', masked);
+
+    var pubHost = sys.public_host ? String(sys.public_host).trim() : '';
+    var ipv4 = h.host_ipv4 ? String(h.host_ipv4).trim() : '';
+    var portalDisplay = '';
+    if (sys.portal_url) {
+      portalDisplay = stripScheme(sys.portal_url);
+    } else if (sys.portal_enabled && pubHost) {
+      portalDisplay = pubHost;
+    }
+
+    setText('ov-ep-public-host', pubHost ? (masked ? '•••••' : pubHost) : 'Not configured');
+    setText('ov-ep-ipv4', ipv4 ? (masked ? '•••••' : ipv4) : 'Unavailable');
+    if (!sys.portal_enabled && !portalDisplay) {
+      setText('ov-ep-portal', 'Disabled');
+    } else if (!portalDisplay) {
+      setText('ov-ep-portal', 'Enabled (local)');
+    } else {
+      setText('ov-ep-portal', masked ? '•••••' : portalDisplay);
+    }
+  }
+
+  function renderConcurrency(sys) {
+    var dev = Number(sys.active_devices || 0);
+    var tcp = Number(sys.active_tcp_conns || 0);
+    var udp = Number(sys.active_udp_streams || 0);
+    setText('ov-active-devices', dev + (dev === 1 ? ' Device' : ' Devices'));
+    setText('ov-active-tcp', tcp);
+    setText('ov-active-udp', udp);
+
+    var tcpBar = byId('conc-tcp-bar');
+    var udpBar = byId('conc-udp-bar');
+    var total = tcp + udp;
+    if (total <= 0) {
+      if (tcpBar) { tcpBar.setAttribute('x', '0'); tcpBar.setAttribute('width', '0'); }
+      if (udpBar) { udpBar.setAttribute('x', '0'); udpBar.setAttribute('width', '0'); }
       return;
     }
-    wrap.appendChild(el('span', 'pill pill-ok', 'VLESS enabled'));
-    wrap.appendChild(el('span', 'pill pill-mono', 'ws_path=' + (v.ws_path || '/vless')));
-    if (v.allow_ws_tls) wrap.appendChild(el('span', 'pill pill-ok', 'WS+TLS'));
-    if (v.allow_tcp_tls) wrap.appendChild(el('span', 'pill pill-ok', 'TCP+TLS'));
-    if (v.allow_ws_plain) wrap.appendChild(el('span', 'pill pill-warn', 'WS-Plain'));
-    if (v.udp_enabled) wrap.appendChild(el('span', 'pill pill-accent', 'UDP Mux'));
-    if (v.max_streams_per_user) wrap.appendChild(el('span', 'pill pill-mono', 'max_streams=' + v.max_streams_per_user));
+    var tcpPct = (tcp / total) * 100;
+    var udpPct = Math.max(0, 100 - tcpPct);
+    if (tcpBar) {
+      tcpBar.setAttribute('x', '0');
+      tcpBar.setAttribute('width', tcpPct.toFixed(2));
+    }
+    if (udpBar) {
+      udpBar.setAttribute('x', tcpPct.toFixed(2));
+      udpBar.setAttribute('width', udpPct.toFixed(2));
+    }
+  }
+
+  function listenerAllowsSSH(ln) {
+    if (!ln || !ln.enabled) return false;
+    var protos = ln.protocols || [];
+    if (!protos.length) return true;
+    for (var i = 0; i < protos.length; i++) {
+      if (String(protos[i]).toLowerCase() === 'ssh') return true;
+    }
+    return false;
+  }
+
+  function renderServicesStrip(sys) {
+    var grid = byId('ov-services-grid');
+    clearNode(grid);
+    if (!grid) return;
+
+    var listeners = sys.listeners || [];
+    var vless = sys.vless || {};
+    var hasSSHWS = false;
+    var hasSSHWSS = false;
+    var hasEnabledWSS = false;
+
+    for (var i = 0; i < listeners.length; i++) {
+      var ln = listeners[i];
+      if (!ln || !ln.enabled) continue;
+      var mode = String(ln.mode || '').toLowerCase();
+      if (mode === 'ws' && listenerAllowsSSH(ln)) hasSSHWS = true;
+      if (mode === 'wss') {
+        hasEnabledWSS = true;
+        if (listenerAllowsSSH(ln)) hasSSHWSS = true;
+      }
+    }
+
+    var tlsOK = listeners.length === 0 || hasEnabledWSS;
+    var services = [
+      { name: 'SSH-WS (:80)', on: hasSSHWS },
+      { name: 'SSH-WSS (:443)', on: hasSSHWSS },
+      { name: 'VLESS TCP+TLS', on: Boolean(vless.enabled && vless.allow_tcp_tls && tlsOK) },
+      { name: 'VLESS WS+TLS', on: Boolean(vless.enabled && vless.allow_ws_tls && tlsOK) },
+      { name: 'UDP Mux / UDPGW', on: Boolean((vless.enabled && vless.udp_enabled) || hasSSHWS || hasSSHWSS) },
+      { name: 'Sub Portal', on: Boolean(sys.portal_enabled) }
+    ];
+
+    var activeCount = 0;
+    for (var j = 0; j < services.length; j++) {
+      var svc = services[j];
+      if (svc.on) activeCount++;
+      var tile = el('div', 'svc-tile' + (svc.on ? ' is-on' : ''));
+      var left = el('div', 'svc-left');
+      left.appendChild(el('span', 'svc-dot'));
+      left.appendChild(el('span', 'svc-name', svc.name));
+      tile.appendChild(left);
+      tile.appendChild(el('span', 'svc-state', svc.on ? 'RUNNING' : 'OFF'));
+      grid.appendChild(tile);
+    }
+
+    setText('ov-services-count', activeCount + ' / ' + services.length);
   }
 
   function loadOverview() {
@@ -328,51 +538,102 @@
     apiFetch('/api/v1/system')
       .then(function (sys) {
         if (dot) dot.classList.remove('is-err');
+        state.lastSys = sys;
         var h = sys.host || {};
         var db = sys.db || {};
-        setText('sidebar-version', sys.version ? ('v' + String(sys.version).replace(/^v/, '')) : 'Operator Console');
-        setText('overview-uptime-pill', 'Uptime ' + formatDuration(sys.uptime_sec));
-        var hostMeta = (h.hostname || 'host') + ' · ' + (h.os || 'linux') + '/' + (h.arch || 'amd64');
-        if (h.uptime) hostMeta += ' · Host up ' + h.uptime;
-        setText('overview-host-meta', hostMeta);
+        var v = sys.vless || {};
+        var verLabel = sys.version ? ('v' + String(sys.version).replace(/^v/, '')) : 'dev';
 
-        updateRing('gauge-cpu-arc', 'gauge-cpu-pct', h.cpu_percent, h.cpu_available !== false);
-        setText('gauge-cpu-sub', (h.cpus || 1) + ((h.cpus || 1) === 1 ? ' vCPU core' : ' vCPU cores'));
+        setText('topbar-version', verLabel);
+        setText('ov-hostname', h.hostname || 'localhost');
+        setText('ov-os-arch', (h.os || 'linux') + ' · ' + (h.arch || 'amd64'));
+        setText('ov-daemon-uptime', formatDuration(sys.uptime_sec));
+        setText('ov-host-uptime', h.uptime || '—');
+        setText('ov-cpu-model', h.cpu_model || ((h.arch || 'cpu') + ' (' + (h.cpus || 1) + 'c)'));
+        setText('ov-ram-summary', h.ram_available ? (formatMiB(h.ram_used_mib) + ' / ' + formatMiB(h.ram_total_mib)) : 'Unavailable');
+        setText('ov-kernel', h.kernel || h.os || '—');
+        setText('ov-go-runtime', Number(h.go_heap_alloc_mib || 0).toFixed(1) + ' MiB · ' + (h.go_goroutines || 0) + ' gr');
 
-        updateRing('gauge-ram-arc', 'gauge-ram-pct', h.ram_used_pct, Boolean(h.ram_available));
-        setText('gauge-ram-sub', h.ram_available ? (Math.round(h.ram_used_mib) + ' / ' + Math.round(h.ram_total_mib) + ' MiB') : 'Unavailable');
+        setText('ov-core-version', 'VexTunnel ' + verLabel);
+        setText('ov-ws-path', 'ws_path ' + (v.ws_path || '/vless'));
+        setText('ov-max-streams', 'max_streams ' + (v.max_streams_per_user || 0));
 
-        updateRing('gauge-disk-arc', 'gauge-disk-pct', h.disk_used_pct, Boolean(h.disk_available));
-        setText('gauge-disk-sub', h.disk_available ? (Number(h.disk_used_gib || 0).toFixed(1) + ' / ' + Number(h.disk_total_gib || 0).toFixed(1) + ' GiB') : 'Unavailable');
+        // Update continuous rolling histories for BOTH Tunnel and Host NIC + System metrics
+        pushHist(state.history.tunUp, sys.live_up_bps);
+        pushHist(state.history.tunDown, sys.live_down_bps);
+        pushHist(state.history.nicTx, h.net_available ? h.net_tx_bps : 0);
+        pushHist(state.history.nicRx, h.net_available ? h.net_rx_bps : 0);
 
-        setText('ov-tun-up', formatBPS(sys.live_up_bps));
-        setText('ov-tun-dn', formatBPS(sys.live_down_bps));
-        setText('ov-total-persisted', 'Persisted total: ' + formatBytes(db.total_used_bytes));
+        var cpuPct = updateMiniRing('ring-cpu-arc', 'ss-cpu-pct', h.cpu_percent, h.cpu_available !== false);
+        setText('ss-cpu-sub', (h.cpus || 1) + ((h.cpus || 1) === 1 ? ' Core' : ' Cores'));
+        pushHist(state.history.cpu, cpuPct);
+        renderSparkline('spark-cpu-line', 'spark-cpu-area', state.history.cpu, 240, 22, 100, 2);
 
-        setText('ov-nic-tx', h.net_available ? formatBPS(h.net_tx_bps) : 'N/A');
-        setText('ov-nic-rx', h.net_available ? formatBPS(h.net_rx_bps) : 'N/A');
-        setText('ov-nic-totals', h.net_available ? ('TX ' + formatBytes(h.net_tx_bytes) + ' · RX ' + formatBytes(h.net_rx_bytes)) : 'Host NIC counters unavailable');
+        var ramPct = updateMiniRing('ring-ram-arc', 'ss-ram-pct', h.ram_used_pct, Boolean(h.ram_available));
+        setText('ss-ram-sub', h.ram_available ? (formatMiB(h.ram_used_mib) + ' / ' + formatMiB(h.ram_total_mib)) : 'Unavailable');
+        pushHist(state.history.ram, ramPct);
+        renderSparkline('spark-ram-line', 'spark-ram-area', state.history.ram, 240, 22, 100, 2);
 
-        setText('ov-active-devices', sys.active_devices || 0);
-        setText('ov-active-tcp', sys.active_tcp_conns || 0);
-        setText('ov-active-udp', sys.active_udp_streams || 0);
-        setText('ov-go-runtime', 'Go heap ' + Number(h.go_heap_alloc_mib || 0).toFixed(1) + ' MiB · ' + (h.go_goroutines || 0) + ' goroutines');
+        var swapTotal = Number(h.swap_total_bytes || 0);
+        var swapUsed = Number(h.swap_used_bytes || 0);
+        var swapRawPct = swapTotal > 0 ? (swapUsed / swapTotal) * 100 : 0;
+        var swapPct = updateMiniRing('ring-swap-arc', 'ss-swap-pct', swapRawPct, true);
+        setText('ss-swap-sub', swapTotal > 0 ? (formatBytes(swapUsed) + ' / ' + formatBytes(swapTotal)) : '0 B / 0 B (Off)');
+        pushHist(state.history.swap, swapPct);
+        renderSparkline('spark-swap-line', 'spark-swap-area', state.history.swap, 240, 22, 100, 2);
 
+        var diskPct = updateMiniRing('ring-disk-arc', 'ss-disk-pct', h.disk_used_pct, Boolean(h.disk_available));
+        setText('ss-disk-sub', h.disk_available ? (Number(h.disk_used_gib || 0).toFixed(1) + ' / ' + Number(h.disk_total_gib || 0).toFixed(1) + ' GiB') : 'Unavailable');
+        pushHist(state.history.disk, diskPct);
+        renderSparkline('spark-disk-line', 'spark-disk-area', state.history.disk, 240, 22, 100, 2);
+
+        renderSpeedCard();
+        renderConcurrency(sys);
+        renderEndpointsCard();
+        renderServicesStrip(sys);
+
+        setText('ov-persisted-total', 'Persisted: ' + formatBytes(db.total_used_bytes));
         setText('hc-total', db.total_users || 0);
         setText('hc-active', db.active_users || 0);
         setText('hc-depleting', db.depleting_users || 0);
-        setText('hc-exhausted', db.exhausted_users || 0);
-        setText('hc-expired', db.expired_users || 0);
-        setText('hc-locked', db.locked_users || 0);
+        var expN = Number(db.expired_users || 0);
+        var exhN = Number(db.exhausted_users || 0);
+        var lckN = Number(db.locked_users || 0);
+        setText('hc-issues', expN + exhN + lckN);
+        setText('hc-issues-meta', expN + ' exp · ' + exhN + ' exh · ' + lckN + ' lck');
+        var issuesTile = byId('hc-issues-tile');
+        if (issuesTile) {
+          var jumpTarget = 'expired';
+          if (expN === 0 && lckN > 0) jumpTarget = 'locked';
+          else if (expN === 0 && exhN > 0) jumpTarget = 'exhausted';
+          issuesTile.setAttribute('data-jump-status', jumpTarget);
+        }
+
         setText('nav-users-count', db.total_users || 0);
         setText('nav-sessions-count', sys.active_sessions || 0);
-
-        renderListenersBadges(sys.listeners || []);
-        renderVLESSBadges(sys.vless, sys.version);
       })
       .catch(function () {
         if (dot) dot.classList.add('is-err');
       });
+  }
+
+  function createSQLiteBackup(btn) {
+    if (btn) btn.disabled = true;
+    apiFetch('/api/v1/backup', { method: 'POST', body: {} })
+      .then(function (res) {
+        showToast('SQLite backup created: ' + (res.file || 'ok'), false);
+        if (state.view === 'logs' && state.logTab === 'audit') loadAuditLogs();
+      })
+      .catch(function (err) { showToast('Backup failed: ' + err.message, true); })
+      .finally(function () { if (btn) btn.disabled = false; });
+  }
+
+  function refreshActiveView() {
+    if (state.view === 'overview') loadOverview();
+    else if (state.view === 'users') { loadGroups(); loadUsers(); }
+    else if (state.view === 'sessions') loadLiveSessions();
+    else if (state.view === 'logs') loadActiveLogsTab();
+    else if (state.view === 'settings') { loadPortalBranding(); loadAdminSessions(); }
   }
 
   /* 2. USERS VIEW */
@@ -517,7 +778,7 @@
       var pWrap = el('div', 'badge-wrap');
       var protos = u.protocols || ['ssh'];
       for (var p = 0; p < protos.length; p++) {
-        pWrap.appendChild(el('span', 'pill pill-mono', String(protos[p]).toUpperCase().replace('_', '-')));
+        pWrap.appendChild(el('span', protoPillClass(protos[p]), String(protos[p]).toUpperCase().replace('_', '-')));
       }
       tdProtos.appendChild(pWrap);
       tr.appendChild(tdProtos);
@@ -1040,7 +1301,7 @@
       tr.appendChild(el('td', 'mono-num', row.username));
       tr.appendChild(el('td', 'mono-num', row.client_ip || '—'));
       var tdP = el('td');
-      tdP.appendChild(el('span', 'pill pill-mono pill-accent', String(row.proto || 'ssh').toUpperCase().replace('_', '-')));
+      tdP.appendChild(el('span', protoPillClass(row.proto), String(row.proto || 'ssh').toUpperCase().replace('_', '-')));
       tr.appendChild(tdP);
       tr.appendChild(el('td', 'mono-num', '↑' + formatBytes(row.up_bytes) + ' · ↓' + formatBytes(row.down_bytes)));
       var connMs = new Date(row.connected_at).getTime();
@@ -1247,10 +1508,20 @@
   function bindEvents() {
     setText('admin-username-label', state.username);
 
-    byId('theme-toggle-desktop').addEventListener('click', toggleTheme);
-    byId('theme-toggle-mobile').addEventListener('click', toggleTheme);
+    byId('theme-toggle-btn').addEventListener('click', toggleTheme);
+    byId('topbar-refresh-btn').addEventListener('click', refreshActiveView);
     byId('logout-btn').addEventListener('click', doLogout);
-    byId('logout-btn-mobile').addEventListener('click', doLogout);
+
+    byId('privacy-mask-btn').addEventListener('click', function () {
+      state.privacyMasked = !state.privacyMasked;
+      try { localStorage.setItem('vt-privacy-mask', state.privacyMasked ? '1' : '0'); } catch (e) {}
+      renderEndpointsCard();
+    });
+
+    byId('ov-act-new-user').addEventListener('click', openCreateUserModal);
+    byId('ov-act-logs').addEventListener('click', function () { switchView('logs'); });
+    byId('ov-act-backup').addEventListener('click', function () { createSQLiteBackup(this); });
+    byId('ov-act-settings').addEventListener('click', function () { switchView('settings'); });
 
     document.addEventListener('visibilitychange', restartPoller);
 
@@ -1261,6 +1532,13 @@
     document.addEventListener('click', function (ev) {
       var t = ev.target;
       if (!t || !t.closest) return;
+
+      var speedBtn = t.closest('[data-speed-mode]');
+      if (speedBtn) {
+        state.speedMode = speedBtn.getAttribute('data-speed-mode') === 'nic' ? 'nic' : 'tunnel';
+        renderSpeedCard();
+        return;
+      }
 
       var navBtn = t.closest('[data-nav]');
       if (navBtn) {
@@ -1395,7 +1673,6 @@
       }
     });
 
-    byId('overview-refresh-btn').addEventListener('click', loadOverview);
     byId('users-refresh-btn').addEventListener('click', function () { loadGroups(); loadUsers(); });
     byId('open-create-user-btn').addEventListener('click', openCreateUserModal);
     byId('cu-proto-ssh').addEventListener('change', syncCreatePasswordVisibility);
@@ -1461,15 +1738,7 @@
     });
 
     byId('create-backup-btn').addEventListener('click', function () {
-      var btn = this;
-      btn.disabled = true;
-      apiFetch('/api/v1/backup', { method: 'POST', body: {} })
-        .then(function (res) {
-          showToast('SQLite backup created: ' + (res.file || 'ok'), false);
-          if (state.logTab === 'audit') loadAuditLogs();
-        })
-        .catch(function (err) { showToast('Backup failed: ' + err.message, true); })
-        .finally(function () { btn.disabled = false; });
+      createSQLiteBackup(this);
     });
 
     byId('password-form').addEventListener('submit', function (ev) {

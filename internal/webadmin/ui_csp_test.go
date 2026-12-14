@@ -81,9 +81,20 @@ func TestStaticAssetsZeroCDNAndZeroUnsafeDOM(t *testing.T) {
 		}
 		content := string(raw)
 		cleaned := strings.ReplaceAll(content, "http://www.w3.org/2000/svg", "")
-		for _, forbidden := range []string{"https://", "http://", "fonts.googleapis", "cdn.", ".innerHTML", "outerHTML", ".style."} {
+		for _, forbidden := range []string{"https://", "http://", "fonts.googleapis", "cdn.", ".innerHTML", "outerHTML", "insertAdjacentHTML", ".style."} {
 			if strings.Contains(cleaned, forbidden) {
 				t.Fatalf("%s contains forbidden token %q", name, forbidden)
+			}
+		}
+		if strings.HasSuffix(name, ".html") {
+			tagsOnly := regexp.MustCompile(`(?is)<script\b[^>]*>.*?</script>|<style\b[^>]*>.*?</style>`).ReplaceAllString(content, "")
+			for _, tag := range htmlOpenTagRe.FindAllString(tagsOnly, -1) {
+				if inlineStyleAttrRe.MatchString(tag) {
+					t.Fatalf("%s contains forbidden inline style attribute: %s", name, tag)
+				}
+				if inlineEventAttrRe.MatchString(tag) {
+					t.Fatalf("%s contains forbidden inline event attribute: %s", name, tag)
+				}
 			}
 		}
 	}
@@ -201,6 +212,15 @@ func TestAuthenticatedSPAAndConstantBasePathRedirect(t *testing.T) {
 	}
 
 	for _, requiredID := range []string{
+		`class="topbar"`,
+		`id="topbar-refresh-btn"`,
+		`id="privacy-mask-btn"`,
+		`id="ov-services-grid"`,
+		`id="conc-tcp-bar"`,
+		`data-speed-mode="tunnel"`,
+		`data-speed-mode="nic"`,
+		`#0B0E11`,
+		`#12161B`,
 		`id="view-overview"`,
 		`id="view-users"`,
 		`id="view-sessions"`,
@@ -211,5 +231,8 @@ func TestAuthenticatedSPAAndConstantBasePathRedirect(t *testing.T) {
 		if !strings.Contains(appHTML, requiredID) {
 			t.Fatalf("authenticated SPA missing %s", requiredID)
 		}
+	}
+	if strings.Contains(appHTML, `<aside class="sidebar"`) {
+		t.Fatalf("authenticated SPA still contains legacy left sidebar")
 	}
 }

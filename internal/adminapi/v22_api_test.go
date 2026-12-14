@@ -125,6 +125,18 @@ func TestV22AdminAPISystemFilterRotateAndSessionKick(t *testing.T) {
 	if sys.ActiveDevices != 1 || sys.ActiveTCPConns != 2 || !sys.VLESS.Enabled || sys.DB.TotalUsers != 2 {
 		t.Fatalf("unexpected /v1/system payload: %+v", sys)
 	}
+	if sys.Host.Kernel == "" || sys.Host.CPUModel == "" || sys.PublicHost != "vpn.example.com" || !sys.PortalEnabled || sys.PortalURL != "https://sub.example.com" {
+		t.Fatalf("unexpected /v1/system host/portal metadata: host=%+v pub=%q portal=%v url=%q",
+			sys.Host, sys.PublicHost, sys.PortalEnabled, sys.PortalURL)
+	}
+	// Sanitizer must strip any accidental /sub/<token> path from portal_url.
+	pub, pURL := resolveSystemPortalMeta(config.PortalConfig{
+		Enabled:       true,
+		PublicBaseURL: "https://sub.example.com/sub/secret-token?x=1",
+	})
+	if pub != "sub.example.com" || pURL != "https://sub.example.com" || strings.Contains(pURL, "secret-token") {
+		t.Fatalf("resolveSystemPortalMeta leaked token or wrong host: (%q, %q)", pub, pURL)
+	}
 
 	// Filtered list by protocol=vless and group=vip.
 	page, err := cli.ListUsersFiltered(ctx, UserListOptions{

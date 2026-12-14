@@ -2,6 +2,7 @@ package telemetry
 
 import (
 	"math"
+	"net"
 	"testing"
 	"time"
 )
@@ -125,5 +126,79 @@ func TestMemUptimeOSAndCollectorDelta(t *testing.T) {
 	}
 	if !s2.NetAvailable || s2.NetRxBPS != 5000 || s2.NetTxBPS != 10000 {
 		t.Fatalf("second snapshot Net BPS = (%d, %d), want (5000, 10000)", s2.NetRxBPS, s2.NetTxBPS)
+	}
+}
+
+func TestHostMetadataParsersAndIPSelection(t *testing.T) {
+	t.Parallel()
+
+	if got := ParseKernelRelease("6.8.0-1015-oracle\n"); got != "6.8.0-1015-oracle" {
+		t.Fatalf("ParseKernelRelease = %q", got)
+	}
+
+	swapUsed, swapTotal, ok := ParseSwapInfo("MemTotal: 4096 kB\nSwapTotal: 2097152 kB\nSwapFree: 1572864 kB\n")
+	if !ok || swapTotal != 2097152*1024 || swapUsed != 524288*1024 {
+		t.Fatalf("ParseSwapInfo = (%d, %d, %v)", swapUsed, swapTotal, ok)
+	}
+	if u0, t0, ok0 := ParseSwapInfo("SwapTotal: 0 kB\nSwapFree: 0 kB\n"); !ok0 || u0 != 0 || t0 != 0 {
+		t.Fatalf("ParseSwapInfo zero = (%d, %d, %v)", u0, t0, ok0)
+	}
+
+	x86CPU := "processor\t: 0\nmodel name\t: AMD   EPYC 7763 64-Core Processor\n"
+	if got := ParseCPUModel(x86CPU, "amd64", 4); got != "AMD EPYC 7763 64-Core Processor" {
+		t.Fatalf("ParseCPUModel x86 = %q", got)
+	}
+
+	armCPU := "processor\t: 0\nCPU implementer\t: 0x41\nCPU architecture: 8\nCPU part\t: 0xd0c\n"
+	if got := ParseCPUModel(armCPU, "arm64", 4); got != "ARM Neoverse-N1" {
+		t.Fatalf("ParseCPUModel arm64 = %q, want ARM Neoverse-N1", got)
+	}
+	if got := ParseCPUModel("", "arm64", 2); got != "arm64 (2 cores)" {
+		t.Fatalf("ParseCPUModel fallback = %q", got)
+	}
+
+	addrs := []net.Addr{
+		&net.IPNet{IP: net.ParseIP("127.0.0.1"), Mask: net.CIDRMask(8, 32)},
+		&net.IPNet{IP: net.ParseIP("169.254.1.2"), Mask: net.CIDRMask(16, 32)},
+		&net.IPNet{IP: net.ParseIP("10.0.0.5"), Mask: net.CIDRMask(24, 32)},
+		&net.IPNet{IP: net.ParseIP("198.51.100.22"), Mask: net.CIDRMask(24, 32)},
+		&net.IPNet{IP: net.ParseIP("fe80::1"), Mask: net.CIDRMask(64, 128)},
+		&net.IPNet{IP: net.ParseIP("2001:db8::42"), Mask: net.CIDRMask(64, 128)},
+	}
+	v4, v6 := SelectHostIPs(addrs)
+	if v4 != "198.51.100.22" || v6 != "2001:db8::42" {
+		t.Fatalf("SelectHostIPs = (%q, %q), want (198.51.100.22, 2001:db8::42)", v4, v6)
+	}
+
+	// Private-only host falls back to RFC1918 unicast.
+	privV4, _ := SelectHostIPs([]net.Addr{
+		&net.IPNet{IP: net.ParseIP("127.0.0.1"), Mask: net.CIDRMask(8, 32)},
+		&net.IPNet{IP: net.ParseIP("10.0.0.9"), Mask: net.CIDRMask(24, 32)},
+	})
+	if privV4 != "10.0.0.9" {
+		t.Fatalf("SelectHostIPs private fallback = %q, want 10.0.0.9", privV4)
+	}
+
+	// Collector propagates extended metadata cleanly.
+	c := &Collector{
+		now: func() time.Time { return time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC) },
+		sampleFn: func() platformSample {
+			return platformSample{
+				osName:         "Ubuntu 24.04",
+				arch:           "arm64",
+				kernel:         "6.8.0-1015-oracle",
+				cpuModel:       "ARM Neoverse-N1",
+				swapTotalBytes: 2 << 30,
+				swapUsedBytes:  256 << 20,
+				hostIPv4:       "198.51.100.22",
+				hostIPv6:       "2001:db8::42",
+			}
+		},
+	}
+	snap := c.Collect()
+	if snap.Kernel != "6.8.0-1015-oracle" || snap.CPUModel != "ARM Neoverse-N1" ||
+		snap.SwapTotalBytes != (2<<30) || snap.SwapUsedBytes != (256<<20) ||
+		snap.HostIPv4 != "198.51.100.22" || snap.HostIPv6 != "2001:db8::42" {
+		t.Fatalf("Collector extended metadata mismatch: %+v", snap)
 	}
 }

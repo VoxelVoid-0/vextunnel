@@ -15,60 +15,62 @@
 </script>
 <style nonce="{{.Nonce}}">
 :root {
-  --bg: #0b0e14;
-  --surface: #131722;
-  --surface-well: #0d111a;
-  --surface-hover: #1a2030;
-  --border: #1f2636;
-  --border-strong: #2c364d;
-  --ink: #eef2f7;
-  --ink-secondary: #cbd5e1;
-  --muted: #8b98ad;
-  --accent: #06b6d4;
-  --accent-bright: #22d3ee;
-  --accent-soft: rgba(6, 182, 212, 0.14);
-  --accent-border: rgba(34, 211, 238, 0.32);
-  --ok: #10b981;
-  --ok-soft: rgba(16, 185, 129, 0.14);
-  --ok-border: rgba(16, 185, 129, 0.35);
-  --warn: #f59e0b;
-  --warn-soft: rgba(245, 158, 11, 0.14);
-  --warn-border: rgba(245, 158, 11, 0.35);
-  --danger: #f43f5e;
-  --danger-soft: rgba(244, 63, 94, 0.14);
-  --danger-border: rgba(244, 63, 94, 0.35);
-  --ring-track: #1b2232;
-  --shadow-card: 0 12px 32px rgba(0, 0, 0, 0.28);
-  --shadow-toast: 0 10px 28px rgba(0, 0, 0, 0.45);
+  --bg: #0B0E11;
+  --surface: #12161B;
+  --surface-well: #1A1F26;
+  --surface-hover: #212730;
+  --border: rgba(255, 255, 255, 0.07);
+  --border-strong: rgba(255, 255, 255, 0.13);
+  --ink: #F8FAFC;
+  --ink-secondary: #94A3B8;
+  --muted: #64748B;
+  --accent: #06B6D4;
+  --accent-bright: #22D3EE;
+  --accent-soft: rgba(6, 182, 212, 0.12);
+  --accent-border: rgba(34, 211, 238, 0.28);
+  --ok: #34D399;
+  --ok-soft: rgba(16, 185, 129, 0.12);
+  --ok-border: rgba(16, 185, 129, 0.30);
+  --warn: #F59E0B;
+  --warn-soft: rgba(245, 158, 11, 0.12);
+  --warn-border: rgba(245, 158, 11, 0.32);
+  --danger: #F43F5E;
+  --danger-soft: rgba(244, 63, 94, 0.12);
+  --danger-border: rgba(244, 63, 94, 0.32);
+  --ring-track: rgba(255, 255, 255, 0.08);
+  --scrollbar-thumb: rgba(148, 163, 184, 0.24);
+  --shadow-card: 0 2px 6px rgba(0, 0, 0, 0.36);
+  --shadow-toast: 0 12px 30px rgba(0, 0, 0, 0.55);
   --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
 [data-theme="light"] {
-  --bg: #f3f6fb;
-  --surface: #ffffff;
-  --surface-well: #f8fafc;
-  --surface-hover: #eef2f7;
-  --border: #dfe6f0;
-  --border-strong: #cbd5e1;
-  --ink: #0f172a;
-  --ink-secondary: #334155;
-  --muted: #64748b;
-  --accent: #0891b2;
-  --accent-bright: #06b6d4;
-  --accent-soft: rgba(8, 145, 178, 0.11);
-  --accent-border: rgba(8, 145, 178, 0.28);
+  --bg: #F8FAFC;
+  --surface: #FFFFFF;
+  --surface-well: #F1F5F9;
+  --surface-hover: #E2E8F0;
+  --border: #E2E8F0;
+  --border-strong: #CBD5E1;
+  --ink: #0F172A;
+  --ink-secondary: #475569;
+  --muted: #64748B;
+  --accent: #0284C7;
+  --accent-bright: #0284C7;
+  --accent-soft: rgba(2, 132, 199, 0.10);
+  --accent-border: rgba(2, 132, 199, 0.28);
   --ok: #059669;
-  --ok-soft: rgba(5, 150, 105, 0.11);
-  --ok-border: rgba(5, 150, 105, 0.32);
-  --warn: #d97706;
-  --warn-soft: rgba(217, 119, 6, 0.11);
-  --warn-border: rgba(217, 119, 6, 0.32);
-  --danger: #e11d48;
-  --danger-soft: rgba(225, 29, 72, 0.11);
-  --danger-border: rgba(225, 29, 72, 0.32);
-  --ring-track: #e2e8f0;
-  --shadow-card: 0 8px 24px rgba(15, 23, 42, 0.06);
+  --ok-soft: rgba(5, 150, 105, 0.10);
+  --ok-border: rgba(5, 150, 105, 0.28);
+  --warn: #D97706;
+  --warn-soft: rgba(217, 119, 6, 0.10);
+  --warn-border: rgba(217, 119, 6, 0.30);
+  --danger: #E11D48;
+  --danger-soft: rgba(225, 29, 72, 0.10);
+  --danger-border: rgba(225, 29, 72, 0.28);
+  --ring-track: #E2E8F0;
+  --scrollbar-thumb: rgba(100, 116, 139, 0.32);
+  --shadow-card: 0 2px 8px rgba(15, 23, 42, 0.05);
   --shadow-toast: 0 10px 26px rgba(15, 23, 42, 0.14);
 }
 
@@ -78,7 +80,16 @@
 
 html {
   -webkit-text-size-adjust: 100%;
+  color-scheme: dark;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) transparent;
 }
+html[data-theme="light"] {
+  color-scheme: light;
+}
+*::-webkit-scrollbar { width: 7px; height: 7px; }
+*::-webkit-scrollbar-track { background: transparent; }
+*::-webkit-scrollbar-thumb { background: var(--scrollbar-thumb); border-radius: 999px; }
 
 body {
   margin: 0;
@@ -158,6 +169,7 @@ body {
 
 .acct-handle {
   font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
   color: var(--ink-secondary);
   font-weight: 500;
 }
@@ -679,6 +691,7 @@ body {
 
 .detail-val {
   font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
   font-size: 0.875rem;
   font-weight: 600;
   color: var(--ink);
@@ -831,6 +844,7 @@ body {
   background: var(--surface);
   border: 1px solid var(--border);
   font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
   font-size: 0.76rem;
   line-height: 1.45;
   color: var(--ink-secondary);

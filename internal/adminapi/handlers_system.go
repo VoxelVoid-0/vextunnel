@@ -1,9 +1,13 @@
 package adminapi
 
 import (
+	"fmt"
 	"net/http"
+	"net/url"
+	"strings"
 	"time"
 
+	"github.com/VoxelVoid-0/vextunnel/internal/config"
 	"github.com/VoxelVoid-0/vextunnel/internal/store"
 	"github.com/VoxelVoid-0/vextunnel/internal/telemetry"
 )
@@ -40,6 +44,9 @@ type SystemResponse struct {
 	ActiveUDPStreams int64                    `json:"active_udp_streams"`
 	LiveUpBPS        int64                    `json:"live_up_bps"`
 	LiveDownBPS      int64                    `json:"live_down_bps"`
+	PublicHost       string                   `json:"public_host"`
+	PortalEnabled    bool                     `json:"portal_enabled"`
+	PortalURL        string                   `json:"portal_url"`
 	Listeners        []ListenerRuntimeSummary `json:"listeners"`
 	VLESS            VLESSRuntimeSummary      `json:"vless"`
 	DB               store.DBStats            `json:"db"`
@@ -101,6 +108,8 @@ func (s *Server) handleSystem(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
+	publicHost, portalURL := resolveSystemPortalMeta(s.opts.Portal)
+
 	writeJSON(w, http.StatusOK, SystemResponse{
 		Status:           "ok",
 		Version:          s.opts.Version,
@@ -112,6 +121,9 @@ func (s *Server) handleSystem(w http.ResponseWriter, r *http.Request) {
 		ActiveUDPStreams: activeUDPStreams,
 		LiveUpBPS:        liveUpBPS,
 		LiveDownBPS:      liveDownBPS,
+		PublicHost:       publicHost,
+		PortalEnabled:    s.opts.Portal.Enabled,
+		PortalURL:        portalURL,
 		Listeners:        listeners,
 		VLESS: VLESSRuntimeSummary{
 			Enabled:           s.opts.VLESS.Enabled,
@@ -124,4 +136,39 @@ func (s *Server) handleSystem(w http.ResponseWriter, r *http.Request) {
 		},
 		DB: dbStats,
 	})
+}
+
+// resolveSystemPortalMeta derives safe public host and base portal URL without exposing any user token.
+func resolveSystemPortalMeta(cfg config.PortalConfig) (publicHost, portalURL string) {
+	publicHost = strings.TrimSpace(cfg.PublicHost)
+	rawBase := strings.TrimSpace(cfg.PublicBaseURL)
+	if rawBase != "" {
+		if u, err := url.Parse(rawBase); err == nil && u.Scheme != "" && u.Host != "" {
+			u.User = nil
+			u.RawQuery = ""
+			u.Fragment = ""
+			if idx := strings.Index(u.Path, "/sub/"); idx >= 0 {
+				u.Path = u.Path[:idx]
+			}
+			u.Path = strings.TrimRight(u.Path, "/")
+			portalURL = strings.TrimRight(u.String(), "/")
+			if publicHost == "" {
+				publicHost = u.Hostname()
+			}
+			return publicHost, portalURL
+		}
+		portalURL = strings.TrimRight(rawBase, "/")
+		return publicHost, portalURL
+	}
+	if publicHost != "" {
+		switch cfg.PublicPort {
+		case 80:
+			portalURL = "http://" + publicHost
+		case 0, 443:
+			portalURL = "https://" + publicHost
+		default:
+			portalURL = fmt.Sprintf("https://%s:%d", publicHost, cfg.PublicPort)
+		}
+	}
+	return publicHost, portalURL
 }

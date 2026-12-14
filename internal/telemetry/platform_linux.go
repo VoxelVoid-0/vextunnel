@@ -5,22 +5,55 @@ package telemetry
 import (
 	"os"
 	"runtime"
+	"sync"
 	"syscall"
 )
 
-func readPlatformSample() platformSample {
-	out := platformSample{
-		osName: runtime.GOOS,
-		arch:   runtime.GOARCH,
-	}
+var (
+	linuxStaticOnce   sync.Once
+	linuxCachedOS     string
+	linuxCachedKernel string
+	linuxCachedCPU    string
+)
 
-	for _, path := range []string{"/etc/os-release", "/usr/lib/os-release"} {
-		if data, err := os.ReadFile(path); err == nil {
-			if name := ParseOSPrettyName(string(data)); name != "" {
-				out.osName = name
-				break
+func loadLinuxStaticHostMeta() (osName, kernel, cpuModel string) {
+	linuxStaticOnce.Do(func() {
+		linuxCachedOS = runtime.GOOS
+		for _, path := range []string{"/etc/os-release", "/usr/lib/os-release"} {
+			if data, err := os.ReadFile(path); err == nil {
+				if name := ParseOSPrettyName(string(data)); name != "" {
+					linuxCachedOS = name
+					break
+				}
 			}
 		}
+
+		linuxCachedKernel = runtime.GOOS
+		if data, err := os.ReadFile("/proc/sys/kernel/osrelease"); err == nil {
+			if rel := ParseKernelRelease(string(data)); rel != "" {
+				linuxCachedKernel = rel
+			}
+		}
+
+		linuxCachedCPU = DefaultCPUModel(runtime.GOARCH, runtime.NumCPU())
+		if data, err := os.ReadFile("/proc/cpuinfo"); err == nil {
+			linuxCachedCPU = ParseCPUModel(string(data), runtime.GOARCH, runtime.NumCPU())
+		}
+	})
+	return linuxCachedOS, linuxCachedKernel, linuxCachedCPU
+}
+
+func readPlatformSample() platformSample {
+	osName, kernel, cpuModel := loadLinuxStaticHostMeta()
+	ipv4, ipv6 := ReadHostIPs()
+
+	out := platformSample{
+		osName:   osName,
+		arch:     runtime.GOARCH,
+		kernel:   kernel,
+		cpuModel: cpuModel,
+		hostIPv4: ipv4,
+		hostIPv6: ipv6,
 	}
 
 	if data, err := os.ReadFile("/proc/stat"); err == nil {
@@ -31,11 +64,16 @@ func readPlatformSample() platformSample {
 	}
 
 	if data, err := os.ReadFile("/proc/meminfo"); err == nil {
-		if pct, usedMiB, totalMiB, ok := ParseMemInfo(string(data)); ok {
+		rawMem := string(data)
+		if pct, usedMiB, totalMiB, ok := ParseMemInfo(rawMem); ok {
 			out.ramUsedPct = pct
 			out.ramUsedMiB = usedMiB
 			out.ramTotalMiB = totalMiB
 			out.hasRAM = true
+		}
+		if swapUsed, swapTotal, ok := ParseSwapInfo(rawMem); ok {
+			out.swapUsedBytes = swapUsed
+			out.swapTotalBytes = swapTotal
 		}
 	}
 

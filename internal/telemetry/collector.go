@@ -13,6 +13,8 @@ type Snapshot struct {
 	Hostname       string  `json:"hostname"`
 	OS             string  `json:"os"`
 	Arch           string  `json:"arch"`
+	Kernel         string  `json:"kernel"`
+	CPUModel       string  `json:"cpu_model"`
 	CPUs           int     `json:"cpus"`
 	CPUPercent     float64 `json:"cpu_percent"`
 	CPUAvailable   bool    `json:"cpu_available"`
@@ -20,12 +22,16 @@ type Snapshot struct {
 	RAMUsedMiB     float64 `json:"ram_used_mib"`
 	RAMTotalMiB    float64 `json:"ram_total_mib"`
 	RAMAvailable   bool    `json:"ram_available"`
+	SwapTotalBytes uint64  `json:"swap_total_bytes"`
+	SwapUsedBytes  uint64  `json:"swap_used_bytes"`
 	DiskUsedPct    float64 `json:"disk_used_pct"`
 	DiskUsedGiB    float64 `json:"disk_used_gib"`
 	DiskTotalGiB   float64 `json:"disk_total_gib"`
 	DiskAvailable  bool    `json:"disk_available"`
 	UptimeSec      int64   `json:"uptime_sec"`
 	Uptime         string  `json:"uptime"`
+	HostIPv4       string  `json:"host_ipv4"`
+	HostIPv6       string  `json:"host_ipv6"`
 	NetRxBytes     uint64  `json:"net_rx_bytes"`
 	NetTxBytes     uint64  `json:"net_tx_bytes"`
 	NetRxBPS       int64   `json:"net_rx_bps"`
@@ -49,22 +55,28 @@ type NetDevSample struct {
 }
 
 type platformSample struct {
-	osName       string
-	arch         string
-	cpu          ProcStatSample
-	hasCPU       bool
-	ramUsedPct   float64
-	ramUsedMiB   float64
-	ramTotalMiB  float64
-	hasRAM       bool
-	diskUsedPct  float64
-	diskUsedGiB  float64
-	diskTotalGiB float64
-	hasDisk      bool
-	uptimeSec    int64
-	uptime       string
-	net          NetDevSample
-	hasNet       bool
+	osName         string
+	arch           string
+	kernel         string
+	cpuModel       string
+	cpu            ProcStatSample
+	hasCPU         bool
+	ramUsedPct     float64
+	ramUsedMiB     float64
+	ramTotalMiB    float64
+	hasRAM         bool
+	swapTotalBytes uint64
+	swapUsedBytes  uint64
+	diskUsedPct    float64
+	diskUsedGiB    float64
+	diskTotalGiB   float64
+	hasDisk        bool
+	uptimeSec      int64
+	uptime         string
+	hostIPv4       string
+	hostIPv6       string
+	net            NetDevSample
+	hasNet         bool
 }
 
 const minSampleInterval = 250 * time.Millisecond
@@ -136,22 +148,37 @@ func (c *Collector) Collect() Snapshot {
 	if arch == "" {
 		arch = runtime.GOARCH
 	}
+	cpus := runtime.NumCPU()
+	kernel := ps.kernel
+	if kernel == "" {
+		kernel = runtime.GOOS
+	}
+	cpuModel := ps.cpuModel
+	if cpuModel == "" {
+		cpuModel = DefaultCPUModel(arch, cpus)
+	}
 
 	snap := Snapshot{
 		Hostname:       hostname,
 		OS:             osName,
 		Arch:           arch,
-		CPUs:           runtime.NumCPU(),
+		Kernel:         kernel,
+		CPUModel:       cpuModel,
+		CPUs:           cpus,
 		RAMUsedPct:     ps.ramUsedPct,
 		RAMUsedMiB:     ps.ramUsedMiB,
 		RAMTotalMiB:    ps.ramTotalMiB,
 		RAMAvailable:   ps.hasRAM,
+		SwapTotalBytes: ps.swapTotalBytes,
+		SwapUsedBytes:  ps.swapUsedBytes,
 		DiskUsedPct:    ps.diskUsedPct,
 		DiskUsedGiB:    ps.diskUsedGiB,
 		DiskTotalGiB:   ps.diskTotalGiB,
 		DiskAvailable:  ps.hasDisk,
 		UptimeSec:      ps.uptimeSec,
 		Uptime:         ps.uptime,
+		HostIPv4:       ps.hostIPv4,
+		HostIPv6:       ps.hostIPv6,
 		NetRxBytes:     ps.net.RxBytes,
 		NetTxBytes:     ps.net.TxBytes,
 		NetAvailable:   ps.hasNet,

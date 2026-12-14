@@ -78,6 +78,11 @@ func TestPortalWave3MultiEndpointStatusBannerAndHTTPClipboard(t *testing.T) {
 		"font-size: 16px;",
 		".toast.is-error",
 		"border-color: var(--danger);",
+		"#0B0E11",
+		"#12161B",
+		"#1A1F26",
+		"#06B6D4",
+		"#34D399",
 	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("portal HTML missing %q", want)
