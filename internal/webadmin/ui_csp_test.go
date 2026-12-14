@@ -244,6 +244,34 @@ func TestAuthenticatedSPAAndConstantBasePathRedirect(t *testing.T) {
 		`id="view-logs"`,
 		`id="view-settings"`,
 		`data-jump-status="depleting"`,
+		// Wave 1.2 carry-over collapsed rail badge polish
+		`outline: 1.5px solid var(--bg-sidebar);`,
+		`font-size: 9px;`,
+		// Wave 2 Users summary strip, single-line toolbar, table & info modal
+		`id="users-summary-strip"`,
+		`id="usum-total"`,
+		`id="usum-online"`,
+		`id="usum-active"`,
+		`id="usum-depleting"`,
+		`id="usum-issues"`,
+		`id="usum-locked"`,
+		`data-user-status="online"`,
+		`data-user-status="expired_exhausted"`,
+		`id="users-toolbar"`,
+		`id="users-proto-select"`,
+		`id="users-sort-select"`,
+		`id="users-refresh-btn"`,
+		`class="table-wrap users-table-wrap"`,
+		`toggle-switch`,
+		`traffic-bar-svg`,
+		`id="modal-user-info"`,
+		`id="uinfo-title"`,
+		`id="uinfo-head-pills"`,
+		`id="uinfo-body"`,
+		`id="uinfo-kick-btn"`,
+		`id="uinfo-reset-btn"`,
+		`id="uinfo-edit-btn"`,
+		`id="uinfo-qr-btn"`,
 	} {
 		if !strings.Contains(appHTML, requiredID) {
 			t.Fatalf("authenticated SPA missing %s", requiredID)
@@ -254,5 +282,10 @@ func TestAuthenticatedSPAAndConstantBasePathRedirect(t *testing.T) {
 	}
 	if strings.Contains(appHTML, `id="rail-version"`) {
 		t.Fatalf("authenticated SPA still contains duplicate sidebar version pill")
+	}
+	for _, removed := range []string{`id="users-status-chips"`, `id="users-proto-chips"`, `id="users-total-label"`} {
+		if strings.Contains(appHTML, removed) {
+			t.Fatalf("authenticated SPA still contains legacy Users control %s", removed)
+		}
 	}
 }

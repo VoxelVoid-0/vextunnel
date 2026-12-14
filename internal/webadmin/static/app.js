@@ -26,10 +26,13 @@
     pollTimer: null,
     toastTimer: null,
     searchTimer: null,
+    allUsers: [],
     users: [],
     usersTotal: 0,
     usersOffset: 0,
-    userFilter: { q: '', group: '', status: '', protocol: '' },
+    usersRefreshing: false,
+    userFilter: { q: '', group: '', status: '', protocol: '', sort: 'newest' },
+    infoUsername: null,
     sessions: [],
     sessFilter: { q: '', proto: '' },
     logTab: 'daemon',
@@ -725,15 +728,82 @@
 
   function refreshActiveView() {
     if (state.view === 'overview') triggerOverviewRefresh();
-    else if (state.view === 'users') { loadGroups(); loadUsers(); }
+    else if (state.view === 'users') triggerUsersRefresh();
     else if (state.view === 'sessions') loadLiveSessions();
     else if (state.view === 'logs') loadActiveLogsTab();
     else if (state.view === 'settings') { loadPortalBranding(); loadAdminSessions(); }
   }
 
-  /* 2. USERS VIEW */
+  /* 2. USERS VIEW — WAVE 2 HIGH-DENSITY TABLE & INFO MODAL */
+  function svgNode(tag, attrs) {
+    var n = document.createElementNS(SVG_NS, tag);
+    if (attrs) {
+      var keys = Object.keys(attrs);
+      for (var i = 0; i < keys.length; i++) {
+        n.setAttribute(keys[i], String(attrs[keys[i]]));
+      }
+    }
+    return n;
+  }
+
+  function makeActionSVG(kind) {
+    var svg = svgNode('svg', {
+      width: 14,
+      height: 14,
+      viewBox: '0 0 24 24',
+      fill: 'none',
+      stroke: 'currentColor',
+      'stroke-width': 2,
+      'stroke-linecap': 'round',
+      'stroke-linejoin': 'round',
+      'aria-hidden': 'true'
+    });
+    if (kind === 'qr') {
+      svg.appendChild(svgNode('rect', { x: 3, y: 3, width: 7, height: 7, rx: 1 }));
+      svg.appendChild(svgNode('rect', { x: 14, y: 3, width: 7, height: 7, rx: 1 }));
+      svg.appendChild(svgNode('rect', { x: 3, y: 14, width: 7, height: 7, rx: 1 }));
+      svg.appendChild(svgNode('path', { d: 'M14 14h3v3h-3z' }));
+      svg.appendChild(svgNode('path', { d: 'M20 14v3h-1' }));
+      svg.appendChild(svgNode('path', { d: 'M14 20h7' }));
+    } else if (kind === 'info') {
+      svg.appendChild(svgNode('circle', { cx: 12, cy: 12, r: 9 }));
+      svg.appendChild(svgNode('line', { x1: 12, y1: 16, x2: 12, y2: 12 }));
+      svg.appendChild(svgNode('line', { x1: 12, y1: 8, x2: 12.01, y2: 8 }));
+    } else if (kind === 'reset') {
+      svg.appendChild(svgNode('polyline', { points: '1 4 1 10 7 10' }));
+      svg.appendChild(svgNode('path', { d: 'M3.51 15a9 9 0 1 0 2.13-9.36L1 10' }));
+    } else if (kind === 'edit') {
+      svg.appendChild(svgNode('path', { d: 'M12 20h9' }));
+      svg.appendChild(svgNode('path', { d: 'M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z' }));
+    } else if (kind === 'delete') {
+      svg.appendChild(svgNode('polyline', { points: '3 6 5 6 21 6' }));
+      svg.appendChild(svgNode('path', { d: 'M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6' }));
+      svg.appendChild(svgNode('path', { d: 'M10 11v6' }));
+      svg.appendChild(svgNode('path', { d: 'M14 11v6' }));
+      svg.appendChild(svgNode('path', { d: 'M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2' }));
+    } else if (kind === 'copy') {
+      svg.appendChild(svgNode('rect', { x: 9, y: 9, width: 13, height: 13, rx: 2 }));
+      svg.appendChild(svgNode('path', { d: 'M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1' }));
+    }
+    return svg;
+  }
+
+  function normalizeUserStatusFilter(st) {
+    var s = String(st || '').trim().toLowerCase();
+    if (s === 'expired' || s === 'exhausted') return 'expired_exhausted';
+    return s;
+  }
+
+  function isUserOnline(u) {
+    return Number((u && u.active_devices) || 0) > 0;
+  }
+
+  function userEffectiveUsed(u) {
+    return Number((u && (u.live_used_bytes || u.used_bytes)) || 0);
+  }
+
   function loadGroups() {
-    apiFetch('/api/v1/groups')
+    return apiFetch('/api/v1/groups')
       .then(function (res) {
         var sel = byId('users-group-select');
         if (!sel) return;
@@ -762,40 +832,77 @@
     return '';
   }
 
-  function buildQuotaCell(u) {
-    var box = el('div', 'quota-cell');
-    var used = Number(u.live_used_bytes || u.used_bytes || 0);
-    var quota = Number(u.quota_bytes || 0);
-    var labelText = quota > 0 ? (formatBytes(used) + ' / ' + formatBytes(quota)) : (formatBytes(used) + ' / ∞');
-    box.appendChild(el('div', 'mono-num', labelText));
-
-    var svg = document.createElementNS(SVG_NS, 'svg');
-    svg.setAttribute('class', 'quota-svg');
-    svg.setAttribute('viewBox', '0 0 100 6');
-    svg.setAttribute('preserveAspectRatio', 'none');
-
-    var track = document.createElementNS(SVG_NS, 'rect');
-    track.setAttribute('class', 'quota-track');
-    track.setAttribute('x', '0');
-    track.setAttribute('y', '0');
-    track.setAttribute('width', '100');
-    track.setAttribute('height', '6');
-    track.setAttribute('rx', '3');
-    svg.appendChild(track);
+  function buildTrafficProgressSVG(used, quota, extraCls) {
+    var svg = svgNode('svg', {
+      class: extraCls || 'traffic-bar-svg',
+      viewBox: '0 0 100 6',
+      preserveAspectRatio: 'none',
+      'aria-hidden': 'true'
+    });
+    svg.appendChild(svgNode('rect', {
+      class: 'quota-track',
+      x: 0,
+      y: 0,
+      width: 100,
+      height: 6,
+      rx: 3
+    }));
 
     var pct = quota > 0 ? Math.min(100, Math.max(0, (used / quota) * 100)) : 100;
-    var fill = document.createElementNS(SVG_NS, 'rect');
-    var tone = quota <= 0 ? 'tone-ok' : (pct >= 95 ? 'tone-danger' : (pct >= 80 ? 'tone-warn' : ''));
-    fill.setAttribute('class', 'quota-fill' + (tone ? ' ' + tone : ''));
-    fill.setAttribute('x', '0');
-    fill.setAttribute('y', '0');
-    fill.setAttribute('width', pct.toFixed(1));
-    fill.setAttribute('height', '6');
-    fill.setAttribute('rx', '3');
-    svg.appendChild(fill);
+    var tone = '';
+    if (quota <= 0) tone = 'tone-unlimited';
+    else if (used >= quota || pct >= 100) tone = 'tone-danger';
+    else if (pct >= 80) tone = 'tone-warn';
 
-    box.appendChild(svg);
-    return box;
+    svg.appendChild(svgNode('rect', {
+      class: 'quota-fill' + (tone ? ' ' + tone : ''),
+      x: 0,
+      y: 0,
+      width: pct.toFixed(1),
+      height: 6,
+      rx: 3
+    }));
+    return svg;
+  }
+
+  function buildTrafficInlineCell(u) {
+    var wrap = el('div', 'traffic-inline');
+    var used = userEffectiveUsed(u);
+    var quota = Number(u.quota_bytes || 0);
+    wrap.appendChild(el('span', 'traffic-used mono-num', formatBytes(used)));
+    wrap.appendChild(buildTrafficProgressSVG(used, quota, 'traffic-bar-svg'));
+    wrap.appendChild(el('span', 'traffic-cap mono-num', quota > 0 ? formatBytes(quota) : '∞'));
+    return wrap;
+  }
+
+  function buildRemainingPill(u) {
+    var used = userEffectiveUsed(u);
+    var quota = Number(u.quota_bytes || 0);
+    if (quota <= 0) {
+      return el('span', 'pill pill-mono pill-ok', '∞');
+    }
+    var rem = Math.max(0, quota - used);
+    if (rem <= 0) {
+      return el('span', 'pill pill-mono pill-danger', '0 B');
+    }
+    var ratio = used / quota;
+    if (ratio >= 0.8 || String(u.status || '').toLowerCase() === 'depleting') {
+      return el('span', 'pill pill-mono pill-warn', formatBytes(rem));
+    }
+    return el('span', 'pill pill-mono pill-ok', formatBytes(rem));
+  }
+
+  function buildOnlinePill(u) {
+    var act = Number(u.active_devices || 0);
+    var maxDev = Number(u.max_devices || 0);
+    var cap = maxDev > 0 ? String(maxDev) : '∞';
+    if (act > 0) {
+      var onPill = el('span', 'pill pill-mono pill-ok');
+      onPill.appendChild(el('span', 'online-dot'));
+      onPill.appendChild(document.createTextNode('Online (' + act + '/' + cap + ')'));
+      return onPill;
+    }
+    return el('span', 'pill pill-mono', 'Offline (0/' + cap + ')');
   }
 
   function buildExpiryBadge(u) {
@@ -808,17 +915,139 @@
     var expMs = new Date(u.expires_at).getTime();
     if (isNaN(expMs)) return el('span', 'pill', '—');
     var diffDays = Math.ceil((expMs - Date.now()) / 86400000);
-    if (diffDays <= 0) return el('span', 'pill pill-danger pill-mono', 'Expired');
-    var cls = diffDays <= 3 ? 'pill pill-warn pill-mono' : 'pill pill-mono';
-    return el('span', cls, diffDays + 'd left');
+    var badge;
+    if (diffDays <= 0) {
+      badge = el('span', 'pill pill-danger pill-mono', 'Expired');
+    } else {
+      var cls = diffDays <= 3 ? 'pill pill-warn pill-mono' : 'pill pill-mono';
+      badge = el('span', cls, diffDays + 'd left');
+    }
+    badge.setAttribute('title', 'Expires ' + formatShortTime(u.expires_at));
+    return badge;
   }
 
-  function makeActionBtn(label, action, username, extraCls) {
-    var b = el('button', 'btn btn-sm ' + (extraCls || 'btn-subtle'), label);
+  function makeIconActionBtn(kind, tooltip, action, username, extraCls) {
+    var b = el('button', 'uact-btn' + (extraCls ? ' ' + extraCls : ''));
     b.type = 'button';
     b.setAttribute('data-user-act', action);
     b.setAttribute('data-username', username);
+    b.setAttribute('data-tooltip', tooltip);
+    b.setAttribute('title', tooltip);
+    b.setAttribute('aria-label', tooltip + ' — ' + username);
+    b.appendChild(makeActionSVG(kind));
     return b;
+  }
+
+  function renderUsersSummaryCounts() {
+    var all = state.allUsers || [];
+    var onlineN = 0;
+    var activeN = 0;
+    var depletingN = 0;
+    var issuesN = 0;
+    var lockedN = 0;
+    for (var i = 0; i < all.length; i++) {
+      var u = all[i];
+      if (isUserOnline(u)) onlineN++;
+      var st = String(u.status || 'active').toLowerCase();
+      if (st === 'locked' || u.locked) lockedN++;
+      else if (st === 'expired' || st === 'exhausted') issuesN++;
+      else if (st === 'depleting') depletingN++;
+      else if (st === 'active') activeN++;
+    }
+    setText('usum-total', all.length);
+    setText('usum-online', onlineN);
+    setText('usum-active', activeN);
+    setText('usum-depleting', depletingN);
+    setText('usum-issues', issuesN);
+    setText('usum-locked', lockedN);
+    setText('nav-users-count', all.length);
+  }
+
+  function expirySortRank(u) {
+    if (u.expires_at) {
+      var ms = new Date(u.expires_at).getTime();
+      if (!isNaN(ms)) return { tier: 0, val: ms };
+    }
+    if (u.start_after_first_use && u.expiry_days > 0) {
+      return { tier: 1, val: Number(u.expiry_days) };
+    }
+    return { tier: 2, val: 0 };
+  }
+
+  function getFilteredSortedUsers() {
+    var all = state.allUsers || [];
+    var q = (state.userFilter.q || '').toLowerCase();
+    var grp = state.userFilter.group || '';
+    var stFilter = normalizeUserStatusFilter(state.userFilter.status);
+    var protoFilter = (state.userFilter.protocol || '').toLowerCase();
+    var out = [];
+
+    for (var i = 0; i < all.length; i++) {
+      var u = all[i];
+      var st = String(u.status || 'active').toLowerCase();
+      if (stFilter === 'online' && !isUserOnline(u)) continue;
+      if (stFilter === 'active' && st !== 'active') continue;
+      if (stFilter === 'depleting' && st !== 'depleting') continue;
+      if (stFilter === 'expired_exhausted' && st !== 'expired' && st !== 'exhausted') continue;
+      if (stFilter === 'locked' && st !== 'locked' && !u.locked) continue;
+
+      if (grp && String(u.group_name || '') !== grp) continue;
+      if (protoFilter) {
+        var protos = u.protocols || ['ssh'];
+        var matchedProto = false;
+        for (var p = 0; p < protos.length; p++) {
+          if (String(protos[p]).toLowerCase() === protoFilter) {
+            matchedProto = true;
+            break;
+          }
+        }
+        if (!matchedProto) continue;
+      }
+      if (q) {
+        var hay = (
+          String(u.username || '') + ' ' +
+          String(u.group_name || '') + ' ' +
+          String(u.note || '') + ' ' +
+          String(u.uuid || '') + ' ' +
+          String(u.last_client_ip || '')
+        ).toLowerCase();
+        if (hay.indexOf(q) === -1) continue;
+      }
+      out.push(u);
+    }
+
+    var sortMode = state.userFilter.sort || 'newest';
+    out.sort(function (a, b) {
+      if (sortMode === 'oldest') {
+        var ta = new Date(a.created_at || 0).getTime() || 0;
+        var tb = new Date(b.created_at || 0).getTime() || 0;
+        if (ta !== tb) return ta - tb;
+        return String(a.username || '').localeCompare(String(b.username || ''));
+      }
+      if (sortMode === 'traffic_desc') {
+        var ua = userEffectiveUsed(a);
+        var ub = userEffectiveUsed(b);
+        if (ub !== ua) return ub - ua;
+        return String(a.username || '').localeCompare(String(b.username || ''));
+      }
+      if (sortMode === 'expiring_soon') {
+        var ra = expirySortRank(a);
+        var rb = expirySortRank(b);
+        if (ra.tier !== rb.tier) return ra.tier - rb.tier;
+        if (ra.val !== rb.val) return ra.val - rb.val;
+        return String(a.username || '').localeCompare(String(b.username || ''));
+      }
+      if (sortMode === 'name_asc') {
+        return String(a.username || '').toLowerCase().localeCompare(String(b.username || '').toLowerCase());
+      }
+      // Default: newest first
+      var na = new Date(a.created_at || 0).getTime() || 0;
+      var nb = new Date(b.created_at || 0).getTime() || 0;
+      if (nb !== na) return nb - na;
+      return String(a.username || '').localeCompare(String(b.username || ''));
+    });
+
+    return out;
   }
 
   function renderUsersTable() {
@@ -826,11 +1055,18 @@
     clearNode(wrap);
     if (!wrap) return;
 
-    setText('users-total-label', state.usersTotal);
-    setText('nav-users-count', state.usersTotal);
+    renderUsersSummaryCounts();
+
+    var filtered = getFilteredSortedUsers();
+    state.usersTotal = filtered.length;
+    while (state.usersOffset > 0 && state.usersOffset >= state.usersTotal) {
+      state.usersOffset = Math.max(0, state.usersOffset - PAGE_LIMIT);
+    }
+    var page = filtered.slice(state.usersOffset, state.usersOffset + PAGE_LIMIT);
+    state.users = page;
 
     var start = state.usersTotal === 0 ? 0 : (state.usersOffset + 1);
-    var end = Math.min(state.usersOffset + state.users.length, state.usersTotal);
+    var end = Math.min(state.usersOffset + page.length, state.usersTotal);
     setText('users-page-info', 'Showing ' + start + '–' + end + ' of ' + state.usersTotal);
 
     var prevBtn = byId('users-prev-btn');
@@ -838,39 +1074,84 @@
     if (prevBtn) prevBtn.disabled = state.usersOffset <= 0;
     if (nextBtn) nextBtn.disabled = (state.usersOffset + PAGE_LIMIT) >= state.usersTotal;
 
-    if (!state.users.length) {
+    if (!page.length) {
       wrap.appendChild(el('div', 'empty-box', 'No subscribers match the current filter.'));
       return;
     }
 
-    var tbl = el('table', 'data-table');
+    var tbl = el('table', 'users-table');
     var thead = el('thead');
     var hr = el('tr');
-    var cols = ['Subscriber', 'Status', 'Protocols', 'Quota Usage', 'Devices & Speed', 'Expiry', 'Actions'];
+    var cols = ['Actions', 'Enabled', 'Online', 'Subscriber', 'Group', 'Protocols', 'Traffic', 'Speed', 'Remaining', 'Expiry'];
     for (var c = 0; c < cols.length; c++) hr.appendChild(el('th', '', cols[c]));
     thead.appendChild(hr);
     tbl.appendChild(thead);
 
     var tbody = el('tbody');
-    for (var i = 0; i < state.users.length; i++) {
-      var u = state.users[i];
-      var tr = el('tr');
+    for (var i = 0; i < page.length; i++) {
+      var u = page[i];
+      var tr = el('tr', u.locked ? 'is-locked' : '');
 
-      var tdUser = el('td');
-      var titleRow = el('div', 'user-cell-title');
-      if (u.online) titleRow.appendChild(el('span', 'online-dot'));
-      titleRow.appendChild(el('span', 'mono-num', u.username));
-      if (u.group_name) titleRow.appendChild(el('span', 'pill pill-accent', u.group_name));
-      tdUser.appendChild(titleRow);
-      if (u.note) tdUser.appendChild(el('div', 'user-cell-note', u.note));
-      tr.appendChild(tdUser);
+      // 1. Actions (Leftmost — 5 compact icon-only buttons)
+      var tdAct = el('td');
+      var actRow = el('div', 'uact-row');
+      actRow.appendChild(makeIconActionBtn('qr', 'QR / Share', 'qr', u.username, 'is-qr'));
+      actRow.appendChild(makeIconActionBtn('info', 'Subscriber Info', 'info', u.username, 'is-info'));
+      actRow.appendChild(makeIconActionBtn('reset', 'Reset Traffic', 'reset-quota', u.username, ''));
+      actRow.appendChild(makeIconActionBtn('edit', 'Edit', 'edit', u.username, ''));
+      actRow.appendChild(makeIconActionBtn('delete', 'Delete', 'delete', u.username, 'is-danger'));
+      tdAct.appendChild(actRow);
+      tr.appendChild(tdAct);
 
-      var tdStatus = el('td');
-      tdStatus.appendChild(el('span', 'pill ' + statusToneClass(u.status), u.status || 'active'));
-      tr.appendChild(tdStatus);
+      // 2. Enabled (Inline Toggle Switch)
+      var tdEn = el('td');
+      var sw = el('button', 'toggle-switch');
+      sw.type = 'button';
+      sw.setAttribute('role', 'switch');
+      sw.setAttribute('aria-checked', u.locked ? 'false' : 'true');
+      sw.setAttribute('aria-label', (u.locked ? 'Unlock ' : 'Lock ') + u.username);
+      sw.setAttribute('title', u.locked ? 'Locked — click to enable' : 'Enabled — click to lock');
+      sw.setAttribute('data-user-act', 'toggle-lock');
+      sw.setAttribute('data-username', u.username);
+      tdEn.appendChild(sw);
+      tr.appendChild(tdEn);
 
+      // 3. Online
+      var tdOn = el('td');
+      tdOn.appendChild(buildOnlinePill(u));
+      tr.appendChild(tdOn);
+
+      // 4. Subscriber (Clickable username + optional 1-line truncated note)
+      var tdSub = el('td');
+      var subCell = el('div', 'user-sub-cell');
+      var nameBtn = el('button', 'user-name-btn', u.username);
+      nameBtn.type = 'button';
+      nameBtn.setAttribute('data-user-act', 'info');
+      nameBtn.setAttribute('data-username', u.username);
+      nameBtn.setAttribute('title', u.username);
+      subCell.appendChild(nameBtn);
+      if (u.note) {
+        var noteLine = el('div', 'user-note-line', u.note);
+        noteLine.setAttribute('title', u.note);
+        subCell.appendChild(noteLine);
+      }
+      tdSub.appendChild(subCell);
+      tr.appendChild(tdSub);
+
+      // 5. Group
+      var tdGrp = el('td');
+      if (u.group_name) {
+        var gPill = el('span', 'pill pill-accent group-pill', u.group_name);
+        gPill.setAttribute('title', u.group_name);
+        tdGrp.appendChild(gPill);
+      } else {
+        tdGrp.appendChild(el('span', 'cell-muted', '—'));
+      }
+      tr.appendChild(tdGrp);
+
+      // 6. Protocols
       var tdProtos = el('td');
-      var pWrap = el('div', 'badge-wrap');
+      var pWrap = el('div', 'proto-inline');
       var protos = u.protocols || ['ssh'];
       for (var p = 0; p < protos.length; p++) {
         pWrap.appendChild(el('span', protoPillClass(protos[p]), String(protos[p]).toUpperCase().replace('_', '-')));
@@ -878,34 +1159,31 @@
       tdProtos.appendChild(pWrap);
       tr.appendChild(tdProtos);
 
-      var tdQuota = el('td');
-      tdQuota.appendChild(buildQuotaCell(u));
-      tr.appendChild(tdQuota);
+      // 7. Traffic (Single-line inline bar with pure SVG)
+      var tdTraffic = el('td');
+      tdTraffic.appendChild(buildTrafficInlineCell(u));
+      tr.appendChild(tdTraffic);
 
-      var tdLive = el('td');
-      var devCls = 'pill pill-mono ' + (u.online ? 'pill-ok' : '');
-      tdLive.appendChild(el('span', devCls, (u.active_devices || 0) + '/' + (u.max_devices || 1) + ' dev'));
-      if (u.online || u.live_up_bps > 0 || u.live_down_bps > 0) {
-        tdLive.appendChild(el('div', 'field-hint mono-num', '↑' + formatBPS(u.live_up_bps) + ' ↓' + formatBPS(u.live_down_bps)));
+      // 8. Speed
+      var tdSpeed = el('td');
+      var upBps = Number(u.live_up_bps || 0);
+      var dnBps = Number(u.live_down_bps || 0);
+      if (upBps > 0 || dnBps > 0) {
+        tdSpeed.appendChild(el('span', 'pill pill-mono speed-pill', '↑ ' + formatBPS(upBps) + ' · ↓ ' + formatBPS(dnBps)));
+      } else {
+        tdSpeed.appendChild(el('span', 'cell-muted', '—'));
       }
-      tr.appendChild(tdLive);
+      tr.appendChild(tdSpeed);
 
+      // 9. Remaining
+      var tdRem = el('td');
+      tdRem.appendChild(buildRemainingPill(u));
+      tr.appendChild(tdRem);
+
+      // 10. Expiry
       var tdExp = el('td');
       tdExp.appendChild(buildExpiryBadge(u));
       tr.appendChild(tdExp);
-
-      var tdAct = el('td');
-      var acts = el('div', 'row-actions');
-      acts.appendChild(makeActionBtn('QR', 'qr', u.username, 'btn-primary'));
-      acts.appendChild(makeActionBtn('Edit', 'edit', u.username));
-      acts.appendChild(makeActionBtn(u.locked ? 'Unlock' : 'Lock', 'toggle-lock', u.username));
-      acts.appendChild(makeActionBtn('Reset', 'reset-quota', u.username));
-      acts.appendChild(makeActionBtn('Kick', 'kick', u.username));
-      acts.appendChild(makeActionBtn('New Token', 'rotate-token', u.username));
-      acts.appendChild(makeActionBtn('New UUID', 'rotate-uuid', u.username));
-      acts.appendChild(makeActionBtn('Delete', 'delete', u.username, 'btn-danger'));
-      tdAct.appendChild(acts);
-      tr.appendChild(tdAct);
 
       tbody.appendChild(tr);
     }
@@ -914,30 +1192,50 @@
   }
 
   function loadUsers() {
-    var params = [
-      'limit=' + PAGE_LIMIT,
-      'offset=' + state.usersOffset
-    ];
-    if (state.userFilter.q) params.push('q=' + encodeURIComponent(state.userFilter.q));
-    if (state.userFilter.group) params.push('group=' + encodeURIComponent(state.userFilter.group));
-    if (state.userFilter.status) params.push('status=' + encodeURIComponent(state.userFilter.status));
-    if (state.userFilter.protocol) params.push('protocol=' + encodeURIComponent(state.userFilter.protocol));
-
-    apiFetch('/api/v1/users?' + params.join('&'))
+    return apiFetch('/api/v1/users')
       .then(function (data) {
-        state.users = (data && data.users) ? data.users : [];
-        state.usersTotal = (data && typeof data.total === 'number') ? data.total : state.users.length;
+        state.allUsers = (data && data.users) ? data.users : [];
         renderUsersTable();
+        if (state.infoUsername) {
+          var refreshed = findUserInState(state.infoUsername);
+          if (refreshed) renderUserInfoModal(refreshed);
+        }
+        return state.allUsers;
       })
       .catch(function (err) {
         showToast('Failed to load users: ' + err.message, true);
       });
   }
 
+  function triggerUsersRefresh() {
+    if (state.usersRefreshing) return;
+    state.usersRefreshing = true;
+    var btn = byId('users-refresh-btn');
+    var icon = btn ? btn.querySelector('svg') : null;
+    if (icon) icon.classList.add('is-spinning');
+    if (btn) btn.setAttribute('aria-busy', 'true');
+
+    var startedAt = Date.now();
+    var p = Promise.all([loadGroups(), loadUsers()]);
+    var finish = function () {
+      var elapsed = Date.now() - startedAt;
+      var wait = Math.max(0, 450 - elapsed);
+      setTimeout(function () {
+        if (icon) icon.classList.remove('is-spinning');
+        if (btn) btn.removeAttribute('aria-busy');
+        state.usersRefreshing = false;
+      }, wait);
+    };
+    p.then(finish, finish);
+  }
+
   function syncStatusChipUI() {
+    var activeStatus = normalizeUserStatusFilter(state.userFilter.status);
     var chips = document.querySelectorAll('[data-user-status]');
     for (var i = 0; i < chips.length; i++) {
-      chips[i].classList.toggle('is-active', chips[i].getAttribute('data-user-status') === state.userFilter.status);
+      var isAct = chips[i].getAttribute('data-user-status') === activeStatus;
+      chips[i].classList.toggle('is-active', isAct);
+      chips[i].setAttribute('aria-pressed', isAct ? 'true' : 'false');
     }
   }
 
@@ -945,12 +1243,13 @@
   function closeModals() {
     var bd = byId('modal-backdrop');
     if (bd) bd.classList.add('is-hidden');
-    var boxes = ['modal-create-user', 'modal-edit-user', 'modal-user-qr', 'modal-confirm'];
+    var boxes = ['modal-create-user', 'modal-edit-user', 'modal-user-qr', 'modal-user-info', 'modal-confirm'];
     for (var i = 0; i < boxes.length; i++) {
       var b = byId(boxes[i]);
       if (b) b.classList.add('is-hidden');
     }
     state.confirmFn = null;
+    state.infoUsername = null;
   }
 
   function openModal(boxId) {
@@ -1180,12 +1479,265 @@
       });
   }
 
-  /* Edit User Modal & Row Actions */
+  /* Edit User Modal, Subscriber Info Modal & Row Actions */
   function findUserInState(username) {
-    for (var i = 0; i < state.users.length; i++) {
-      if (state.users[i].username === username) return state.users[i];
+    var all = state.allUsers || [];
+    for (var i = 0; i < all.length; i++) {
+      if (all[i].username === username) return all[i];
+    }
+    for (var j = 0; j < state.users.length; j++) {
+      if (state.users[j].username === username) return state.users[j];
     }
     return null;
+  }
+
+  function upsertUserInState(updated) {
+    if (!updated || !updated.username) return;
+    var found = false;
+    for (var i = 0; i < state.allUsers.length; i++) {
+      if (state.allUsers[i].username === updated.username) {
+        state.allUsers[i] = updated;
+        found = true;
+        break;
+      }
+    }
+    if (!found) state.allUsers.push(updated);
+    renderUsersTable();
+  }
+
+  function makeInfoItem(label, valueNode, fullWidth) {
+    var item = el('div', 'uinfo-item' + (fullWidth ? ' is-full' : ''));
+    item.appendChild(el('span', 'uinfo-lbl', label));
+    if (typeof valueNode === 'string') {
+      item.appendChild(el('div', 'uinfo-val', valueNode));
+    } else if (valueNode) {
+      item.appendChild(valueNode);
+    }
+    return item;
+  }
+
+  function makeCopyIconBtn(value, toastMsg, ariaLabel) {
+    var btn = el('button', 'uinfo-copy-btn');
+    btn.type = 'button';
+    btn.setAttribute('title', 'Copy');
+    btn.setAttribute('aria-label', ariaLabel || 'Copy to clipboard');
+    btn.appendChild(makeActionSVG('copy'));
+    btn.addEventListener('click', function () {
+      copyText(value, toastMsg);
+    });
+    return btn;
+  }
+
+  function makeCredBlock(label, value, copyToast, extraBtn) {
+    var block = el('div', 'uinfo-cred-block');
+    block.appendChild(el('span', 'uinfo-lbl', label));
+    var row = el('div', 'uinfo-cred-row');
+    row.appendChild(el('span', 'uinfo-cred-val', value || '—'));
+    var acts = el('div', 'uinfo-cred-actions');
+    if (value) {
+      acts.appendChild(makeCopyIconBtn(value, copyToast, 'Copy ' + label));
+    }
+    if (extraBtn) acts.appendChild(extraBtn);
+    row.appendChild(acts);
+    block.appendChild(row);
+    return block;
+  }
+
+  function refreshAndReopenUserInfo(username) {
+    var enc = encodeURIComponent(username);
+    return apiFetch('/api/v1/users/' + enc)
+      .then(function (fresh) {
+        upsertUserInState(fresh);
+        openUserInfoModal(username, fresh);
+        return fresh;
+      })
+      .catch(function () {
+        loadUsers().then(function () {
+          var fallback = findUserInState(username);
+          if (fallback) openUserInfoModal(username, fallback);
+        });
+      });
+  }
+
+  function renderUserInfoModal(u) {
+    if (!u) return;
+    setText('uinfo-title', 'Subscriber Information — ' + u.username);
+
+    var headPills = byId('uinfo-head-pills');
+    clearNode(headPills);
+    if (headPills) {
+      headPills.appendChild(buildOnlinePill(u));
+      headPills.appendChild(el('span', 'pill ' + (u.locked ? 'pill-danger' : 'pill-accent'), u.locked ? 'Locked' : 'Enabled'));
+    }
+
+    var body = byId('uinfo-body');
+    clearNode(body);
+    if (!body) return;
+
+    // 1. Status & Presence
+    var secStatus = el('div', 'uinfo-section');
+    secStatus.appendChild(el('h3', 'uinfo-sec-title', 'Status & Presence'));
+    var statusGrid = el('div', 'uinfo-grid');
+
+    var stateVal = el('div', 'uinfo-val');
+    stateVal.appendChild(el('span', 'pill ' + (u.locked ? 'pill-danger' : 'pill-accent'), u.locked ? 'Locked' : 'Enabled'));
+    stateVal.appendChild(el('span', 'pill ' + statusToneClass(u.status), u.status || 'active'));
+    statusGrid.appendChild(makeInfoItem('Account State', stateVal));
+
+    var presVal = el('div', 'uinfo-val');
+    presVal.appendChild(buildOnlinePill(u));
+    if (Number(u.active_streams || 0) > 0) {
+      presVal.appendChild(el('span', 'pill pill-mono', u.active_streams + ' streams'));
+    }
+    statusGrid.appendChild(makeInfoItem('Presence & Devices', presVal));
+
+    if (u.last_connected_at) {
+      statusGrid.appendChild(makeInfoItem('Last Seen', el('div', 'uinfo-val mono-num', formatShortTime(u.last_connected_at))));
+    }
+    if (u.last_client_ip) {
+      statusGrid.appendChild(makeInfoItem('Last Client IP', el('div', 'uinfo-val mono-num', u.last_client_ip)));
+    }
+    secStatus.appendChild(statusGrid);
+    body.appendChild(secStatus);
+
+    // 2. Organization
+    var secOrg = el('div', 'uinfo-section');
+    secOrg.appendChild(el('h3', 'uinfo-sec-title', 'Organization'));
+    var orgGrid = el('div', 'uinfo-grid');
+
+    var grpVal = el('div', 'uinfo-val');
+    if (u.group_name) {
+      grpVal.appendChild(el('span', 'pill pill-accent', u.group_name));
+    } else {
+      grpVal.appendChild(el('span', 'cell-muted', '—'));
+    }
+    orgGrid.appendChild(makeInfoItem('Group', grpVal));
+
+    var expVal = el('div', 'uinfo-val');
+    expVal.appendChild(buildExpiryBadge(u));
+    if (u.expires_at) {
+      expVal.appendChild(el('span', 'field-hint mono-num', formatShortTime(u.expires_at)));
+    }
+    orgGrid.appendChild(makeInfoItem('Expiry', expVal));
+
+    orgGrid.appendChild(makeInfoItem('Created At', el('div', 'uinfo-val mono-num', formatShortTime(u.created_at))));
+    orgGrid.appendChild(makeInfoItem('Updated At', el('div', 'uinfo-val mono-num', formatShortTime(u.updated_at))));
+    orgGrid.appendChild(makeInfoItem('Note', el('div', 'uinfo-note-val', u.note || '—'), true));
+
+    secOrg.appendChild(orgGrid);
+    body.appendChild(secOrg);
+
+    // 3. Protocols & Traffic
+    var secTraffic = el('div', 'uinfo-section');
+    secTraffic.appendChild(el('h3', 'uinfo-sec-title', 'Protocols & Traffic'));
+    var trafficGrid = el('div', 'uinfo-grid');
+
+    var protoVal = el('div', 'uinfo-val');
+    var protos = u.protocols || ['ssh'];
+    for (var p = 0; p < protos.length; p++) {
+      protoVal.appendChild(el('span', protoPillClass(protos[p]), String(protos[p]).toUpperCase().replace('_', '-')));
+    }
+    trafficGrid.appendChild(makeInfoItem('Protocols', protoVal));
+
+    var maxDevText = Number(u.max_devices || 0) > 0 ? String(u.max_devices) : 'Unlimited';
+    trafficGrid.appendChild(makeInfoItem('Max Concurrent Devices', el('div', 'uinfo-val mono-num', maxDevText)));
+
+    var used = userEffectiveUsed(u);
+    var quota = Number(u.quota_bytes || 0);
+    var upTotal = Number(u.used_up_bytes || 0) + Number(u.pending_up_bytes || 0);
+    var dnTotal = Number(u.used_down_bytes || 0) + Number(u.pending_down_bytes || 0);
+
+    var usageWrap = el('div', 'uinfo-item is-full');
+    usageWrap.appendChild(el('span', 'uinfo-lbl', 'Traffic Usage'));
+    var usageRow = el('div', 'uinfo-val');
+    usageRow.appendChild(el('span', 'mono-num', formatBytes(used) + ' / ' + (quota > 0 ? formatBytes(quota) : '∞')));
+    usageRow.appendChild(el('span', 'field-hint', 'Remaining:'));
+    usageRow.appendChild(buildRemainingPill(u));
+    usageWrap.appendChild(usageRow);
+    usageWrap.appendChild(buildTrafficProgressSVG(used, quota, 'uinfo-traffic-bar'));
+    trafficGrid.appendChild(usageWrap);
+
+    var breakdownVal = el('div', 'uinfo-val mono-num', '↑ ' + formatBytes(upTotal) + '  ·  ↓ ' + formatBytes(dnTotal));
+    trafficGrid.appendChild(makeInfoItem('Upload / Download', breakdownVal));
+
+    var upBps = Number(u.live_up_bps || 0);
+    var dnBps = Number(u.live_down_bps || 0);
+    var speedVal = (upBps > 0 || dnBps > 0)
+      ? el('div', 'uinfo-val mono-num', '↑ ' + formatBPS(upBps) + '  ·  ↓ ' + formatBPS(dnBps))
+      : el('div', 'uinfo-val cell-muted', '—');
+    trafficGrid.appendChild(makeInfoItem('Live Speed', speedVal));
+
+    secTraffic.appendChild(trafficGrid);
+    body.appendChild(secTraffic);
+
+    // 4. Credentials & Token Management
+    var secCred = el('div', 'uinfo-section');
+    secCred.appendChild(el('h3', 'uinfo-sec-title', 'Credentials & Token Management'));
+    var credList = el('div', 'uinfo-cred-list');
+
+    var rotUUIDBtn = el('button', 'btn btn-subtle btn-sm', 'Rotate UUID');
+    rotUUIDBtn.type = 'button';
+    rotUUIDBtn.addEventListener('click', function () {
+      handleUserRowAction('rotate-uuid', u.username, null, true);
+    });
+    credList.appendChild(makeCredBlock('UUID', u.uuid || '', 'Copied UUID', rotUUIDBtn));
+
+    var subDisplay = u.sub_url || u.sub_token || '';
+    var subLabel = u.sub_url ? 'Subscription Portal Link' : 'Subscription Token';
+    var subToast = u.sub_url ? 'Copied subscription URL' : 'Copied subscription token';
+    var rotTokBtn = el('button', 'btn btn-subtle btn-sm', 'Rotate Token');
+    rotTokBtn.type = 'button';
+    rotTokBtn.addEventListener('click', function () {
+      handleUserRowAction('rotate-token', u.username, null, true);
+    });
+    credList.appendChild(makeCredBlock(subLabel, subDisplay, subToast, rotTokBtn));
+
+    if (protos.indexOf('ssh') !== -1) {
+      credList.appendChild(makeCredBlock('SSH Username', u.username, 'Copied SSH username', null));
+    }
+
+    secCred.appendChild(credList);
+    body.appendChild(secCred);
+
+    // Footer Quick Actions
+    var kickBtn = byId('uinfo-kick-btn');
+    var resetBtn = byId('uinfo-reset-btn');
+    var editBtn = byId('uinfo-edit-btn');
+    var qrBtn = byId('uinfo-qr-btn');
+
+    var activeSessions = Number(u.active_sessions || 0);
+    var activeDevices = Number(u.active_devices || 0);
+    var hasActive = activeSessions > 0 || activeDevices > 0;
+    if (kickBtn) {
+      kickBtn.disabled = !hasActive;
+      kickBtn.setAttribute('data-username', u.username);
+      kickBtn.setAttribute('title', hasActive
+        ? ('Disconnect ' + (activeSessions || activeDevices) + ' active session(s)')
+        : 'No active sessions to kick');
+    }
+    if (resetBtn) resetBtn.setAttribute('data-username', u.username);
+    if (editBtn) editBtn.setAttribute('data-username', u.username);
+    if (qrBtn) qrBtn.setAttribute('data-username', u.username);
+  }
+
+  function openUserInfoModal(username, prefetched) {
+    var u = prefetched || findUserInState(username);
+    if (!u) return;
+    openModal('modal-user-info');
+    state.infoUsername = u.username;
+    renderUserInfoModal(u);
+
+    // Background fetch to ensure live metrics and timestamps are current.
+    if (!prefetched) {
+      apiFetch('/api/v1/users/' + encodeURIComponent(u.username))
+        .then(function (fresh) {
+          upsertUserInState(fresh);
+          if (state.infoUsername === u.username) {
+            renderUserInfoModal(fresh);
+          }
+        })
+        .catch(function () {});
+    }
   }
 
   function openEditUserModal(u) {
@@ -1288,34 +1840,63 @@
       });
   }
 
-  function handleUserRowAction(action, username) {
+  function handleUserRowAction(action, username, triggerEl, fromInfoModal) {
     var u = findUserInState(username);
     var enc = encodeURIComponent(username);
     if (action === 'qr') {
       openUserQRModal(username, '');
+    } else if (action === 'info') {
+      openUserInfoModal(username, null);
     } else if (action === 'edit') {
       openEditUserModal(u);
     } else if (action === 'toggle-lock' && u) {
-      apiFetch('/api/v1/users/' + enc, { method: 'PATCH', body: { locked: !u.locked } })
-        .then(function () {
-          showToast((u.locked ? 'Unlocked ' : 'Locked ') + username, false);
-          loadUsers();
+      if (triggerEl) {
+        if (triggerEl.disabled) return;
+        triggerEl.disabled = true;
+        triggerEl.classList.add('is-busy');
+      }
+      var nextLocked = !u.locked;
+      apiFetch('/api/v1/users/' + enc, { method: 'PATCH', body: { locked: nextLocked } })
+        .then(function (updated) {
+          showToast((nextLocked ? 'Locked ' : 'Enabled ') + username, false);
+          if (updated && updated.username) {
+            upsertUserInState(updated);
+          } else {
+            loadUsers();
+          }
         })
-        .catch(function (err) { showToast(err.message, true); });
+        .catch(function (err) {
+          showToast(err.message, true);
+          if (triggerEl) {
+            triggerEl.disabled = false;
+            triggerEl.classList.remove('is-busy');
+          }
+        });
     } else if (action === 'kick') {
-      apiFetch('/api/v1/users/' + enc + '/kick', { method: 'POST' })
-        .then(function (r) {
-          showToast('Kicked ' + (r.kicked || 0) + ' active session(s) for ' + username, false);
-          loadUsers();
-        })
-        .catch(function (err) { showToast(err.message, true); });
+      askConfirm('Kick Active Sessions', 'Disconnect all active sessions for "' + username + '" right now?', function () {
+        apiFetch('/api/v1/users/' + enc + '/kick', { method: 'POST' })
+          .then(function (r) {
+            showToast('Kicked ' + (r.kicked || 0) + ' active session(s) for ' + username, false);
+            if (fromInfoModal) {
+              refreshAndReopenUserInfo(username);
+            } else {
+              closeModals();
+              loadUsers();
+            }
+          })
+          .catch(function (err) { showToast(err.message, true); });
+      });
     } else if (action === 'reset-quota') {
       askConfirm('Reset Traffic Usage', 'Reset persisted and live traffic counters for "' + username + '" to 0 B?', function () {
         apiFetch('/api/v1/users/' + enc + '/reset-quota', { method: 'POST' })
           .then(function () {
             showToast('Reset usage for ' + username, false);
-            closeModals();
-            loadUsers();
+            if (fromInfoModal) {
+              refreshAndReopenUserInfo(username);
+            } else {
+              closeModals();
+              loadUsers();
+            }
           })
           .catch(function (err) { showToast(err.message, true); });
       });
@@ -1324,8 +1905,12 @@
         apiFetch('/api/v1/users/' + enc + '/rotate-token', { method: 'POST' })
           .then(function () {
             showToast('Rotated /sub/ token for ' + username, false);
-            loadUsers();
-            openUserQRModal(username, '');
+            if (fromInfoModal) {
+              refreshAndReopenUserInfo(username);
+            } else {
+              loadUsers();
+              openUserQRModal(username, '');
+            }
           })
           .catch(function (err) { showToast(err.message, true); });
       });
@@ -1334,8 +1919,12 @@
         apiFetch('/api/v1/users/' + enc + '/rotate-uuid', { method: 'POST' })
           .then(function () {
             showToast('Rotated VLESS UUID for ' + username, false);
-            loadUsers();
-            openUserQRModal(username, '');
+            if (fromInfoModal) {
+              refreshAndReopenUserInfo(username);
+            } else {
+              loadUsers();
+              openUserQRModal(username, '');
+            }
           })
           .catch(function (err) { showToast(err.message, true); });
       });
@@ -1647,7 +2236,7 @@
 
       var jumpTile = t.closest('[data-jump-status]');
       if (jumpTile) {
-        state.userFilter.status = jumpTile.getAttribute('data-jump-status') || '';
+        state.userFilter.status = normalizeUserStatusFilter(jumpTile.getAttribute('data-jump-status') || '');
         state.usersOffset = 0;
         syncStatusChipUI();
         switchView('users');
@@ -1691,26 +2280,16 @@
 
       var stChip = t.closest('[data-user-status]');
       if (stChip) {
-        state.userFilter.status = stChip.getAttribute('data-user-status') || '';
+        state.userFilter.status = normalizeUserStatusFilter(stChip.getAttribute('data-user-status') || '');
         state.usersOffset = 0;
         syncStatusChipUI();
-        loadUsers();
-        return;
-      }
-
-      var prChip = t.closest('[data-user-proto]');
-      if (prChip) {
-        state.userFilter.protocol = prChip.getAttribute('data-user-proto') || '';
-        state.usersOffset = 0;
-        var pChips = document.querySelectorAll('[data-user-proto]');
-        for (var p = 0; p < pChips.length; p++) pChips[p].classList.toggle('is-active', pChips[p] === prChip);
-        loadUsers();
+        renderUsersTable();
         return;
       }
 
       var userAct = t.closest('[data-user-act]');
       if (userAct) {
-        handleUserRowAction(userAct.getAttribute('data-user-act'), userAct.getAttribute('data-username'));
+        handleUserRowAction(userAct.getAttribute('data-user-act'), userAct.getAttribute('data-username'), userAct, false);
         return;
       }
 
@@ -1772,8 +2351,24 @@
       }
     });
 
-    byId('users-refresh-btn').addEventListener('click', function () { loadGroups(); loadUsers(); });
+    byId('users-refresh-btn').addEventListener('click', triggerUsersRefresh);
     byId('open-create-user-btn').addEventListener('click', openCreateUserModal);
+    byId('uinfo-kick-btn').addEventListener('click', function () {
+      var uname = this.getAttribute('data-username');
+      if (uname && !this.disabled) handleUserRowAction('kick', uname, this, true);
+    });
+    byId('uinfo-reset-btn').addEventListener('click', function () {
+      var uname = this.getAttribute('data-username');
+      if (uname) handleUserRowAction('reset-quota', uname, this, true);
+    });
+    byId('uinfo-edit-btn').addEventListener('click', function () {
+      var uname = this.getAttribute('data-username');
+      if (uname) openEditUserModal(findUserInState(uname));
+    });
+    byId('uinfo-qr-btn').addEventListener('click', function () {
+      var uname = this.getAttribute('data-username');
+      if (uname) openUserQRModal(uname, '');
+    });
     byId('cu-proto-ssh').addEventListener('change', syncCreatePasswordVisibility);
     byId('cu-gen-pass-btn').addEventListener('click', function () {
       byId('cu-password').value = generateCSPRNGPassword(16);
@@ -1793,26 +2388,38 @@
       state.searchTimer = setTimeout(function () {
         state.userFilter.q = val;
         state.usersOffset = 0;
-        loadUsers();
-      }, 250);
+        renderUsersTable();
+      }, 180);
     });
 
     byId('users-group-select').addEventListener('change', function () {
       state.userFilter.group = this.value;
       state.usersOffset = 0;
-      loadUsers();
+      renderUsersTable();
+    });
+
+    byId('users-proto-select').addEventListener('change', function () {
+      state.userFilter.protocol = this.value;
+      state.usersOffset = 0;
+      renderUsersTable();
+    });
+
+    byId('users-sort-select').addEventListener('change', function () {
+      state.userFilter.sort = this.value || 'newest';
+      state.usersOffset = 0;
+      renderUsersTable();
     });
 
     byId('users-prev-btn').addEventListener('click', function () {
       if (state.usersOffset >= PAGE_LIMIT) {
         state.usersOffset -= PAGE_LIMIT;
-        loadUsers();
+        renderUsersTable();
       }
     });
     byId('users-next-btn').addEventListener('click', function () {
       if (state.usersOffset + PAGE_LIMIT < state.usersTotal) {
         state.usersOffset += PAGE_LIMIT;
-        loadUsers();
+        renderUsersTable();
       }
     });
 

@@ -344,44 +344,74 @@
     </section>
 
     <!-- 2. USERS VIEW -->
-    <section id="view-users" class="view-pane is-hidden">
-      <div class="page-head">
-        <div>
-          <h1 class="page-title">Users</h1>
-          <p class="page-sub"><span id="users-total-label">0</span> accounts matched</p>
-        </div>
-        <div class="head-actions">
-          <button type="button" class="btn btn-subtle" id="users-refresh-btn">Refresh</button>
-          <button type="button" class="btn btn-primary" id="open-create-user-btn">Create user</button>
-        </div>
+    <section id="view-users" class="view-pane users-pane is-hidden">
+      <!-- Row 1: Slim Clickable Summary Strip -->
+      <div class="users-summary-strip" id="users-summary-strip" role="group" aria-label="Filter subscribers by status">
+        <button type="button" class="usum-seg is-active" data-user-status="" aria-pressed="true">
+          <span class="usum-lbl">Total</span>
+          <span class="usum-num mono-num" id="usum-total">0</span>
+        </button>
+        <button type="button" class="usum-seg tone-ok" data-user-status="online" aria-pressed="false">
+          <span class="usum-lbl"><span class="online-dot"></span>Online</span>
+          <span class="usum-num mono-num" id="usum-online">0</span>
+        </button>
+        <button type="button" class="usum-seg tone-ok" data-user-status="active" aria-pressed="false">
+          <span class="usum-lbl">Active</span>
+          <span class="usum-num mono-num" id="usum-active">0</span>
+        </button>
+        <button type="button" class="usum-seg tone-warn" data-user-status="depleting" aria-pressed="false">
+          <span class="usum-lbl">Depleting</span>
+          <span class="usum-num mono-num" id="usum-depleting">0</span>
+        </button>
+        <button type="button" class="usum-seg tone-danger" data-user-status="expired_exhausted" aria-pressed="false">
+          <span class="usum-lbl">Expired / Exhausted</span>
+          <span class="usum-num mono-num" id="usum-issues">0</span>
+        </button>
+        <button type="button" class="usum-seg tone-muted" data-user-status="locked" aria-pressed="false">
+          <span class="usum-lbl">Locked</span>
+          <span class="usum-num mono-num" id="usum-locked">0</span>
+        </button>
       </div>
 
-      <div class="card toolbar-card">
-        <div class="toolbar-top">
-          <input type="search" id="users-search-input" class="input search-input" placeholder="Search username, group, note, UUID, or last IP..." autocomplete="off">
-          <select id="users-group-select" class="input group-select" aria-label="Filter by group">
+      <!-- Row 2: Single-Line Action & Filter Toolbar -->
+      <div class="users-toolbar" id="users-toolbar">
+        <button type="button" class="btn btn-primary btn-sm users-new-btn" id="open-create-user-btn">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+          <span>New User</span>
+        </button>
+
+        <div class="users-toolbar-filters">
+          <div class="users-search-wrap">
+            <svg class="users-search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+            <input type="search" id="users-search-input" class="input users-search-input" placeholder="Search username, group, note, UUID..." autocomplete="off">
+          </div>
+          <select id="users-group-select" class="input users-filter-select" aria-label="Filter by group">
             <option value="">All groups</option>
           </select>
+          <select id="users-proto-select" class="input users-filter-select" aria-label="Filter by protocol">
+            <option value="">All protocols</option>
+            <option value="ssh">SSH</option>
+            <option value="vless_tcp">VLESS-TCP</option>
+            <option value="vless_ws">VLESS-WS</option>
+          </select>
+          <select id="users-sort-select" class="input users-filter-select" aria-label="Sort subscribers">
+            <option value="newest">Newest first</option>
+            <option value="oldest">Oldest first</option>
+            <option value="traffic_desc">Most traffic used</option>
+            <option value="expiring_soon">Expiring soon</option>
+            <option value="name_asc">Name A–Z</option>
+          </select>
         </div>
-        <div class="chip-bar" id="users-status-chips" role="group" aria-label="Filter by status">
-          <button type="button" class="chip is-active" data-user-status="">All</button>
-          <button type="button" class="chip" data-user-status="active">Active</button>
-          <button type="button" class="chip chip-warn" data-user-status="depleting">Depleting</button>
-          <button type="button" class="chip" data-user-status="exhausted">Exhausted</button>
-          <button type="button" class="chip" data-user-status="expired">Expired</button>
-          <button type="button" class="chip" data-user-status="locked">Locked</button>
-        </div>
-        <div class="chip-bar" id="users-proto-chips" role="group" aria-label="Filter by protocol">
-          <button type="button" class="chip is-active" data-user-proto="">All protocols</button>
-          <button type="button" class="chip" data-user-proto="ssh">SSH</button>
-          <button type="button" class="chip" data-user-proto="vless_tcp">VLESS-TCP</button>
-          <button type="button" class="chip" data-user-proto="vless_ws">VLESS-WS</button>
-        </div>
+
+        <button type="button" class="icon-btn is-icon-only btn-sm users-refresh-btn" id="users-refresh-btn" aria-label="Refresh users" title="Refresh">
+          <svg class="refresh-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"></polyline><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path></svg>
+        </button>
       </div>
 
-      <div class="card table-card">
-        <div id="users-table-wrap" class="table-scroll"></div>
-        <div class="pager-bar">
+      <!-- High-Density Users Table -->
+      <div class="card table-card users-table-card">
+        <div id="users-table-wrap" class="table-wrap users-table-wrap"></div>
+        <div class="pager-bar users-pager-bar">
           <span class="pager-info" id="users-page-info">Showing 0–0 of 0</span>
           <div class="pager-btns">
             <button type="button" class="btn btn-subtle btn-sm" id="users-prev-btn">Previous</button>
@@ -729,6 +759,28 @@
     <div id="qr-modal-body" class="qr-modal-content"></div>
     <div class="modal-foot">
       <button type="button" class="btn btn-primary" data-close-modal="1">Done</button>
+    </div>
+  </div>
+
+  <!-- Subscriber Information Modal -->
+  <div id="modal-user-info" class="modal-box modal-wide is-hidden">
+    <div class="modal-head uinfo-head">
+      <div class="uinfo-head-left">
+        <h2 class="modal-title" id="uinfo-title">Subscriber Information</h2>
+        <div class="uinfo-head-pills" id="uinfo-head-pills"></div>
+      </div>
+      <button type="button" class="icon-btn is-icon-only" data-close-modal="1" aria-label="Close">✕</button>
+    </div>
+    <div id="uinfo-body" class="uinfo-body"></div>
+    <div class="modal-foot uinfo-foot">
+      <div class="uinfo-foot-left">
+        <button type="button" class="btn btn-danger btn-sm" id="uinfo-kick-btn">Kick Active Sessions</button>
+        <button type="button" class="btn btn-subtle btn-sm" id="uinfo-reset-btn">Reset Traffic</button>
+      </div>
+      <div class="uinfo-foot-right">
+        <button type="button" class="btn btn-subtle btn-sm" id="uinfo-edit-btn">Edit</button>
+        <button type="button" class="btn btn-primary btn-sm" id="uinfo-qr-btn">Open QR / Share</button>
+      </div>
     </div>
   </div>
 
