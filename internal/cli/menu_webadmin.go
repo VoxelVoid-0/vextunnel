@@ -20,11 +20,12 @@ func (a *App) menuWebAdminSetup(ctx context.Context, sc *bufio.Scanner) error {
 	fmt.Fprintln(out, "   1. Enable / Switch Exposure Mode (Loopback Zero Trust / HTTPS Secret Path)")
 	fmt.Fprintln(out, "   2. Rotate Secret Ingress Path")
 	fmt.Fprintln(out, "   3. Reset Admin Password & Revoke All Browser Sessions")
-	fmt.Fprintln(out, "   4. Disable Web Admin Panel")
+	fmt.Fprintln(out, "   4. Reset / Disable Web Admin 2FA")
+	fmt.Fprintln(out, "   5. Disable Web Admin Panel")
 	fmt.Fprintln(out, "   0. Back")
 	fmt.Fprintln(out)
 
-	choice, err := a.promptRequired(sc, "Select action [0-4]: ")
+	choice, err := a.promptRequired(sc, "Select action [0-5]: ")
 	if err != nil {
 		return err
 	}
@@ -36,6 +37,8 @@ func (a *App) menuWebAdminSetup(ctx context.Context, sc *bufio.Scanner) error {
 	case "3":
 		return a.menuWebAdminResetPassword(ctx, sc, status)
 	case "4":
+		return a.menuWebAdminReset2FA(ctx, sc)
+	case "5":
 		return a.menuWebAdminDisable(ctx, sc)
 	default:
 		return fmt.Errorf("invalid web admin choice %q", choice)
@@ -57,7 +60,9 @@ func (a *App) renderWebAdminStatusHeader(info webAdminStatusInfo) {
 	fmt.Fprintf(out, "  Listen Addr     : %s\n", info.ListenAddr)
 	fmt.Fprintf(out, "  Panel URL       : %s\n", info.PanelURL)
 	fmt.Fprintf(out, "  Admin Username  : %s\n", userText)
-	fmt.Fprintf(out, "  Active Sessions : %d\n\n", info.ActiveSessions)
+	fmt.Fprintf(out, "  Active Sessions : %d\n", info.ActiveSessions)
+	fmt.Fprintf(out, "  2FA             : %s\n", formatAdmin2FASummaryStyled(info.TwoFAEnabled, info.TwoFAEnabledAt, info.TwoFARecoveryRemaining, st))
+	fmt.Fprintf(out, "  Session Timeout : %dh\n\n", info.SessionTTLHours)
 }
 
 func (a *App) menuWebAdminEnableOrSwitch(ctx context.Context, sc *bufio.Scanner, status webAdminStatusInfo) error {
@@ -235,6 +240,14 @@ func (a *App) collectWebAdminStatus(ctx context.Context) webAdminStatusInfo {
 		} else {
 			info.PasswordChangedAt = dbState.PasswordChangedAt
 		}
+	}
+	if sec, err := a.ReadAdmin2FAStatus(ctx); err == nil {
+		info.TwoFAEnabled = sec.Enabled
+		info.TwoFAEnabledAt = sec.EnabledAt
+		info.TwoFARecoveryRemaining = sec.RecoveryRemaining
+		info.SessionTTLHours = sec.SessionTTLHours
+	} else {
+		info.SessionTTLHours = 8
 	}
 	return info
 }

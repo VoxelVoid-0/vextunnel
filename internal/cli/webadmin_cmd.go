@@ -26,7 +26,11 @@ type webAdminStatusInfo struct {
 	Username            string `json:"username,omitempty"`
 	PasswordInitialized bool   `json:"password_initialized"`
 	PasswordChangedAt   string `json:"password_changed_at,omitempty"`
-	ActiveSessions      int    `json:"active_sessions"`
+	ActiveSessions         int    `json:"active_sessions"`
+	TwoFAEnabled           bool   `json:"totp_enabled"`
+	TwoFAEnabledAt         string `json:"totp_enabled_at,omitempty"`
+	TwoFARecoveryRemaining int    `json:"recovery_codes_remaining"`
+	SessionTTLHours        int    `json:"session_ttl_hours"`
 }
 
 func (a *App) cmdWebAdmin(ctx context.Context, args []string) error {
@@ -44,6 +48,10 @@ func (a *App) cmdWebAdmin(ctx context.Context, args []string) error {
 		return a.cmdWebAdminStatus(ctx, args[1:])
 	case "reset-password":
 		return a.cmdWebAdminResetPassword(ctx, args[1:])
+	case "reset-2fa":
+		return a.cmdWebAdminReset2FA(ctx, args[1:])
+	case "2fa-status":
+		return a.cmdWebAdmin2FAStatus(ctx, args[1:])
 	case "disable":
 		return a.cmdWebAdminDisable(ctx, args[1:])
 	default:
@@ -56,6 +64,8 @@ func (a *App) printWebAdminUsage(w io.Writer) {
 	fmt.Fprintln(w, "  webadmin setup [-username admin] [-password-stdin] [-mode loopback|ingress] [-listen 127.0.0.1:8089] [-base-path /vt-panel-...] [-regenerate-path]")
 	fmt.Fprintln(w, "  webadmin status [-json]")
 	fmt.Fprintln(w, "  webadmin reset-password [-username admin] [-password-stdin]")
+	fmt.Fprintln(w, "  webadmin reset-2fa [-yes]")
+	fmt.Fprintln(w, "  webadmin 2fa-status [-json]")
 	fmt.Fprintln(w, "  webadmin disable")
 }
 
@@ -153,7 +163,9 @@ func (a *App) cmdWebAdminStatus(ctx context.Context, args []string) error {
 	fmt.Fprintf(a.out(), "  Panel URL           : %s\n", info.PanelURL)
 	fmt.Fprintf(a.out(), "  Admin Username      : %s\n", firstNonEmpty(info.Username, "(not initialized)"))
 	fmt.Fprintf(a.out(), "  Password Initialized: %s\n", pwState)
-	fmt.Fprintf(a.out(), "  Active Sessions     : %d\n\n", info.ActiveSessions)
+	fmt.Fprintf(a.out(), "  Active Sessions     : %d\n", info.ActiveSessions)
+	fmt.Fprintf(a.out(), "  2FA                 : %s\n", formatAdmin2FASummaryPlain(info.TwoFAEnabled, info.TwoFAEnabledAt, info.TwoFARecoveryRemaining))
+	fmt.Fprintf(a.out(), "  Session Timeout     : %dh\n\n", info.SessionTTLHours)
 	return nil
 }
 

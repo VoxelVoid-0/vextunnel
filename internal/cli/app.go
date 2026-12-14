@@ -336,5 +336,5 @@ func (a *App) printCLIUsage(w io.Writer) {
 	fmt.Fprintln(w, "  backup [-filename f.db]   Trigger online SQLite VACUUM INTO backup")
 	fmt.Fprintln(w, "  update [-version v] [-force] Self-update VexTunnel release binary")
 	fmt.Fprintln(w, "  sysops <action>           Host network tuning, firewall, fail2ban, and unit helpers")
-	fmt.Fprintln(w, "  webadmin <action>         Configure embedded Web Admin Panel (setup|status|reset-password|disable)")
+	fmt.Fprintln(w, "  webadmin <action>         Configure embedded Web Admin Panel (setup|status|reset-password|reset-2fa|2fa-status|disable)")
 }

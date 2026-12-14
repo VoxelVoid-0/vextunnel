@@ -82,6 +82,8 @@ func runWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 		return runServeWithContext(ctx, args[1:], stderr)
 	case "cli":
 		return runCLIWithContext(ctx, args[1:], stdin, stdout, stderr)
+	case "admin":
+		return runAdminWithContext(ctx, args[1:], stdin, stdout, stderr)
 	case "doctor":
 		return runDoctorWithContext(ctx, args[1:], stdout, stderr)
 	default:
@@ -131,6 +133,7 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "Subcommands:")
 	fmt.Fprintln(w, "  serve     Run the unprivileged VexTunnel VPN daemon")
 	fmt.Fprintln(w, "  cli       Launch the administrative management CLI")
+	fmt.Fprintln(w, "  admin     Host-local Web Admin security rescue (reset-2fa, 2fa-status)")
 	fmt.Fprintln(w, "  doctor    Run security, socket, and environment self-audit checks")
 	fmt.Fprintln(w, "  version   Print the VexTunnel version and exit")
 	fmt.Fprintln(w)
