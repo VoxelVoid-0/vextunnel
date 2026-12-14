@@ -2,6 +2,7 @@ package adminapi
 
 import (
 	"context"
+	"net"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
@@ -48,6 +49,9 @@ func newV22TestFixture(t *testing.T) (*Client, *store.Store, *accounting.Manager
 			{Addr: ":443", Mode: config.ModeWSS, Enabled: true},
 		},
 		Telemetry: telemetry.NewCollector(),
+		PublicIP: telemetry.NewPublicIPResolverWithOptions(func(ctx context.Context, host string) ([]net.IP, error) {
+			return []net.IP{net.ParseIP("203.0.113.88")}, nil
+		}, 30*time.Minute, time.Second),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -128,6 +132,9 @@ func TestV22AdminAPISystemFilterRotateAndSessionKick(t *testing.T) {
 	if sys.Host.Kernel == "" || sys.Host.CPUModel == "" || sys.PublicHost != "vpn.example.com" || !sys.PortalEnabled || sys.PortalURL != "https://sub.example.com" {
 		t.Fatalf("unexpected /v1/system host/portal metadata: host=%+v pub=%q portal=%v url=%q",
 			sys.Host, sys.PublicHost, sys.PortalEnabled, sys.PortalURL)
+	}
+	if sys.Host.HostIPv4 != "" && sys.Host.HostIPv4Scope != telemetry.IPv4ScopePublic && sys.Host.HostIPv4Scope != telemetry.IPv4ScopePrivate {
+		t.Fatalf("unexpected host_ipv4_scope=%q for host_ipv4=%q", sys.Host.HostIPv4Scope, sys.Host.HostIPv4)
 	}
 	// Sanitizer must strip any accidental /sub/<token> path from portal_url.
 	pub, pURL := resolveSystemPortalMeta(config.PortalConfig{

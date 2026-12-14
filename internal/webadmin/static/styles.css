@@ -239,19 +239,8 @@ html[data-sidebar="expanded"] .rail-brand-copy {
   letter-spacing: -0.02em;
   color: var(--text-primary);
   white-space: nowrap;
-}
-
-.version-pill {
-  padding: 1px 6px;
-  border-radius: 999px;
-  font-family: var(--mono);
-  font-variant-numeric: tabular-nums;
-  font-size: 0.66rem;
-  font-weight: 600;
-  color: var(--text-secondary);
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-subtle);
-  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .rail-toggle-btn {
@@ -442,19 +431,39 @@ html[data-sidebar="expanded"] .rail-util-btn {
   align-items: center;
   justify-content: center;
   width: 44px;
-  height: 30px;
+  height: 34px;
   padding: 0;
   border-radius: 8px;
-  background: var(--bg-card);
-  border: 1px solid var(--border-subtle);
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--text-secondary);
+  cursor: default;
+  user-select: none;
   min-width: 0;
 }
 
 html[data-sidebar="expanded"] .rail-operator {
   width: 100%;
   justify-content: flex-start;
-  padding: 0 10px;
-  gap: 8px;
+  padding: 0 9px;
+  gap: 9px;
+  background: var(--bg-card);
+  border-color: var(--border-subtle);
+}
+
+.operator-avatar {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  color: var(--text-secondary);
+}
+
+.operator-icon {
+  display: block;
 }
 
 .operator-name {
@@ -473,6 +482,17 @@ html[data-sidebar="expanded"] .rail-operator {
   border-radius: 999px;
   background: var(--status-emerald-bright);
   flex-shrink: 0;
+}
+.operator-status-dot {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 7px;
+  height: 7px;
+  box-shadow: 0 0 0 2px var(--bg-sidebar);
+}
+html[data-sidebar="expanded"] .operator-status-dot {
+  box-shadow: 0 0 0 2px var(--bg-card);
 }
 .pulse-dot.is-paused { background: var(--text-muted); }
 .pulse-dot.is-err { background: var(--status-rose); }
@@ -1240,6 +1260,17 @@ html[data-sidebar="expanded"] .rail-operator {
 .icon-btn.is-icon-only { width: 32px; height: 32px; padding: 0; }
 .btn:disabled { opacity: 0.5; cursor: not-allowed; }
 
+@keyframes vt-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+.refresh-icon.is-spinning,
+#ov-refresh-btn svg.is-spinning {
+  animation: vt-spin 0.45s linear infinite;
+  transform-origin: center;
+}
+
 .btn:focus-visible, .icon-btn:focus-visible, .rail-btn:focus-visible,
 .rail-toggle-btn:focus-visible, .rail-util-btn:focus-visible, .seg-btn:focus-visible,
 .eye-btn:focus-visible, .sub-kpi-tile:focus-visible, .input:focus-visible,
@@ -1518,7 +1549,7 @@ html[data-sidebar="expanded"] .rail-operator {
 .toast {
   position: fixed;
   right: 20px;
-  bottom: 20px;
+  bottom: 60px;
   z-index: 80;
   padding: 10px 15px;
   border-radius: 10px;
@@ -1719,10 +1750,15 @@ html[data-sidebar="expanded"] .rail-operator {
   }
   .rail-operator,
   html[data-sidebar="expanded"] .rail-operator {
-    width: 30px;
+    width: 34px;
     height: 32px;
     padding: 0;
     justify-content: center;
+    background: transparent;
+    border-color: transparent;
+  }
+  html[data-sidebar="expanded"] .operator-status-dot {
+    box-shadow: 0 0 0 2px var(--bg-sidebar);
   }
   .workspace {
     padding: 12px 14px 20px;

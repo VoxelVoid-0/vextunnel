@@ -109,6 +109,11 @@ func (s *Server) handleSystem(w http.ResponseWriter, r *http.Request) {
 	}
 
 	publicHost, portalURL := resolveSystemPortalMeta(s.opts.Portal)
+	if s.publicIP != nil {
+		hostSnap.HostIPv4, hostSnap.HostIPv4Scope = s.publicIP.Resolve(hostSnap.HostIPv4, publicHost)
+	} else if hostSnap.HostIPv4 != "" && hostSnap.HostIPv4Scope == "" {
+		hostSnap.HostIPv4Scope = telemetry.ClassifyIPv4Scope(hostSnap.HostIPv4)
+	}
 
 	writeJSON(w, http.StatusOK, SystemResponse{
 		Status:           "ok",

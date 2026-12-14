@@ -217,6 +217,12 @@ func TestAuthenticatedSPAAndConstantBasePathRedirect(t *testing.T) {
 		`vex_sidebar_expanded`,
 		`class="ov-bar ov-status-bar"`,
 		`id="ov-refresh-btn"`,
+		`class="refresh-icon"`,
+		`class="operator-avatar"`,
+		`class="pulse-dot operator-status-dot"`,
+		`id="ov-ep-ipv4-lbl"`,
+		`@keyframes vt-spin`,
+		`bottom: 60px;`,
 		`class="kpi-row"`,
 		`id="kpi-card-cpu"`,
 		`class="hero-split"`,
@@ -245,5 +251,8 @@ func TestAuthenticatedSPAAndConstantBasePathRedirect(t *testing.T) {
 	}
 	if strings.Contains(appHTML, `class="topbar"`) {
 		t.Fatalf("authenticated SPA still contains legacy Wave 1 topbar")
+	}
+	if strings.Contains(appHTML, `id="rail-version"`) {
+		t.Fatalf("authenticated SPA still contains duplicate sidebar version pill")
 	}
 }

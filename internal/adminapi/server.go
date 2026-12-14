@@ -67,6 +67,7 @@ type Options struct {
 	VLESS      config.VLESSConfig
 	Listeners  []config.ListenerConfig
 	Telemetry  *telemetry.Collector
+	PublicIP   *telemetry.PublicIPResolver
 	Logger     *slog.Logger
 }
 
@@ -74,6 +75,7 @@ type Options struct {
 // or a hardened TCP4 listener.
 type Server struct {
 	opts        Options
+	publicIP    *telemetry.PublicIPResolver
 	authHash    [32]byte
 	hasAuth     bool
 	startedAt   time.Time
@@ -103,6 +105,9 @@ func New(opts Options) (*Server, error) {
 	if opts.Telemetry == nil {
 		opts.Telemetry = telemetry.NewCollector()
 	}
+	if opts.PublicIP == nil {
+		opts.PublicIP = telemetry.NewPublicIPResolver()
+	}
 	logger := opts.Logger
 	if logger == nil {
 		logger = slog.Default()
@@ -110,6 +115,7 @@ func New(opts Options) (*Server, error) {
 
 	s := &Server{
 		opts:      opts,
+		publicIP:  opts.PublicIP,
 		startedAt: time.Now().UTC(),
 		logger:    logger,
 	}

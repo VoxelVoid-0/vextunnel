@@ -35,7 +35,6 @@
         </span>
         <div class="rail-brand-copy">
           <span class="brand-name">VexTunnel</span>
-          <span class="version-pill" id="rail-version">v2.3</span>
         </div>
       </div>
       <button type="button" class="rail-toggle-btn" id="sidebar-toggle-btn" aria-label="Toggle sidebar width" aria-expanded="false" title="Expand sidebar">
@@ -74,8 +73,11 @@
         <svg class="rail-icon icon-sun" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"></circle><line x1="12" y1="1" x2="12" y2="3"></line><line x1="12" y1="21" x2="12" y2="23"></line><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line><line x1="1" y1="12" x2="3" y2="12"></line><line x1="21" y1="12" x2="23" y2="12"></line><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line></svg>
         <span class="rail-label">Theme</span>
       </button>
-      <div class="rail-operator" id="rail-operator-chip" title="Signed-in operator">
-        <span class="pulse-dot" id="poll-dot"></span>
+      <div class="rail-operator" id="rail-operator-chip" title="Signed in as operator" aria-label="Signed-in operator">
+        <span class="operator-avatar" aria-hidden="true">
+          <svg class="rail-icon operator-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>
+          <span class="pulse-dot operator-status-dot" id="poll-dot"></span>
+        </span>
         <span class="operator-name rail-label" id="admin-username-label">admin</span>
       </div>
       <button type="button" class="rail-util-btn is-logout" id="logout-btn" aria-label="Sign out" title="Sign out">
@@ -108,7 +110,7 @@
             <span>Backup DB</span>
           </button>
           <button type="button" class="icon-btn is-icon-only btn-sm" id="ov-refresh-btn" aria-label="Refresh overview" title="Refresh">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"></polyline><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path></svg>
+            <svg class="refresh-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"></polyline><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path></svg>
           </button>
         </div>
       </div>
@@ -326,7 +328,7 @@
             <span class="footer-ep-val mono-num" id="ov-ep-public-host">—</span>
           </span>
           <span class="footer-ep">
-            <span class="footer-ep-lbl">IPv4</span>
+            <span class="footer-ep-lbl" id="ov-ep-ipv4-lbl">IPv4</span>
             <span class="footer-ep-val mono-num" id="ov-ep-ipv4">—</span>
           </span>
           <span class="footer-ep">

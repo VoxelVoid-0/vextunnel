@@ -42,6 +42,7 @@
     speedMode: 'tunnel',
     privacyMasked: false,
     sidebarExpanded: false,
+    overviewRefreshing: false,
     lastSys: null,
     history: {
       tunUp: [],
@@ -453,6 +454,7 @@
 
     var pubHost = sys.public_host ? String(sys.public_host).trim() : '';
     var ipv4 = h.host_ipv4 ? String(h.host_ipv4).trim() : '';
+    var ipScope = h.host_ipv4_scope ? String(h.host_ipv4_scope).trim().toLowerCase() : '';
     var portalDisplay = '';
     if (sys.portal_url) {
       portalDisplay = stripScheme(sys.portal_url);
@@ -461,6 +463,7 @@
     }
 
     setText('ov-ep-public-host', pubHost ? (masked ? '•••••' : pubHost) : 'Not set');
+    setText('ov-ep-ipv4-lbl', ipScope === 'private' ? 'LAN' : 'IPv4');
     setText('ov-ep-ipv4', ipv4 ? (masked ? '•••••' : ipv4) : 'Unavailable');
     if (!sys.portal_enabled && !portalDisplay) {
       setText('ov-ep-portal', 'Disabled');
@@ -571,7 +574,7 @@
 
   function loadOverview() {
     var dot = byId('poll-dot');
-    apiFetch('/api/v1/system')
+    return apiFetch('/api/v1/system')
       .then(function (sys) {
         if (dot) dot.classList.remove('is-err');
         state.lastSys = sys;
@@ -580,7 +583,6 @@
         var v = sys.vless || {};
         var verLabel = sys.version ? ('v' + String(sys.version).replace(/^v/, '')) : 'dev';
 
-        setText('rail-version', verLabel);
         setText('ov-core-version', 'VexTunnel ' + verLabel);
         setText('ov-hostname', h.hostname || 'localhost');
 
@@ -695,8 +697,34 @@
       .finally(function () { if (btn) btn.disabled = false; });
   }
 
+  function triggerOverviewRefresh() {
+    if (state.overviewRefreshing) return;
+    state.overviewRefreshing = true;
+    var btn = byId('ov-refresh-btn');
+    var icon = btn ? btn.querySelector('svg') : null;
+    if (icon) icon.classList.add('is-spinning');
+    if (btn) btn.setAttribute('aria-busy', 'true');
+
+    var startedAt = Date.now();
+    var p = loadOverview();
+    var finish = function () {
+      var elapsed = Date.now() - startedAt;
+      var wait = Math.max(0, 450 - elapsed);
+      setTimeout(function () {
+        if (icon) icon.classList.remove('is-spinning');
+        if (btn) btn.removeAttribute('aria-busy');
+        state.overviewRefreshing = false;
+      }, wait);
+    };
+    if (p && typeof p.then === 'function') {
+      p.then(finish, finish);
+    } else {
+      finish();
+    }
+  }
+
   function refreshActiveView() {
-    if (state.view === 'overview') loadOverview();
+    if (state.view === 'overview') triggerOverviewRefresh();
     else if (state.view === 'users') { loadGroups(); loadUsers(); }
     else if (state.view === 'sessions') loadLiveSessions();
     else if (state.view === 'logs') loadActiveLogsTab();
@@ -1575,7 +1603,7 @@
   function bindEvents() {
     setText('admin-username-label', state.username);
     var opChip = byId('rail-operator-chip');
-    if (opChip) opChip.setAttribute('title', 'Operator: ' + state.username);
+    if (opChip) opChip.setAttribute('title', 'Signed in as ' + state.username);
     applySidebarState();
 
     var sidebarToggleBtn = byId('sidebar-toggle-btn');

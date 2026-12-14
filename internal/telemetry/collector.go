@@ -31,6 +31,7 @@ type Snapshot struct {
 	UptimeSec      int64   `json:"uptime_sec"`
 	Uptime         string  `json:"uptime"`
 	HostIPv4       string  `json:"host_ipv4"`
+	HostIPv4Scope  string  `json:"host_ipv4_scope,omitempty"`
 	HostIPv6       string  `json:"host_ipv6"`
 	NetRxBytes     uint64  `json:"net_rx_bytes"`
 	NetTxBytes     uint64  `json:"net_tx_bytes"`
@@ -178,6 +179,7 @@ func (c *Collector) Collect() Snapshot {
 		UptimeSec:      ps.uptimeSec,
 		Uptime:         ps.uptime,
 		HostIPv4:       ps.hostIPv4,
+		HostIPv4Scope:  ClassifyIPv4Scope(ps.hostIPv4),
 		HostIPv6:       ps.hostIPv6,
 		NetRxBytes:     ps.net.RxBytes,
 		NetTxBytes:     ps.net.TxBytes,
