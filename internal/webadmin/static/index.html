@@ -422,79 +422,131 @@
     </section>
 
     <!-- 3. LIVE SESSIONS VIEW -->
-    <section id="view-sessions" class="view-pane is-hidden">
-      <div class="page-head">
-        <div>
-          <h1 class="page-title">Live Sessions</h1>
-          <p class="page-sub">Auto-updates every 3 seconds while visible.</p>
+    <section id="view-sessions" class="view-pane sessions-pane is-hidden">
+      <!-- Row 1: Slim 4-Segment Summary Strip -->
+      <div class="sessions-summary-strip" id="sessions-summary-strip" aria-label="Live sessions summary">
+        <div class="ssum-seg tone-ok">
+          <span class="ssum-lbl"><span class="online-dot"></span>Online Users</span>
+          <span class="ssum-num mono-num" id="ssum-users">0</span>
         </div>
-        <div class="head-actions">
-          <button type="button" class="btn btn-subtle" id="sessions-refresh-btn">Refresh</button>
+        <div class="ssum-seg tone-accent">
+          <span class="ssum-lbl">Active Devices (IPs)</span>
+          <span class="ssum-num mono-num" id="ssum-devices">0</span>
         </div>
-      </div>
-
-      <div class="card toolbar-card">
-        <div class="toolbar-top">
-          <input type="search" id="sessions-filter-input" class="input search-input" placeholder="Filter by username or client IP..." autocomplete="off">
+        <div class="ssum-seg">
+          <span class="ssum-lbl">Total Streams</span>
+          <span class="ssum-num mono-num" id="ssum-streams">0</span>
         </div>
-        <div class="chip-bar" id="sessions-proto-chips" role="group" aria-label="Filter sessions by protocol">
-          <button type="button" class="chip is-active" data-sess-proto="">All</button>
-          <button type="button" class="chip" data-sess-proto="ssh">SSH</button>
-          <button type="button" class="chip" data-sess-proto="vless_tcp">VLESS-TCP</button>
-          <button type="button" class="chip" data-sess-proto="vless_ws">VLESS-WS</button>
+        <div class="ssum-seg ssum-seg-traffic">
+          <span class="ssum-lbl">Active Session Traffic</span>
+          <span class="ssum-traffic mono-num" id="ssum-traffic"><span class="traffic-up" id="ssum-up">↑ 0 B</span><span class="traffic-sep" aria-hidden="true">·</span><span class="traffic-down" id="ssum-down">↓ 0 B</span></span>
         </div>
       </div>
 
-      <div class="card table-card">
-        <div id="sessions-table-wrap" class="table-scroll"></div>
+      <!-- Row 2: Single-Line Sessions Toolbar -->
+      <div class="sessions-toolbar" id="sessions-toolbar">
+        <div class="users-search-wrap">
+          <svg class="users-search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+          <input type="search" id="sessions-filter-input" class="input users-search-input" placeholder="Filter by username or client IP..." autocomplete="off">
+        </div>
+        <select id="sessions-proto-select" class="input users-filter-select" aria-label="Filter sessions by protocol">
+          <option value="">All protocols</option>
+          <option value="ssh">SSH</option>
+          <option value="vless_tcp">VLESS-TCP</option>
+          <option value="vless_ws">VLESS-WS</option>
+        </select>
+        <div class="seg-toggle sessions-view-toggle" id="sessions-view-toggle" role="group" aria-label="Sessions view mode">
+          <button type="button" class="seg-btn is-active" data-sess-view="grouped" aria-pressed="true">Grouped</button>
+          <button type="button" class="seg-btn" data-sess-view="raw" aria-pressed="false">Raw Streams</button>
+        </div>
+        <span class="live-poll-chip" id="sessions-live-chip" title="Auto-updates every 3 seconds while visible">
+          <span class="online-dot"></span>
+          <span>Live 3s</span>
+        </span>
+        <button type="button" class="icon-btn is-icon-only btn-sm sessions-refresh-btn" id="sessions-refresh-btn" aria-label="Refresh live sessions" title="Refresh">
+          <svg class="refresh-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"></polyline><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path></svg>
+        </button>
+      </div>
+
+      <div class="card table-card sessions-table-card">
+        <div id="sessions-table-wrap" class="table-wrap sessions-table-wrap"></div>
       </div>
     </section>
 
     <!-- 4. LOGS & AUDIT VIEW -->
-    <section id="view-logs" class="view-pane is-hidden">
-      <div class="page-head">
-        <div>
-          <h1 class="page-title">Logs &amp; Audit</h1>
-          <p class="page-sub">In-memory daemon ring buffer and persistent SQLite audit trail.</p>
+    <section id="view-logs" class="view-pane logs-pane is-hidden">
+      <!-- Compact Unified Header Bar -->
+      <div class="logs-header-bar" id="logs-header-bar">
+        <div class="seg-toggle logs-view-switch" role="tablist" aria-label="Logs console views">
+          <button type="button" class="seg-btn logs-tab-btn is-active" data-log-tab="daemon" role="tab" aria-selected="true">
+            <span>Daemon Logs</span>
+            <span class="tab-count mono-num" id="logs-daemon-count">0</span>
+          </button>
+          <button type="button" class="seg-btn logs-tab-btn" data-log-tab="audit" role="tab" aria-selected="false">
+            <span>Audit Logs</span>
+            <span class="tab-count mono-num" id="logs-audit-count">0</span>
+          </button>
         </div>
-        <div class="head-actions">
-          <button type="button" class="btn btn-subtle" id="logs-refresh-btn">Refresh</button>
-          <button type="button" class="btn btn-primary" id="create-backup-btn">Create SQLite backup</button>
-        </div>
-      </div>
-
-      <div class="subtab-bar">
-        <button type="button" class="subtab-btn is-active" data-log-tab="daemon">Daemon Logs</button>
-        <button type="button" class="subtab-btn" data-log-tab="audit">Audit Logs</button>
-      </div>
-
-      <div id="panel-logs-daemon">
-        <div class="card toolbar-card">
-          <div class="toolbar-top">
-            <input type="search" id="daemon-logs-search" class="input search-input" placeholder="Search log message or attributes..." autocomplete="off">
-          </div>
-          <div class="chip-bar" id="daemon-level-chips">
-            <button type="button" class="chip is-active" data-log-level="">ALL</button>
-            <button type="button" class="chip" data-log-level="INFO">INFO</button>
-            <button type="button" class="chip chip-warn" data-log-level="WARN">WARN</button>
-            <button type="button" class="chip chip-danger" data-log-level="ERROR">ERROR</button>
-          </div>
-        </div>
-        <div class="card log-card">
-          <div id="daemon-logs-list" class="log-stream"></div>
+        <div class="logs-header-actions">
+          <button type="button" class="btn btn-cyan-subtle btn-sm" id="create-backup-btn">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+            <span>Backup DB</span>
+          </button>
+          <button type="button" class="icon-btn is-icon-only btn-sm logs-refresh-btn" id="logs-refresh-btn" aria-label="Refresh logs" title="Refresh">
+            <svg class="refresh-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"></polyline><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path></svg>
+          </button>
         </div>
       </div>
 
-      <div id="panel-logs-audit" class="is-hidden">
-        <div class="card toolbar-card">
-          <div class="toolbar-top">
-            <input type="search" id="audit-user-input" class="input" placeholder="Filter by exact username (optional)..." autocomplete="off">
-            <input type="search" id="audit-search-input" class="input search-input" placeholder="Search event, IP, or detail..." autocomplete="off">
-            <button type="button" class="btn btn-subtle" id="audit-apply-btn">Filter</button>
+      <!-- Sub-View A: Daemon Logs (Color-Coded Terminal Console) -->
+      <div id="panel-logs-daemon" class="logs-subpanel">
+        <div class="logs-toolbar" id="daemon-logs-toolbar">
+          <div class="users-search-wrap">
+            <svg class="users-search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+            <input type="search" id="daemon-logs-search" class="input users-search-input" placeholder="Search message, IP, user, or attribute..." autocomplete="off">
+          </div>
+          <div class="logs-level-bar" id="daemon-level-chips" role="group" aria-label="Filter daemon logs by severity">
+            <button type="button" class="chip lvl-chip is-active" data-log-level="">ALL <span class="lvl-count mono-num" id="log-cnt-all">0</span></button>
+            <button type="button" class="chip lvl-chip chip-ok" data-log-level="INFO">INFO <span class="lvl-count mono-num" id="log-cnt-info">0</span></button>
+            <button type="button" class="chip lvl-chip chip-warn" data-log-level="WARN">WARN <span class="lvl-count mono-num" id="log-cnt-warn">0</span></button>
+            <button type="button" class="chip lvl-chip chip-danger" data-log-level="ERROR">ERROR <span class="lvl-count mono-num" id="log-cnt-error">0</span></button>
+          </div>
+          <div class="logs-toolbar-actions">
+            <button type="button" class="btn btn-subtle btn-sm" id="daemon-pause-btn" aria-pressed="false" title="Pause or resume live daemon log polling">
+              <span class="pause-dot" id="daemon-pause-dot"></span>
+              <span id="daemon-pause-label">Pause</span>
+            </button>
+            <button type="button" class="btn btn-subtle btn-sm" id="daemon-copy-btn" title="Copy visible logs to clipboard">Copy</button>
+            <button type="button" class="btn btn-subtle btn-sm" id="daemon-download-btn" title="Download visible logs as .log file">Download .log</button>
           </div>
         </div>
-        <div class="card table-card">
-          <div id="audit-table-wrap" class="table-scroll"></div>
+        <div class="card log-card log-console-card" id="daemon-console-card">
+          <div id="daemon-logs-list" class="log-stream log-console"></div>
+        </div>
+      </div>
+
+      <!-- Sub-View B: Audit Logs (High-Density Semantic Table) -->
+      <div id="panel-logs-audit" class="logs-subpanel is-hidden">
+        <div class="logs-toolbar" id="audit-logs-toolbar">
+          <input type="search" id="audit-user-input" class="input audit-user-input" placeholder="Username (exact)..." autocomplete="off">
+          <div class="users-search-wrap">
+            <svg class="users-search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+            <input type="search" id="audit-search-input" class="input users-search-input" placeholder="Search event, IP, or detail..." autocomplete="off">
+          </div>
+          <select id="audit-category-select" class="input users-filter-select" aria-label="Filter audit logs by event category">
+            <option value="">All events</option>
+            <option value="auth">Auth</option>
+            <option value="users">Users</option>
+            <option value="sessions">Sessions / Kick</option>
+            <option value="system">Backup / System</option>
+          </select>
+          <div class="logs-toolbar-actions">
+            <button type="button" class="btn btn-primary btn-sm" id="audit-apply-btn">Apply</button>
+            <button type="button" class="btn btn-subtle btn-sm" id="audit-clear-btn">Clear</button>
+          </div>
+        </div>
+        <div class="card table-card audit-table-card">
+          <div id="audit-table-wrap" class="table-wrap audit-table-wrap"></div>
         </div>
       </div>
     </section>

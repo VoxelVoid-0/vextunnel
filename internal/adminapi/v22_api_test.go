@@ -126,7 +126,7 @@ func TestV22AdminAPISystemFilterRotateAndSessionKick(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GET /v1/system: %v", err)
 	}
-	if sys.ActiveDevices != 1 || sys.ActiveTCPConns != 2 || !sys.VLESS.Enabled || sys.DB.TotalUsers != 2 {
+	if sys.OnlineUsers != 1 || sys.ActiveDevices != 1 || sys.ActiveTCPConns != 2 || !sys.VLESS.Enabled || sys.DB.TotalUsers != 2 {
 		t.Fatalf("unexpected /v1/system payload: %+v", sys)
 	}
 	if sys.Host.Kernel == "" || sys.Host.CPUModel == "" || sys.PublicHost != "vpn.example.com" || !sys.PortalEnabled || sys.PortalURL != "https://sub.example.com" {
@@ -280,8 +280,8 @@ func TestSystemEndpointExposesActiveSessionsForSidebarSync(t *testing.T) {
 	if err != nil {
 		t.Fatalf("System(initial): %v", err)
 	}
-	if sys0.ActiveSessions != 0 {
-		t.Fatalf("initial ActiveSessions = %d, want 0", sys0.ActiveSessions)
+	if sys0.ActiveSessions != 0 || sys0.OnlineUsers != 0 {
+		t.Fatalf("initial ActiveSessions=%d OnlineUsers=%d, want 0, 0", sys0.ActiveSessions, sys0.OnlineUsers)
 	}
 
 	_, err = cli.CreateUser(ctx, CreateUserRequest{
@@ -319,8 +319,8 @@ func TestSystemEndpointExposesActiveSessionsForSidebarSync(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListSessions(active): %v", err)
 	}
-	if sys.ActiveSessions != 3 || sys.ActiveSessions != len(sessions) {
-		t.Fatalf("ActiveSessions=%d len(/v1/sessions)=%d, want 3==3", sys.ActiveSessions, len(sessions))
+	if sys.OnlineUsers != 1 || sys.ActiveSessions != 3 || sys.ActiveSessions != len(sessions) {
+		t.Fatalf("OnlineUsers=%d ActiveSessions=%d len(/v1/sessions)=%d, want 1, 3==3", sys.OnlineUsers, sys.ActiveSessions, len(sessions))
 	}
 
 	acct.UnregisterSession(s1)
@@ -332,8 +332,8 @@ func TestSystemEndpointExposesActiveSessionsForSidebarSync(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sys2.ActiveSessions != 2 || sys2.ActiveSessions != len(sessions2) {
-		t.Fatalf("after unregister ActiveSessions=%d len(/v1/sessions)=%d, want 2==2", sys2.ActiveSessions, len(sessions2))
+	if sys2.OnlineUsers != 1 || sys2.ActiveSessions != 2 || sys2.ActiveSessions != len(sessions2) {
+		t.Fatalf("after unregister OnlineUsers=%d ActiveSessions=%d len(/v1/sessions)=%d, want 1, 2==2", sys2.OnlineUsers, sys2.ActiveSessions, len(sessions2))
 	}
 
 	acct.UnregisterSession(s2)

@@ -35,11 +35,17 @@
     infoUsername: null,
     sessions: [],
     sessFilter: { q: '', proto: '' },
+    sessionsView: 'grouped',
+    sessionsRefreshing: false,
+    expandedSessionUsers: {},
     logTab: 'daemon',
+    logsRefreshing: false,
     daemonLogs: [],
+    daemonVisibleLogs: [],
+    daemonPaused: false,
     daemonFilter: { level: '', q: '' },
     auditLogs: [],
-    auditFilter: { username: '', q: '' },
+    auditFilter: { username: '', q: '', category: '' },
     editPendingFirstUse: false,
     confirmFn: null,
     speedMode: 'tunnel',
@@ -63,6 +69,10 @@
   try {
     state.privacyMasked = localStorage.getItem('vt-privacy-mask') === '1';
     state.sidebarExpanded = localStorage.getItem('vex_sidebar_expanded') === 'true';
+    var savedSessView = localStorage.getItem('vex_sessions_view');
+    if (savedSessView === 'raw' || savedSessView === 'grouped') {
+      state.sessionsView = savedSessView;
+    }
   } catch (e) {}
 
   function byId(id) { return document.getElementById(id); }
@@ -307,6 +317,8 @@
       loadLiveSessions();
     } else if (view === 'logs') {
       loadActiveLogsTab();
+      if (state.logTab === 'daemon' && !state.auditLogs.length) loadAuditLogs();
+      else if (state.logTab === 'audit' && !state.daemonLogs.length) loadDaemonLogs();
     } else if (view === 'settings') {
       loadPortalBranding();
       loadAdminSessions();
@@ -328,11 +340,12 @@
       return;
     }
     if (dot) dot.classList.remove('is-paused');
-    if (state.view === 'overview' || state.view === 'sessions') {
+    if (state.view === 'overview' || state.view === 'sessions' || (state.view === 'logs' && state.logTab === 'daemon' && !state.daemonPaused)) {
       state.pollTimer = setInterval(function () {
         if (document.visibilityState === 'hidden') return;
         if (state.view === 'overview') loadOverview();
         else if (state.view === 'sessions') loadLiveSessions();
+        else if (state.view === 'logs' && state.logTab === 'daemon' && !state.daemonPaused) loadDaemonLogs();
       }, POLL_MS);
     }
   }
@@ -575,6 +588,23 @@
     setText('ov-services-count', activeCount + '/' + services.length);
   }
 
+  function updateNavSessionsBadge(onlineUsers, activeDevices, activeStreams) {
+    var u = Math.max(0, Number(onlineUsers || 0));
+    var d = Math.max(0, Number(activeDevices || 0));
+    var s = Math.max(0, Number(activeStreams || 0));
+    setText('nav-sessions-count', u);
+    var navBtn = document.querySelector('[data-nav="sessions"]');
+    if (navBtn) {
+      navBtn.setAttribute(
+        'title',
+        'Live Sessions — ' +
+          u + (u === 1 ? ' online user' : ' online users') + ' · ' +
+          d + (d === 1 ? ' device' : ' devices') + ' · ' +
+          s + (s === 1 ? ' stream' : ' streams')
+      );
+    }
+  }
+
   function loadOverview() {
     var dot = byId('poll-dot');
     return apiFetch('/api/v1/system')
@@ -682,7 +712,7 @@
         }
 
         setText('nav-users-count', db.total_users || 0);
-        setText('nav-sessions-count', sys.active_sessions || 0);
+        updateNavSessionsBadge(sys.online_users || 0, sys.active_devices || 0, sys.active_sessions || 0);
       })
       .catch(function () {
         if (dot) dot.classList.add('is-err');
@@ -729,8 +759,8 @@
   function refreshActiveView() {
     if (state.view === 'overview') triggerOverviewRefresh();
     else if (state.view === 'users') triggerUsersRefresh();
-    else if (state.view === 'sessions') loadLiveSessions();
-    else if (state.view === 'logs') loadActiveLogsTab();
+    else if (state.view === 'sessions') triggerSessionsRefresh();
+    else if (state.view === 'logs') triggerLogsRefresh();
     else if (state.view === 'settings') { loadPortalBranding(); loadAdminSessions(); }
   }
 
@@ -945,9 +975,13 @@
     var depletingN = 0;
     var issuesN = 0;
     var lockedN = 0;
+    var devN = 0;
+    var streamN = 0;
     for (var i = 0; i < all.length; i++) {
       var u = all[i];
       if (isUserOnline(u)) onlineN++;
+      devN += Number(u.active_devices || 0);
+      streamN += Number(u.active_streams || u.active_sessions || 0);
       var st = String(u.status || 'active').toLowerCase();
       if (st === 'locked' || u.locked) lockedN++;
       else if (st === 'expired' || st === 'exhausted') issuesN++;
@@ -961,6 +995,7 @@
     setText('usum-issues', issuesN);
     setText('usum-locked', lockedN);
     setText('nav-users-count', all.length);
+    updateNavSessionsBadge(onlineN, devN, streamN);
   }
 
   function expirySortRank(u) {
@@ -1753,6 +1788,7 @@
     byId('eu-password').value = '';
     byId('eu-group').value = u.group_name || '';
     byId('eu-quota-gb').value = u.quota_bytes > 0 ? Number((u.quota_bytes / GiB).toFixed(2)) : 0;
+    syncEditQuotaChips(byId('eu-quota-gb').value);
     byId('eu-max-devices').value = u.max_devices || 1;
     byId('eu-expiry-days').value = (pendingFirstUse && u.expiry_days > 0) ? String(u.expiry_days) : '';
     byId('eu-first-use').checked = pendingFirstUse;
@@ -1942,33 +1978,241 @@
     }
   }
 
-  /* 3. LIVE SESSIONS VIEW */
-  function renderLiveSessions() {
-    var wrap = byId('sessions-table-wrap');
-    clearNode(wrap);
-    if (!wrap) return;
-    setText('nav-sessions-count', state.sessions.length);
+  function syncEditQuotaChips(val) {
+    var target = String(val);
+    var chips = document.querySelectorAll('[data-eu-quota]');
+    for (var i = 0; i < chips.length; i++) {
+      chips[i].classList.toggle('is-active', chips[i].getAttribute('data-eu-quota') === target);
+    }
+  }
 
-    var q = state.sessFilter.q.toLowerCase();
-    var pf = state.sessFilter.proto.toLowerCase();
-    var filtered = [];
-    for (var i = 0; i < state.sessions.length; i++) {
-      var s = state.sessions[i];
+  /* 3. LIVE SESSIONS VIEW — WAVE 3 GROUPED & RAW STREAMS */
+  function makeTrafficInline(upBytes, downBytes) {
+    var wrap = el('span', 'mono-num');
+    wrap.appendChild(el('span', 'traffic-up', '↑ ' + formatBytes(upBytes)));
+    wrap.appendChild(el('span', 'traffic-sep', '·'));
+    wrap.appendChild(el('span', 'traffic-down', '↓ ' + formatBytes(downBytes)));
+    return wrap;
+  }
+
+  function sortedProtoList(protoMap) {
+    var order = { ssh: 0, vless_tcp: 1, vless_ws: 2 };
+    var keys = Object.keys(protoMap || {});
+    keys.sort(function (a, b) {
+      var ra = order[a] !== undefined ? order[a] : 99;
+      var rb = order[b] !== undefined ? order[b] : 99;
+      if (ra !== rb) return ra - rb;
+      return a.localeCompare(b);
+    });
+    return keys;
+  }
+
+  function buildProtoPillsWrap(protos) {
+    var wrap = el('div', 'proto-inline');
+    for (var i = 0; i < protos.length; i++) {
+      wrap.appendChild(el('span', protoPillClass(protos[i]), String(protos[i]).toUpperCase().replace('_', '-')));
+    }
+    return wrap;
+  }
+
+  function syncSessionsViewToggle() {
+    var btns = document.querySelectorAll('[data-sess-view]');
+    for (var i = 0; i < btns.length; i++) {
+      var isAct = btns[i].getAttribute('data-sess-view') === state.sessionsView;
+      btns[i].classList.toggle('is-active', isAct);
+      btns[i].setAttribute('aria-pressed', isAct ? 'true' : 'false');
+    }
+  }
+
+  function computeSessionsSummary(list) {
+    var usersMap = {};
+    var devMap = {};
+    var totalUp = 0;
+    var totalDown = 0;
+    for (var i = 0; i < list.length; i++) {
+      var s = list[i];
+      var uname = String(s.username || '');
+      var ip = String(s.client_ip || '—');
+      if (uname) usersMap[uname] = true;
+      devMap[uname + '\u0000' + ip] = true;
+      totalUp += Number(s.up_bytes || 0);
+      totalDown += Number(s.down_bytes || 0);
+    }
+    return {
+      onlineUsers: Object.keys(usersMap).length,
+      activeDevices: Object.keys(devMap).length,
+      totalStreams: list.length,
+      totalUp: totalUp,
+      totalDown: totalDown
+    };
+  }
+
+  function renderGroupedSessionsTable(wrap, filtered, nowMs) {
+    var groupsMap = {};
+    for (var i = 0; i < filtered.length; i++) {
+      var s = filtered[i];
+      var uname = String(s.username || 'unknown');
+      var ip = String(s.client_ip || '—');
       var proto = String(s.proto || 'ssh').toLowerCase();
-      if (pf && proto !== pf) continue;
-      if (q) {
-        var hay = (String(s.username || '') + ' ' + String(s.client_ip || '') + ' ' + String(s.id || '')).toLowerCase();
-        if (hay.indexOf(q) === -1) continue;
+      var up = Number(s.up_bytes || 0);
+      var down = Number(s.down_bytes || 0);
+      var connMs = new Date(s.connected_at).getTime();
+      if (isNaN(connMs)) connMs = nowMs;
+
+      var g = groupsMap[uname];
+      if (!g) {
+        g = {
+          username: uname,
+          protos: {},
+          devicesMap: {},
+          streams: 0,
+          upBytes: 0,
+          downBytes: 0,
+          earliestMs: connMs
+        };
+        groupsMap[uname] = g;
       }
-      filtered.push(s);
+      g.protos[proto] = true;
+      g.streams++;
+      g.upBytes += up;
+      g.downBytes += down;
+      if (connMs < g.earliestMs) g.earliestMs = connMs;
+
+      var d = g.devicesMap[ip];
+      if (!d) {
+        d = {
+          client_ip: ip,
+          protos: {},
+          streams: 0,
+          upBytes: 0,
+          downBytes: 0,
+          earliestMs: connMs
+        };
+        g.devicesMap[ip] = d;
+      }
+      d.protos[proto] = true;
+      d.streams++;
+      d.upBytes += up;
+      d.downBytes += down;
+      if (connMs < d.earliestMs) d.earliestMs = connMs;
     }
 
-    if (!filtered.length) {
-      wrap.appendChild(el('div', 'empty-box', state.sessions.length ? 'No active sessions match the filter.' : 'No active client sessions right now.'));
-      return;
+    var groupKeys = Object.keys(groupsMap).sort(function (a, b) {
+      return a.toLowerCase().localeCompare(b.toLowerCase());
+    });
+
+    var tbl = el('table', 'sessions-table');
+    var thead = el('thead');
+    var hr = el('tr');
+    var cols = ['Subscriber', 'Protocols', 'Devices / Client IPs', 'Streams', 'Total Traffic', 'Longest Session', 'Action'];
+    for (var c = 0; c < cols.length; c++) hr.appendChild(el('th', '', cols[c]));
+    thead.appendChild(hr);
+    tbl.appendChild(thead);
+
+    var tbody = el('tbody');
+    for (var k = 0; k < groupKeys.length; k++) {
+      var grp = groupsMap[groupKeys[k]];
+      var devKeys = Object.keys(grp.devicesMap).sort();
+      var isExp = Boolean(state.expandedSessionUsers[grp.username]);
+
+      var tr = el('tr', 'sess-parent-row' + (isExp ? ' is-expanded' : ''));
+      tr.setAttribute('data-sess-toggle-user', grp.username);
+
+      // 1. Subscriber with expand chevron
+      var tdSub = el('td');
+      var subCell = el('div', 'sess-sub-cell');
+      var expBtn = el('button', 'sess-expand-btn', isExp ? '▾' : '▸');
+      expBtn.type = 'button';
+      expBtn.setAttribute('aria-expanded', isExp ? 'true' : 'false');
+      expBtn.setAttribute('aria-label', (isExp ? 'Collapse' : 'Expand') + ' devices for ' + grp.username);
+      expBtn.setAttribute('data-sess-toggle-user', grp.username);
+      subCell.appendChild(expBtn);
+      subCell.appendChild(el('span', 'sess-username', grp.username));
+      tdSub.appendChild(subCell);
+      tr.appendChild(tdSub);
+
+      // 2. Protocols
+      var tdProtos = el('td');
+      tdProtos.appendChild(buildProtoPillsWrap(sortedProtoList(grp.protos)));
+      tr.appendChild(tdProtos);
+
+      // 3. Devices / Client IPs
+      var tdIPs = el('td');
+      if (devKeys.length === 1) {
+        tdIPs.appendChild(el('span', 'mono-num sess-ip', devKeys[0]));
+      } else {
+        var ipPill = el('span', 'pill pill-mono pill-accent', devKeys.length + ' IPs');
+        ipPill.setAttribute('title', devKeys.join(', '));
+        tdIPs.appendChild(ipPill);
+      }
+      tr.appendChild(tdIPs);
+
+      // 4. Streams
+      var tdStreams = el('td');
+      tdStreams.appendChild(el('span', 'pill pill-mono', grp.streams + (grp.streams === 1 ? ' stream' : ' streams')));
+      tr.appendChild(tdStreams);
+
+      // 5. Total Traffic
+      var tdTraffic = el('td');
+      tdTraffic.appendChild(makeTrafficInline(grp.upBytes, grp.downBytes));
+      tr.appendChild(tdTraffic);
+
+      // 6. Longest Session
+      var durSec = Math.max(0, Math.floor((nowMs - grp.earliestMs) / 1000));
+      tr.appendChild(el('td', 'mono-num', formatDuration(durSec)));
+
+      // 7. Action (Kick User)
+      var tdAct = el('td');
+      var kickBtn = el('button', 'btn btn-sm btn-danger', 'Kick User');
+      kickBtn.type = 'button';
+      kickBtn.setAttribute('data-kick-user', grp.username);
+      kickBtn.setAttribute('title', 'Disconnect all ' + grp.streams + ' active stream(s) for ' + grp.username);
+      tdAct.appendChild(kickBtn);
+      tr.appendChild(tdAct);
+      tbody.appendChild(tr);
+
+      // Expandable Per-IP Device Sub-Rows
+      if (isExp) {
+        for (var di = 0; di < devKeys.length; di++) {
+          var dev = grp.devicesMap[devKeys[di]];
+          var subTr = el('tr', 'sess-subrow');
+
+          var subTd1 = el('td');
+          var indent = el('div', 'sess-sub-indent');
+          indent.appendChild(el('span', 'sess-sub-branch', '↳'));
+          indent.appendChild(el('span', '', 'Device ' + (di + 1)));
+          subTd1.appendChild(indent);
+          subTr.appendChild(subTd1);
+
+          var subTd2 = el('td');
+          subTd2.appendChild(buildProtoPillsWrap(sortedProtoList(dev.protos)));
+          subTr.appendChild(subTd2);
+
+          subTr.appendChild(el('td', 'mono-num sess-ip', dev.client_ip));
+
+          var subTd4 = el('td');
+          subTd4.appendChild(el('span', 'pill pill-mono', dev.streams + (dev.streams === 1 ? ' stream' : ' streams')));
+          subTr.appendChild(subTd4);
+
+          var subTd5 = el('td');
+          subTd5.appendChild(makeTrafficInline(dev.upBytes, dev.downBytes));
+          subTr.appendChild(subTd5);
+
+          var devDurSec = Math.max(0, Math.floor((nowMs - dev.earliestMs) / 1000));
+          subTr.appendChild(el('td', 'mono-num', formatDuration(devDurSec)));
+
+          subTr.appendChild(el('td', 'cell-muted', '—'));
+          tbody.appendChild(subTr);
+        }
+      }
     }
 
-    var tbl = el('table', 'data-table');
+    tbl.appendChild(tbody);
+    wrap.appendChild(tbl);
+  }
+
+  function renderRawSessionsTable(wrap, filtered, nowMs) {
+    var tbl = el('table', 'sessions-table');
     var thead = el('thead');
     var hr = el('tr');
     var cols = ['Session ID', 'Username', 'Client IP', 'Protocol', 'Session Traffic', 'Duration', 'Action'];
@@ -1977,17 +2221,18 @@
     tbl.appendChild(thead);
 
     var tbody = el('tbody');
-    var nowMs = Date.now();
     for (var j = 0; j < filtered.length; j++) {
       var row = filtered[j];
       var tr = el('tr');
-      tr.appendChild(el('td', 'mono-num', '#' + row.id));
-      tr.appendChild(el('td', 'mono-num', row.username));
-      tr.appendChild(el('td', 'mono-num', row.client_ip || '—'));
+      tr.appendChild(el('td', 'mono-num cell-muted', '#' + row.id));
+      tr.appendChild(el('td', 'sess-username', row.username));
+      tr.appendChild(el('td', 'mono-num sess-ip', row.client_ip || '—'));
       var tdP = el('td');
       tdP.appendChild(el('span', protoPillClass(row.proto), String(row.proto || 'ssh').toUpperCase().replace('_', '-')));
       tr.appendChild(tdP);
-      tr.appendChild(el('td', 'mono-num', '↑' + formatBytes(row.up_bytes) + ' · ↓' + formatBytes(row.down_bytes)));
+      var tdT = el('td');
+      tdT.appendChild(makeTrafficInline(row.up_bytes, row.down_bytes));
+      tr.appendChild(tdT);
       var connMs = new Date(row.connected_at).getTime();
       var durSec = isNaN(connMs) ? 0 : Math.max(0, Math.floor((nowMs - connMs) / 1000));
       tr.appendChild(el('td', 'mono-num', formatDuration(durSec)));
@@ -2004,8 +2249,49 @@
     wrap.appendChild(tbl);
   }
 
+  function renderLiveSessions() {
+    var sum = computeSessionsSummary(state.sessions);
+    updateNavSessionsBadge(sum.onlineUsers, sum.activeDevices, sum.totalStreams);
+    setText('ssum-users', sum.onlineUsers);
+    setText('ssum-devices', sum.activeDevices);
+    setText('ssum-streams', sum.totalStreams);
+    setText('ssum-up', '↑ ' + formatBytes(sum.totalUp));
+    setText('ssum-down', '↓ ' + formatBytes(sum.totalDown));
+    syncSessionsViewToggle();
+
+    var wrap = byId('sessions-table-wrap');
+    clearNode(wrap);
+    if (!wrap) return;
+
+    var q = state.sessFilter.q.toLowerCase();
+    var pf = state.sessFilter.proto.toLowerCase();
+    var filtered = [];
+    for (var i = 0; i < state.sessions.length; i++) {
+      var s = state.sessions[i];
+      var proto = String(s.proto || 'ssh').toLowerCase();
+      if (pf && proto !== pf) continue;
+      if (q) {
+        var hay = (String(s.username || '') + ' ' + String(s.client_ip || '') + ' ' + String(s.id || '') + ' ' + proto).toLowerCase();
+        if (hay.indexOf(q) === -1) continue;
+      }
+      filtered.push(s);
+    }
+
+    if (!filtered.length) {
+      wrap.appendChild(el('div', 'empty-box', state.sessions.length ? 'No active sessions match the filter.' : 'No active client sessions right now.'));
+      return;
+    }
+
+    var nowMs = Date.now();
+    if (state.sessionsView === 'raw') {
+      renderRawSessionsTable(wrap, filtered, nowMs);
+    } else {
+      renderGroupedSessionsTable(wrap, filtered, nowMs);
+    }
+  }
+
   function loadLiveSessions() {
-    apiFetch('/api/v1/sessions')
+    return apiFetch('/api/v1/sessions')
       .then(function (data) {
         state.sessions = (data && data.sessions) ? data.sessions : [];
         renderLiveSessions();
@@ -2013,8 +2299,135 @@
       .catch(function () {});
   }
 
-  /* 4. LOGS & AUDIT VIEW */
+  function triggerSessionsRefresh() {
+    if (state.sessionsRefreshing) return;
+    state.sessionsRefreshing = true;
+    var btn = byId('sessions-refresh-btn');
+    var icon = btn ? btn.querySelector('svg') : null;
+    if (icon) icon.classList.add('is-spinning');
+    if (btn) btn.setAttribute('aria-busy', 'true');
+
+    var startedAt = Date.now();
+    var p = loadLiveSessions();
+    var finish = function () {
+      var elapsed = Date.now() - startedAt;
+      var wait = Math.max(0, 450 - elapsed);
+      setTimeout(function () {
+        if (icon) icon.classList.remove('is-spinning');
+        if (btn) btn.removeAttribute('aria-busy');
+        state.sessionsRefreshing = false;
+      }, wait);
+    };
+    if (p && typeof p.then === 'function') p.then(finish, finish);
+    else finish();
+  }
+
+  /* 4. LOGS & AUDIT VIEW — WAVE 3 DAEMON CONSOLE & SEMANTIC AUDIT */
+  function isPlainObject(v) {
+    return Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+  }
+
+  function isAddrLikeString(s) {
+    if (!s) return false;
+    if (s.indexOf('://') > 0) return true;
+    if (s.charAt(0) === '/' && s.length > 1 && s.indexOf(' ') === -1) return true;
+    if (/^(\d{1,3}\.){3}\d{1,3}(:\d+)?$/.test(s)) return true;
+    if (/^\[[0-9a-fA-F:]+\](:\d+)?$/.test(s)) return true;
+    if (/^[0-9a-fA-F:]+:[0-9a-fA-F:]+$/.test(s) && s.split(':').length >= 3) return true;
+    if (/^[a-z0-9.-]+:\d{1,5}$/i.test(s) && s.indexOf('.') !== -1) return true;
+    return false;
+  }
+
+  function classifyLogValueClass(key, val) {
+    if (typeof val === 'number' || typeof val === 'boolean') return 'log-v-num';
+    var lk = String(key || '').toLowerCase();
+    var s = (val === null || val === undefined) ? '' : String(val);
+
+    if (lk === 'err' || lk === 'error' || lk.indexOf('err') === 0 || lk.indexOf('_err') !== -1) {
+      return 'log-v-err';
+    }
+    if (
+      lk === 'ip' || lk === 'client_ip' || lk === 'remote' || lk === 'remote_addr' ||
+      lk === 'addr' || lk === 'listen' || lk === 'host' || lk === 'path' ||
+      lk === 'ws_path' || lk === 'url' || lk === 'endpoint' || lk === 'target' ||
+      lk === 'dst' || lk === 'src' || isAddrLikeString(s)
+    ) {
+      return 'log-v-addr';
+    }
+    if (
+      lk === 'username' || lk === 'user' || lk === 'event' || lk === 'proto' ||
+      lk === 'protocol' || lk === 'component' || lk === 'op' || lk === 'action' ||
+      lk === 'service' || lk === 'group' || lk === 'mode' || lk === 'method'
+    ) {
+      return 'log-v-ident';
+    }
+    if (lk === 'status' || lk === 'result' || lk === 'state') {
+      var ls = s.toLowerCase();
+      if (ls === 'ok' || ls === 'active' || ls === 'running' || ls === 'enabled') return 'log-v-ok';
+      if (ls === 'error' || ls === 'failed' || ls === 'denied') return 'log-v-err';
+    }
+    if (/^-?\d+(\.\d+)?(ms|s|us|ns|m|h)?$/.test(s) || s === 'true' || s === 'false') {
+      return 'log-v-num';
+    }
+    return 'log-v-str';
+  }
+
+  function formatLogAttrVal(val) {
+    if (val === null || val === undefined) return 'null';
+    if (typeof val === 'object') {
+      try { return JSON.stringify(val); } catch (e) { return String(val); }
+    }
+    return String(val);
+  }
+
+  function formatAttrsPlainText(attrs) {
+    if (!attrs) return '';
+    if (isPlainObject(attrs)) {
+      var keys = Object.keys(attrs).sort();
+      if (!keys.length) return '';
+      var parts = [];
+      for (var i = 0; i < keys.length; i++) {
+        parts.push(keys[i] + '=' + formatLogAttrVal(attrs[keys[i]]));
+      }
+      return parts.join(' ');
+    }
+    return formatLogAttrVal(attrs);
+  }
+
+  function levelBadgeClass(lvl) {
+    if (lvl === 'ERROR') return 'log-lvl-pill is-error';
+    if (lvl === 'WARN') return 'log-lvl-pill is-warn';
+    if (lvl === 'INFO') return 'log-lvl-pill is-info';
+    return 'log-lvl-pill is-debug';
+  }
+
+  function syncDaemonPauseUI() {
+    var btn = byId('daemon-pause-btn');
+    if (btn) {
+      btn.classList.toggle('is-paused', state.daemonPaused);
+      btn.setAttribute('aria-pressed', state.daemonPaused ? 'true' : 'false');
+    }
+    setText('daemon-pause-label', state.daemonPaused ? 'Resume' : 'Pause');
+  }
+
   function renderDaemonLogs() {
+    var all = state.daemonLogs || [];
+    var cntInfo = 0;
+    var cntWarn = 0;
+    var cntErr = 0;
+    for (var c = 0; c < all.length; c++) {
+      var cl = String(all[c].level || 'INFO').toUpperCase();
+      if (cl === 'ERROR') cntErr++;
+      else if (cl === 'WARN') cntWarn++;
+      else if (cl === 'INFO') cntInfo++;
+    }
+    setText('logs-daemon-count', all.length);
+    setText('log-cnt-all', all.length);
+    setText('log-cnt-info', cntInfo);
+    setText('log-cnt-warn', cntWarn);
+    setText('log-cnt-error', cntErr);
+    syncDaemonPauseUI();
+
     var list = byId('daemon-logs-list');
     clearNode(list);
     if (!list) return;
@@ -2022,14 +2435,19 @@
     var lvlFilter = state.daemonFilter.level.toUpperCase();
     var q = state.daemonFilter.q.toLowerCase();
     var rows = [];
-    for (var i = state.daemonLogs.length - 1; i >= 0; i--) {
-      var entry = state.daemonLogs[i];
+    for (var i = all.length - 1; i >= 0; i--) {
+      var entry = all[i];
       var lvl = String(entry.level || 'INFO').toUpperCase();
       if (lvlFilter && lvl !== lvlFilter) continue;
-      var attrStr = entry.attrs ? JSON.stringify(entry.attrs) : '';
-      if (q && (String(entry.msg || '') + ' ' + attrStr).toLowerCase().indexOf(q) === -1) continue;
-      rows.push({ entry: entry, lvl: lvl, attrStr: attrStr });
+      var plainAttrs = formatAttrsPlainText(entry.attrs);
+      var rawAttrs = entry.attrs ? formatLogAttrVal(entry.attrs) : '';
+      if (q) {
+        var hay = (formatShortTime(entry.time) + ' ' + lvl + ' ' + String(entry.msg || '') + ' ' + plainAttrs + ' ' + rawAttrs).toLowerCase();
+        if (hay.indexOf(q) === -1) continue;
+      }
+      rows.push({ entry: entry, lvl: lvl, plainAttrs: plainAttrs });
     }
+    state.daemonVisibleLogs = rows;
 
     if (!rows.length) {
       list.appendChild(el('div', 'empty-box', 'No daemon log entries match the current filter.'));
@@ -2040,28 +2458,157 @@
       var item = rows[j];
       var r = el('div', 'log-row');
       r.appendChild(el('span', 'log-ts', formatShortTime(item.entry.time)));
-      var lvlCls = 'pill pill-mono ' + (item.lvl === 'ERROR' ? 'pill-danger' : (item.lvl === 'WARN' ? 'pill-warn' : 'pill-ok'));
-      var lvlWrap = el('span');
-      lvlWrap.appendChild(el('span', lvlCls, item.lvl));
+
+      var lvlWrap = el('span', 'log-lvl-wrap');
+      lvlWrap.appendChild(el('span', levelBadgeClass(item.lvl), item.lvl));
       r.appendChild(lvlWrap);
-      var msgNode = el('div', 'log-msg', item.entry.msg || '');
-      if (item.attrStr && item.attrStr !== '{}') {
-        msgNode.appendChild(el('span', 'log-attrs', item.attrStr));
+
+      var msgNode = el('div', 'log-msg');
+      msgNode.appendChild(el('span', 'log-msg-text', item.entry.msg || ''));
+
+      var attrs = item.entry.attrs;
+      if (isPlainObject(attrs)) {
+        var keys = Object.keys(attrs).sort();
+        if (keys.length) {
+          var kvList = el('span', 'log-kv-list');
+          for (var k = 0; k < keys.length; k++) {
+            var key = keys[k];
+            var val = attrs[key];
+            var kv = el('span', 'log-kv');
+            kv.appendChild(el('span', 'log-k', key + '='));
+            kv.appendChild(el('span', classifyLogValueClass(key, val), formatLogAttrVal(val)));
+            kvList.appendChild(kv);
+          }
+          msgNode.appendChild(kvList);
+        }
+      } else if (attrs !== undefined && attrs !== null && String(attrs) !== '') {
+        msgNode.appendChild(el('span', 'log-attrs-fallback', formatLogAttrVal(attrs)));
       }
+
       r.appendChild(msgNode);
       list.appendChild(r);
     }
   }
 
+  function buildVisibleDaemonLogsPlainText() {
+    var rows = state.daemonVisibleLogs || [];
+    var lines = [];
+    for (var i = 0; i < rows.length; i++) {
+      var it = rows[i];
+      var line = formatShortTime(it.entry.time) + ' [' + it.lvl + '] ' + String(it.entry.msg || '');
+      if (it.plainAttrs) line += ' ' + it.plainAttrs;
+      lines.push(line);
+    }
+    return lines.join('\n');
+  }
+
+  function downloadVisibleDaemonLogs() {
+    var text = buildVisibleDaemonLogsPlainText();
+    if (!text) {
+      showToast('No visible logs to download', true);
+      return;
+    }
+    var stamp = new Date().toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
+    var blob = new Blob([text + '\n'], { type: 'text/plain;charset=utf-8' });
+    var url = URL.createObjectURL(blob);
+    var a = el('a', 'clip-fallback');
+    a.setAttribute('href', url);
+    a.setAttribute('download', 'vextunnel-daemon-' + stamp + '.log');
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+    showToast('Downloaded ' + state.daemonVisibleLogs.length + ' log line(s)', false);
+  }
+
+  function auditEventToneClass(evName) {
+    var ev = String(evName || '').toLowerCase();
+    if (
+      ev.indexOf('delete') !== -1 || ev.indexOf('kick') !== -1 ||
+      ev.indexOf('fail') !== -1 || ev.indexOf('deny') !== -1 ||
+      ev.indexOf('denied') !== -1 || ev.indexOf('revoke') !== -1
+    ) {
+      return 'pill-danger';
+    }
+    if (ev.indexOf('create') !== -1 || ev.indexOf('unlock') !== -1 || ev.indexOf('enable') !== -1) {
+      return 'pill-ok';
+    }
+    if (
+      ev.indexOf('update') !== -1 || ev.indexOf('edit') !== -1 ||
+      ev.indexOf('lock') !== -1 || ev.indexOf('reset') !== -1 ||
+      ev.indexOf('rotate') !== -1
+    ) {
+      return 'pill-warn';
+    }
+    if (ev.indexOf('login') !== -1 || ev.indexOf('logout') !== -1 || ev.indexOf('auth') !== -1 || ev.indexOf('password') !== -1) {
+      return 'pill-violet';
+    }
+    if (ev.indexOf('backup') !== -1) {
+      return 'pill-accent';
+    }
+    return 'pill-accent';
+  }
+
+  function auditEventCategory(evName) {
+    var ev = String(evName || '').toLowerCase();
+    if (ev.indexOf('kick') !== -1) return 'sessions';
+    if (ev.indexOf('backup') !== -1 || ev.indexOf('portal') !== -1 || ev.indexOf('system') !== -1 || ev.indexOf('config') !== -1) return 'system';
+    if (ev.indexOf('login') !== -1 || ev.indexOf('logout') !== -1 || ev.indexOf('auth') !== -1 || ev.indexOf('password') !== -1 || ev.indexOf('revoke') !== -1) return 'auth';
+    if (ev.indexOf('session') !== -1) return 'sessions';
+    if (ev.indexOf('user') !== -1) return 'users';
+    return 'system';
+  }
+
+  function buildAuditDetailCell(rawDetail) {
+    var td = el('td', 'audit-detail-cell');
+    var detail = String(rawDetail || '').trim();
+    if (!detail) {
+      td.appendChild(el('span', 'cell-muted', '—'));
+      return td;
+    }
+    td.setAttribute('title', detail);
+
+    var container = el('div', 'audit-detail-tokens');
+    var parts = detail.split(/\s+/);
+    for (var i = 0; i < parts.length; i++) {
+      var tok = parts[i];
+      var eq = tok.indexOf('=');
+      if (eq > 0 && eq < tok.length - 1) {
+        var k = tok.slice(0, eq);
+        var v = tok.slice(eq + 1);
+        var displayVal = v;
+        var valCls = 'audit-v';
+        if (k.toLowerCase() === 'quota' && /^\d+$/.test(v)) {
+          var qNum = Number(v);
+          displayVal = qNum === 0 ? 'Unlimited' : formatBytes(qNum);
+          valCls = 'audit-v audit-v-quota';
+        } else if (/^\d+$/.test(v) || v === 'true' || v === 'false') {
+          valCls = 'audit-v audit-v-num';
+        }
+        var kv = el('span', 'audit-kv');
+        kv.appendChild(el('span', 'audit-k', k + '='));
+        kv.appendChild(el('span', valCls, displayVal));
+        container.appendChild(kv);
+      } else {
+        container.appendChild(el('span', 'audit-detail-text', tok));
+      }
+    }
+    td.appendChild(container);
+    return td;
+  }
+
   function renderAuditLogs() {
+    setText('logs-audit-count', state.auditLogs.length);
     var wrap = byId('audit-table-wrap');
     clearNode(wrap);
     if (!wrap) return;
 
     var q = state.auditFilter.q.toLowerCase();
+    var cat = state.auditFilter.category || '';
     var filtered = [];
     for (var i = 0; i < state.auditLogs.length; i++) {
       var a = state.auditLogs[i];
+      if (cat && auditEventCategory(a.event) !== cat) continue;
       if (q) {
         var hay = (String(a.event || '') + ' ' + String(a.username || '') + ' ' + String(a.client_ip || '') + ' ' + String(a.detail || '')).toLowerCase();
         if (hay.indexOf(q) === -1) continue;
@@ -2074,7 +2621,7 @@
       return;
     }
 
-    var tbl = el('table', 'data-table');
+    var tbl = el('table', 'audit-table');
     var thead = el('thead');
     var hr = el('tr');
     var cols = ['Timestamp (UTC)', 'Event', 'Username', 'Client IP', 'Detail'];
@@ -2086,13 +2633,17 @@
     for (var j = 0; j < filtered.length; j++) {
       var row = filtered[j];
       var tr = el('tr');
-      tr.appendChild(el('td', 'mono-num', formatShortTime(row.ts)));
+      tr.appendChild(el('td', 'mono-num audit-ts', formatShortTime(row.ts)));
       var tdEv = el('td');
-      tdEv.appendChild(el('span', 'pill pill-mono pill-accent', row.event || ''));
+      tdEv.appendChild(el('span', 'pill pill-mono ' + auditEventToneClass(row.event), row.event || '—'));
       tr.appendChild(tdEv);
-      tr.appendChild(el('td', 'mono-num', row.username || '—'));
-      tr.appendChild(el('td', 'mono-num', row.client_ip || 'local'));
-      tr.appendChild(el('td', 'mono-num', row.detail || ''));
+      if (row.username) {
+        tr.appendChild(el('td', 'mono-num audit-user', row.username));
+      } else {
+        tr.appendChild(el('td', 'cell-muted', '—'));
+      }
+      tr.appendChild(el('td', 'mono-num audit-ip', row.client_ip || 'local'));
+      tr.appendChild(buildAuditDetailCell(row.detail));
       tbody.appendChild(tr);
     }
     tbl.appendChild(tbody);
@@ -2100,7 +2651,7 @@
   }
 
   function loadDaemonLogs() {
-    apiFetch('/api/v1/logs?limit=200')
+    return apiFetch('/api/v1/logs?limit=200')
       .then(function (data) {
         state.daemonLogs = (data && data.logs) ? data.logs : [];
         renderDaemonLogs();
@@ -2113,7 +2664,7 @@
     if (state.auditFilter.username) {
       path += '&username=' + encodeURIComponent(state.auditFilter.username);
     }
-    apiFetch(path)
+    return apiFetch(path)
       .then(function (data) {
         state.auditLogs = (data && data.audit_logs) ? data.audit_logs : [];
         renderAuditLogs();
@@ -2122,8 +2673,31 @@
   }
 
   function loadActiveLogsTab() {
-    if (state.logTab === 'audit') loadAuditLogs();
-    else loadDaemonLogs();
+    if (state.logTab === 'audit') return loadAuditLogs();
+    return loadDaemonLogs();
+  }
+
+  function triggerLogsRefresh() {
+    if (state.logsRefreshing) return;
+    state.logsRefreshing = true;
+    var btn = byId('logs-refresh-btn');
+    var icon = btn ? btn.querySelector('svg') : null;
+    if (icon) icon.classList.add('is-spinning');
+    if (btn) btn.setAttribute('aria-busy', 'true');
+
+    var startedAt = Date.now();
+    var p = loadActiveLogsTab();
+    var finish = function () {
+      var elapsed = Date.now() - startedAt;
+      var wait = Math.max(0, 450 - elapsed);
+      setTimeout(function () {
+        if (icon) icon.classList.remove('is-spinning');
+        if (btn) btn.removeAttribute('aria-busy');
+        state.logsRefreshing = false;
+      }, wait);
+    };
+    if (p && typeof p.then === 'function') p.then(finish, finish);
+    else finish();
   }
 
   /* 5. SETTINGS & SECURITY VIEW */
@@ -2264,7 +2838,9 @@
 
       var euQuota = t.closest('[data-eu-quota]');
       if (euQuota) {
-        byId('eu-quota-gb').value = euQuota.getAttribute('data-eu-quota');
+        var qv = euQuota.getAttribute('data-eu-quota');
+        byId('eu-quota-gb').value = qv;
+        syncEditQuotaChips(qv);
         return;
       }
 
@@ -2293,12 +2869,28 @@
         return;
       }
 
-      var sessChip = t.closest('[data-sess-proto]');
-      if (sessChip) {
-        state.sessFilter.proto = sessChip.getAttribute('data-sess-proto') || '';
-        var sChips = document.querySelectorAll('[data-sess-proto]');
-        for (var s = 0; s < sChips.length; s++) sChips[s].classList.toggle('is-active', sChips[s] === sessChip);
+      var sessViewBtn = t.closest('[data-sess-view]');
+      if (sessViewBtn) {
+        state.sessionsView = sessViewBtn.getAttribute('data-sess-view') === 'raw' ? 'raw' : 'grouped';
+        try { localStorage.setItem('vex_sessions_view', state.sessionsView); } catch (e) {}
         renderLiveSessions();
+        return;
+      }
+
+      var kickUserBtn = t.closest('[data-kick-user]');
+      if (kickUserBtn) {
+        var targetUser = kickUserBtn.getAttribute('data-kick-user');
+        if (targetUser) {
+          askConfirm('Kick User Sessions', 'Disconnect all active sessions for "' + targetUser + '" right now?', function () {
+            apiFetch('/api/v1/users/' + encodeURIComponent(targetUser) + '/kick', { method: 'POST' })
+              .then(function (r) {
+                showToast('Kicked ' + (r.kicked || 0) + ' active session(s) for ' + targetUser, false);
+                closeModals();
+                loadLiveSessions();
+              })
+              .catch(function (err) { showToast(err.message, true); });
+          });
+        }
         return;
       }
 
@@ -2314,13 +2906,29 @@
         return;
       }
 
+      var toggleUserEl = t.closest('[data-sess-toggle-user]');
+      if (toggleUserEl) {
+        var uName = toggleUserEl.getAttribute('data-sess-toggle-user');
+        if (uName) {
+          if (state.expandedSessionUsers[uName]) delete state.expandedSessionUsers[uName];
+          else state.expandedSessionUsers[uName] = true;
+          renderLiveSessions();
+        }
+        return;
+      }
+
       var logTabBtn = t.closest('[data-log-tab]');
       if (logTabBtn) {
         state.logTab = logTabBtn.getAttribute('data-log-tab');
         var tBtns = document.querySelectorAll('[data-log-tab]');
-        for (var lt = 0; lt < tBtns.length; lt++) tBtns[lt].classList.toggle('is-active', tBtns[lt] === logTabBtn);
+        for (var lt = 0; lt < tBtns.length; lt++) {
+          var isActTab = tBtns[lt] === logTabBtn;
+          tBtns[lt].classList.toggle('is-active', isActTab);
+          tBtns[lt].setAttribute('aria-selected', isActTab ? 'true' : 'false');
+        }
         byId('panel-logs-daemon').classList.toggle('is-hidden', state.logTab !== 'daemon');
         byId('panel-logs-audit').classList.toggle('is-hidden', state.logTab !== 'audit');
+        restartPoller();
         loadActiveLogsTab();
         return;
       }
@@ -2423,23 +3031,61 @@
       }
     });
 
-    byId('sessions-refresh-btn').addEventListener('click', loadLiveSessions);
+    byId('sessions-refresh-btn').addEventListener('click', triggerSessionsRefresh);
     byId('sessions-filter-input').addEventListener('input', function () {
       state.sessFilter.q = this.value.trim();
       renderLiveSessions();
     });
+    byId('sessions-proto-select').addEventListener('change', function () {
+      state.sessFilter.proto = this.value;
+      renderLiveSessions();
+    });
 
-    byId('logs-refresh-btn').addEventListener('click', loadActiveLogsTab);
+    byId('logs-refresh-btn').addEventListener('click', triggerLogsRefresh);
     byId('daemon-logs-search').addEventListener('input', function () {
       state.daemonFilter.q = this.value.trim();
       renderDaemonLogs();
     });
+    byId('daemon-pause-btn').addEventListener('click', function () {
+      state.daemonPaused = !state.daemonPaused;
+      syncDaemonPauseUI();
+      restartPoller();
+      if (!state.daemonPaused) loadDaemonLogs();
+    });
+    byId('daemon-copy-btn').addEventListener('click', function () {
+      var text = buildVisibleDaemonLogsPlainText();
+      if (!text) {
+        showToast('No visible logs to copy', true);
+        return;
+      }
+      copyText(text, 'Copied ' + state.daemonVisibleLogs.length + ' log line(s)');
+    });
+    byId('daemon-download-btn').addEventListener('click', downloadVisibleDaemonLogs);
+
     byId('audit-search-input').addEventListener('input', function () {
       state.auditFilter.q = this.value.trim();
       renderAuditLogs();
     });
+    byId('audit-category-select').addEventListener('change', function () {
+      state.auditFilter.category = this.value;
+      renderAuditLogs();
+    });
+    byId('audit-user-input').addEventListener('keydown', function (ev) {
+      if (ev.key === 'Enter') {
+        ev.preventDefault();
+        state.auditFilter.username = this.value.trim();
+        loadAuditLogs();
+      }
+    });
     byId('audit-apply-btn').addEventListener('click', function () {
       state.auditFilter.username = byId('audit-user-input').value.trim();
+      loadAuditLogs();
+    });
+    byId('audit-clear-btn').addEventListener('click', function () {
+      byId('audit-user-input').value = '';
+      byId('audit-search-input').value = '';
+      byId('audit-category-select').value = '';
+      state.auditFilter = { username: '', q: '', category: '' };
       loadAuditLogs();
     });
 
