@@ -100,6 +100,18 @@ func TestV25TwoStepLoginScreenMarkersAndCSP(t *testing.T) {
 		`use_recovery`,
 		`/api/login/2fa`,
 		`XXXX-XXXX`,
+		// v2.5.x Login Page Polish markers
+		`<link rel="icon" href="data:,">`,
+		`input:-webkit-autofill`,
+		`--btn-ink: #FFFFFF;`,
+		`id="badge-icon-lock"`,
+		`id="badge-icon-shield"`,
+		`id="pw-toggle"`,
+		`aria-label="Toggle password visibility"`,
+		`id="caps-lock-hint"`,
+		`Caps Lock is on`,
+		`Signing in…`,
+		`Verifying…`,
 	} {
 		if !strings.Contains(body, marker) {
 			t.Fatalf("login HTML missing v2.5 2-step marker: %s", marker)
