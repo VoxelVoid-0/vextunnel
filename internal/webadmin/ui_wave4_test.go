@@ -65,6 +65,8 @@ func TestWave4SettingsAndLogsMarkersAndStrictCSP(t *testing.T) {
 		`id="branding-preview-title"`,
 		`id="branding-preview-notice"`,
 		`id="portal-clear-btn"`,
+		`function formatPortalPreviewURL(`,
+		`data.portal_base_url || data.public_base_url`,
 		// 4. Active browser sessions parser, compact timestamps & spin refresh
 		`class="icon-btn is-icon-only btn-sm admin-sessions-refresh-btn"`,
 		`id="sessions-auth-refresh-btn"`,

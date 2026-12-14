@@ -47,7 +47,7 @@
     auditLogs: [],
     auditFilter: { username: '', q: '', category: '' },
     adminSessionsRefreshing: false,
-    portalConfig: { defaultTitle: 'VexTunnel', publicHost: '' },
+    portalConfig: { defaultTitle: 'VexTunnel', publicHost: '', portalBaseURL: '' },
     editPendingFirstUse: false,
     confirmFn: null,
     speedMode: 'tunnel',
@@ -2764,6 +2764,15 @@
     badge.className = hasCustom ? 'pill pill-accent' : 'pill';
   }
 
+  function formatPortalPreviewURL(baseURL, publicHost) {
+    var base = stripScheme(baseURL);
+    if (base) {
+      return /\/sub$/i.test(base) ? (base + '/') : (base + '/sub/');
+    }
+    var host = stripScheme(publicHost);
+    return host ? (host + '/sub/') : '/sub/';
+  }
+
   function syncBrandingPreview() {
     var titleEl = byId('portal-title-input');
     var noticeEl = byId('portal-notice-input');
@@ -2784,8 +2793,10 @@
     var defTitle = state.portalConfig.defaultTitle || 'VexTunnel';
     setText('branding-preview-title', titleVal.trim() || defTitle);
 
+    var portalBase = state.portalConfig.portalBaseURL ||
+      (state.lastSys && (state.lastSys.portal_url || state.lastSys.portal_base_url) ? String(state.lastSys.portal_url || state.lastSys.portal_base_url).trim() : '');
     var pubHost = state.portalConfig.publicHost || (state.lastSys && state.lastSys.public_host ? String(state.lastSys.public_host).trim() : '');
-    setText('branding-preview-host', pubHost ? (pubHost + '/sub/') : '/sub/');
+    setText('branding-preview-host', formatPortalPreviewURL(portalBase, pubHost));
 
     var noticePrev = byId('branding-preview-notice');
     if (noticePrev) {
@@ -2805,14 +2816,20 @@
         var noticeOv = data.notice_override || '';
         state.portalConfig.defaultTitle = data.default_title || 'VexTunnel';
         state.portalConfig.publicHost = data.public_host || '';
+        state.portalConfig.portalBaseURL = data.portal_base_url || data.public_base_url || '';
 
         var titleInput = byId('portal-title-input');
         var noticeInput = byId('portal-notice-input');
         if (titleInput) titleInput.value = titleOv;
         if (noticeInput) noticeInput.value = noticeOv;
 
+        var portalDisplay = stripScheme(
+          state.portalConfig.portalBaseURL ||
+          (state.lastSys && (state.lastSys.portal_url || state.lastSys.portal_base_url))
+        );
         var hint = 'Config default: ' + state.portalConfig.defaultTitle;
-        if (state.portalConfig.publicHost) hint += ' · Public host: ' + state.portalConfig.publicHost;
+        if (portalDisplay) hint += ' · Portal URL: ' + portalDisplay;
+        else if (state.portalConfig.publicHost) hint += ' · Public host: ' + state.portalConfig.publicHost;
         setText('portal-default-hint', hint);
 
         syncSettingsSummaryBranding(titleOv, noticeOv);
