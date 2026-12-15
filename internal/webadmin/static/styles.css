@@ -884,6 +884,47 @@ html[data-sidebar="expanded"] .operator-status-dot {
 }
 
 .seg-btn:hover { color: var(--text-primary); }
+.speed-hero-controls {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+/* Pure-SVG hover crosshair + tooltip (theme via CSS variables only) */
+.chart-hover.hidden { display: none; }
+.chart-hover { pointer-events: none; }
+.speed-hero-svg, .conc-spark-svg { touch-action: pan-y; cursor: crosshair; }
+.chart-xhair {
+  stroke: var(--text-muted);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+  stroke-opacity: 0.75;
+}
+.hover-dot { stroke: var(--bg-card); stroke-width: 1.5; }
+.hover-dot.is-em { fill: var(--status-emerald-bright); }
+.hover-dot.is-cy { fill: var(--accent-cyan-bright); }
+.chart-hover .hover-dot { filter: drop-shadow(0 0 3px var(--accent-cyan-border)); }
+.chart-tip-bg {
+  fill: var(--bg-elevated);
+  stroke: var(--border-strong);
+  stroke-width: 1;
+}
+.chart-tip-time {
+  fill: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+.chart-tip-lbl { fill: var(--text-secondary); font-size: 11px; font-weight: 600; }
+.chart-tip-val {
+  fill: var(--text-primary);
+  font-size: 11px;
+  font-weight: 700;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
 .seg-btn.is-active {
   background: var(--bg-elevated);
   color: var(--accent-cyan-bright);

@@ -165,15 +165,23 @@
                 <span class="speed-inline is-down mono-num">↓ <span id="ov-speed-down">0 B/s</span></span>
               </div>
             </div>
-            <div class="seg-toggle" role="group" aria-label="Throughput source">
-              <button type="button" class="seg-btn is-active" data-speed-mode="tunnel">Tunnel</button>
-              <button type="button" class="seg-btn" data-speed-mode="nic">Host NIC</button>
+            <div class="speed-hero-controls">
+              <div class="seg-toggle" role="group" aria-label="Time window">
+                <button type="button" class="seg-btn is-active" data-speed-window="2m">2m</button>
+                <button type="button" class="seg-btn" data-speed-window="15m">15m</button>
+                <button type="button" class="seg-btn" data-speed-window="1h">1h</button>
+                <button type="button" class="seg-btn" data-speed-window="6h">6h</button>
+              </div>
+              <div class="seg-toggle" role="group" aria-label="Throughput source">
+                <button type="button" class="seg-btn is-active" data-speed-mode="tunnel">Tunnel</button>
+                <button type="button" class="seg-btn" data-speed-mode="nic">Host NIC</button>
+              </div>
             </div>
           </div>
 
           <div class="speed-chart-wrap">
             <span class="chart-scale-badge mono-num" id="ov-speed-scale">10 KiB/s</span>
-            <svg class="speed-hero-svg" viewBox="0 0 600 180" preserveAspectRatio="none" aria-hidden="true">
+            <svg class="speed-hero-svg" id="speed-svg" viewBox="0 0 640 220" preserveAspectRatio="xMidYMid meet" aria-hidden="true">
               <defs>
                 <linearGradient id="grad-up" x1="0" y1="0" x2="0" y2="1">
                   <stop offset="0%" class="stop-em-top"></stop>
@@ -184,17 +192,32 @@
                   <stop offset="100%" class="stop-cy-bot"></stop>
                 </linearGradient>
               </defs>
-              <line class="chart-gridline" x1="0" y1="36" x2="600" y2="36"></line>
-              <line class="chart-gridline" x1="0" y1="90" x2="600" y2="90"></line>
-              <line class="chart-gridline" x1="0" y1="144" x2="600" y2="144"></line>
+              <line class="chart-gridline" id="speed-grid-1" x1="0" y1="44" x2="640" y2="44"></line>
+              <line class="chart-gridline" id="speed-grid-2" x1="0" y1="110" x2="640" y2="110"></line>
+              <line class="chart-gridline" id="speed-grid-3" x1="0" y1="176" x2="640" y2="176"></line>
               <path id="spark-down-area" class="spark-area-down" d=""></path>
               <path id="spark-up-area" class="spark-area-up" d=""></path>
               <path id="spark-down-line" class="spark-line is-cy" d=""></path>
               <path id="spark-up-line" class="spark-line is-em" d=""></path>
+              <g id="speed-hover" class="chart-hover hidden">
+                <line id="speed-hover-line" class="chart-xhair" x1="0" y1="0" x2="0" y2="220"></line>
+                <circle id="speed-hover-dot-1" class="hover-dot is-em" cx="0" cy="0" r="4"></circle>
+                <circle id="speed-hover-dot-2" class="hover-dot is-cy" cx="0" cy="0" r="4"></circle>
+                <g id="speed-tip" transform="translate(0 0)">
+                  <rect class="chart-tip-bg" x="0" y="0" width="168" height="68" rx="7"></rect>
+                  <text id="speed-tip-time" class="chart-tip-time" x="10" y="18"></text>
+                  <circle class="hover-dot is-em" cx="15" cy="34" r="3.5"></circle>
+                  <text class="chart-tip-lbl" x="25" y="38">Upload</text>
+                  <text id="speed-tip-v1" class="chart-tip-val" x="158" y="38" text-anchor="end"></text>
+                  <circle class="hover-dot is-cy" cx="15" cy="52" r="3.5"></circle>
+                  <text class="chart-tip-lbl" x="25" y="56">Download</text>
+                  <text id="speed-tip-v2" class="chart-tip-val" x="158" y="56" text-anchor="end"></text>
+                </g>
+              </g>
             </svg>
             <div class="speed-chart-axis mono-num" aria-hidden="true">
-              <span id="ov-speed-axis-start">-90s</span>
-              <span id="ov-speed-axis-mid">-45s</span>
+              <span id="ov-speed-axis-start">-2m</span>
+              <span id="ov-speed-axis-mid">-1m</span>
               <span id="ov-speed-axis-now">Now</span>
             </div>
           </div>
@@ -236,7 +259,7 @@
               <rect class="split-bar-tcp" id="conc-tcp-bar" x="0" y="0" width="0" height="6" rx="3"></rect>
               <rect class="split-bar-udp" id="conc-udp-bar" x="0" y="0" width="0" height="6" rx="3"></rect>
             </svg>
-            <svg class="conc-spark-svg" viewBox="0 0 240 40" preserveAspectRatio="none" aria-hidden="true">
+            <svg class="conc-spark-svg" id="conc-svg" viewBox="0 0 240 64" preserveAspectRatio="xMidYMid meet" aria-hidden="true">
               <defs>
                 <linearGradient id="grad-conc" x1="0" y1="0" x2="0" y2="1">
                   <stop offset="0%" class="stop-cy-mini-top"></stop>
@@ -244,7 +267,21 @@
                 </linearGradient>
               </defs>
               <path id="spark-conc-area" class="spark-area-conc is-muted" d=""></path>
-              <path id="spark-conc-line" class="spark-line is-muted" d="M 0 38 L 240 38"></path>
+              <path id="spark-conc-line" class="spark-line is-muted" d="M 0 61 L 240 61"></path>
+              <g id="conc-hover" class="chart-hover hidden">
+                <line id="conc-hover-line" class="chart-xhair" x1="0" y1="0" x2="0" y2="64"></line>
+                <circle id="conc-hover-dot-1" class="hover-dot is-cy" cx="0" cy="0" r="4"></circle>
+                <g id="conc-tip" transform="translate(0 0)">
+                  <rect class="chart-tip-bg" x="0" y="0" width="232" height="26" rx="7"></rect>
+                  <text id="conc-tip-time" class="chart-tip-time" x="10" y="17"></text>
+                  <circle class="hover-dot is-em" cx="84" cy="13" r="3.5"></circle>
+                  <text class="chart-tip-lbl" x="93" y="17">TCP</text>
+                  <text id="conc-tip-v1" class="chart-tip-val" x="120" y="17"></text>
+                  <circle class="hover-dot is-cy" cx="160" cy="13" r="3.5"></circle>
+                  <text class="chart-tip-lbl" x="169" y="17">UDP</text>
+                  <text id="conc-tip-v2" class="chart-tip-val" x="196" y="17"></text>
+                </g>
+              </g>
             </svg>
           </div>
 

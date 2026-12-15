@@ -95,8 +95,12 @@ type Server struct {
 	httpSrv       *http.Server
 	lastPruneUnix atomic.Int64
 
-	mu sync.Mutex
-	ln net.Listener
+	telemetry *telemetryHistory
+
+	mu            sync.Mutex
+	ln            net.Listener
+	samplerCancel context.CancelFunc
+	samplerDone   chan struct{}
 }
 
 // New constructs a WebAdmin Server without binding a listener yet.
@@ -166,6 +170,7 @@ func New(opts Options) (*Server, error) {
 		logger:       logger,
 		now:          nowFn,
 		ui:           ui,
+		telemetry:    newTelemetryHistory(),
 	}
 
 	inner := http.NewServeMux()
@@ -227,6 +232,7 @@ func (s *Server) Serve() error {
 	if ln == nil {
 		return errors.New("webadmin: Serve called before Listen")
 	}
+	s.startSampler()
 	if err := s.httpSrv.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
@@ -243,6 +249,7 @@ func (s *Server) Shutdown(ctx context.Context) error {
 		ctx, cancel = context.WithTimeout(context.Background(), shutdownGraceLimit)
 		defer cancel()
 	}
+	s.stopSampler()
 	err := s.httpSrv.Shutdown(ctx)
 	s.mu.Lock()
 	s.ln = nil
@@ -270,5 +277,6 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.Handle("POST /api/settings/2fa/confirm", s.requireSession(http.HandlerFunc(s.handle2FAConfirm)))
 	mux.Handle("POST /api/settings/2fa/recovery-codes", s.requireSession(http.HandlerFunc(s.handle2FARecoveryCodes)))
 	mux.Handle("GET /api/users/{name}/qr", s.requireSession(http.HandlerFunc(s.handleUserQR)))
+	mux.Handle("GET /api/metrics/history", s.requireSession(http.HandlerFunc(s.handleMetricsHistory)))
 	mux.Handle("/api/v1/", s.requireSession(s.handleAdminBridge()))
 }

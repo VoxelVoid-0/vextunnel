@@ -410,6 +410,62 @@
     }
   }
 
+  // Drop non-increasing x (later point wins) so curve segments can never run backwards.
+  function strictlyIncreasing(coords) {
+    var out = [];
+    for (var i = 0; i < coords.length; i++) {
+      var c = coords[i];
+      if (out.length && c.x <= out[out.length - 1].x + 1e-6) {
+        out[out.length - 1] = c;
+      } else {
+        out.push(c);
+      }
+    }
+    return out;
+  }
+
+  // Monotone cubic Hermite (Fritsch-Carlson): passes through every point, no overshoot.
+  function monotonePath(c) {
+    var n = c.length;
+    var d = 'M ' + c[0].x.toFixed(2) + ' ' + c[0].y.toFixed(2);
+    if (n === 1) return d;
+    if (n === 2) return d + ' L ' + c[1].x.toFixed(2) + ' ' + c[1].y.toFixed(2);
+    var dx = [];
+    var sl = [];
+    var i;
+    for (i = 0; i < n - 1; i++) {
+      dx.push(c[i + 1].x - c[i].x);
+      sl.push((c[i + 1].y - c[i].y) / dx[i]);
+    }
+    var m = [sl[0]];
+    for (i = 1; i < n - 1; i++) {
+      m.push(sl[i - 1] * sl[i] <= 0 ? 0 : (sl[i - 1] + sl[i]) / 2);
+    }
+    m.push(sl[n - 2]);
+    for (i = 0; i < n - 1; i++) {
+      if (sl[i] === 0) {
+        m[i] = 0;
+        m[i + 1] = 0;
+        continue;
+      }
+      var a = m[i] / sl[i];
+      var b = m[i + 1] / sl[i];
+      var s = a * a + b * b;
+      if (s > 9) {
+        var tau = 3 / Math.sqrt(s);
+        m[i] = tau * a * sl[i];
+        m[i + 1] = tau * b * sl[i];
+      }
+    }
+    for (i = 0; i < n - 1; i++) {
+      var h3 = dx[i] / 3;
+      d += ' C ' + (c[i].x + h3).toFixed(2) + ' ' + (c[i].y + m[i] * h3).toFixed(2) + ' ' +
+        (c[i + 1].x - h3).toFixed(2) + ' ' + (c[i + 1].y - m[i + 1] * h3).toFixed(2) + ' ' +
+        c[i + 1].x.toFixed(2) + ' ' + c[i + 1].y.toFixed(2);
+    }
+    return d;
+  }
+
   function renderSparkline(lineId, areaId, values, width, height, scaleMax, padY, opts) {
     var lineEl = byId(lineId);
     var areaEl = byId(areaId);
@@ -428,7 +484,15 @@
     var usableH = Math.max(4, height - padY * 2);
     var coords = [];
 
-    if (options.rightAlign) {
+    if (options.xs && options.xs.length === pts.length) {
+      for (var xi = 0; xi < pts.length; xi++) {
+        var clampedX = Math.max(0, Math.min(maxVal, pts[xi]));
+        coords.push({ x: options.xs[xi], y: padY + usableH * (1 - clampedX / maxVal) });
+      }
+      if (coords.length === 1) {
+        coords.unshift({ x: Math.max(0, coords[0].x - 12), y: coords[0].y });
+      }
+    } else if (options.rightAlign) {
       var slots = Math.max(2, Number(options.maxSlots || HIST_MAX));
       var slotStepX = width / (slots - 1);
       if (pts.length === 1) {
@@ -456,18 +520,8 @@
       }
     }
 
-    var d = 'M ' + coords[0].x.toFixed(1) + ' ' + coords[0].y.toFixed(1);
-    if (coords.length === 2) {
-      d += ' L ' + coords[1].x.toFixed(1) + ' ' + coords[1].y.toFixed(1);
-    } else {
-      for (var j = 1; j < coords.length - 1; j++) {
-        var mx = (coords[j].x + coords[j + 1].x) / 2;
-        var my = (coords[j].y + coords[j + 1].y) / 2;
-        d += ' Q ' + coords[j].x.toFixed(1) + ' ' + coords[j].y.toFixed(1) + ' ' + mx.toFixed(1) + ' ' + my.toFixed(1);
-      }
-      var last = coords[coords.length - 1];
-      d += ' L ' + last.x.toFixed(1) + ' ' + last.y.toFixed(1);
-    }
+    coords = strictlyIncreasing(coords);
+    var d = monotonePath(coords);
 
     lineEl.setAttribute('d', d);
     if (options.percentTone) {
@@ -482,6 +536,290 @@
     }
   }
 
+  /* v2.5.3 telemetry history (2m / 15m / 1h / 6h) + pure-SVG hover crosshair */
+  var HIST_WINDOWS = {
+    '2m': { sec: 120, axis: ['-2m', '-1m', 'Now'] },
+    '15m': { sec: 900, axis: ['-15m', '-7m', 'Now'] },
+    '1h': { sec: 3600, axis: ['-1h', '-30m', 'Now'] },
+    '6h': { sec: 21600, axis: ['-6h', '-3h', 'Now'] }
+  };
+  var HIST_REFRESH_2M_MS = 30000;
+  var HIST_REFRESH_WIN_MS = 15000;
+  var SVG_FALLBACK = { speed: { w: 640, h: 220 }, conc: { w: 240, h: 64 } };
+  var speedWindow = '2m';
+  var hist2m = { pts: [], at: 0, busy: false, skew: 0 };
+  var histWin = { key: '', pts: [], at: 0, busy: '' };
+  var charts = { speed: null, conc: null };
+  var hoverX = { speed: null, conc: null };
+  var resizeRaf = 0;
+
+  function num0(v) {
+    var n = Number(v || 0);
+    return isFinite(n) && n > 0 ? n : 0;
+  }
+
+  // Sort ascending by ts and dedupe equal ts (later entry wins) so x is strictly increasing.
+  function sanitizePoints(raw) {
+    var arr = raw.slice().sort(function (a, b) { return a.ts - b.ts; });
+    var out = [];
+    for (var i = 0; i < arr.length; i++) {
+      if (out.length && arr[i].ts === out[out.length - 1].ts) out[out.length - 1] = arr[i];
+      else out.push(arr[i]);
+    }
+    return out;
+  }
+
+  function appendLivePoint(sys) {
+    var h = sys.host || {};
+    var ts = Math.floor(Date.now() / 1000) + hist2m.skew;
+    var pt = {
+      ts: ts,
+      tunnel_up: num0(sys.live_up_bps),
+      tunnel_down: num0(sys.live_down_bps),
+      nic_up: h.net_available ? num0(h.net_tx_bps) : 0,
+      nic_down: h.net_available ? num0(h.net_rx_bps) : 0,
+      tcp: num0(sys.active_tcp_conns),
+      udp: num0(sys.active_udp_streams)
+    };
+    var prev = hist2m.pts.length ? hist2m.pts[hist2m.pts.length - 1] : null;
+    if (prev && ts <= prev.ts) {
+      pt.ts = prev.ts;
+      hist2m.pts[hist2m.pts.length - 1] = pt;
+    } else {
+      hist2m.pts.push(pt);
+    }
+    var newest = hist2m.pts[hist2m.pts.length - 1].ts;
+    while (hist2m.pts.length > 80 || (hist2m.pts.length && hist2m.pts[0].ts < newest - 130)) {
+      hist2m.pts.shift();
+    }
+  }
+
+  function normalizePoints(raw) {
+    var out = [];
+    if (!raw || !raw.length) return out;
+    for (var i = 0; i < raw.length; i++) {
+      var p = raw[i] || {};
+      out.push({
+        ts: num0(p.ts), tunnel_up: num0(p.tunnel_up), tunnel_down: num0(p.tunnel_down),
+        nic_up: num0(p.nic_up), nic_down: num0(p.nic_down), tcp: num0(p.tcp), udp: num0(p.udp)
+      });
+    }
+    return out;
+  }
+
+  function fetchHistory(win) {
+    if (win === '2m') {
+      if (hist2m.busy) return;
+      hist2m.busy = true;
+    } else {
+      if (histWin.busy === win) return;
+      histWin.busy = win;
+    }
+    return apiFetch('/api/metrics/history?window=' + encodeURIComponent(win))
+      .then(function (resp) {
+        var pts = normalizePoints(resp && resp.points);
+        if (win === '2m') {
+          hist2m.busy = false;
+          hist2m.at = Date.now();
+          var lastTs = pts.length ? pts[pts.length - 1].ts : 0;
+          if (lastTs > 0) hist2m.skew = lastTs - Math.floor(Date.now() / 1000);
+          for (var i = 0; i < hist2m.pts.length; i++) {
+            if (hist2m.pts[i].ts > lastTs) pts.push(hist2m.pts[i]);
+          }
+          hist2m.pts = sanitizePoints(pts);
+        } else {
+          if (histWin.busy === win) histWin.busy = '';
+          if (speedWindow !== win) return;
+          histWin.key = win;
+          histWin.at = Date.now();
+          histWin.pts = sanitizePoints(pts);
+        }
+        if (state.view === 'overview' && state.lastSys) {
+          renderSpeedCard();
+          renderConcurrency(state.lastSys);
+        }
+      })
+      .catch(function () {
+        if (win === '2m') { hist2m.busy = false; hist2m.at = Date.now(); }
+        else {
+          if (histWin.busy === win) histWin.busy = '';
+          histWin.at = Date.now();
+        }
+      });
+  }
+
+  function ensureHistory() {
+    var now = Date.now();
+    if (now - hist2m.at > HIST_REFRESH_2M_MS) fetchHistory('2m');
+    if (speedWindow !== '2m' && (histWin.key !== speedWindow || now - histWin.at > HIST_REFRESH_WIN_MS)) {
+      fetchHistory(speedWindow);
+    }
+  }
+
+  function chartSize(svgId, fallback) {
+    var svg = byId(svgId);
+    var w = 0;
+    var h = 0;
+    if (svg) {
+      var r = svg.getBoundingClientRect();
+      w = Math.round(r.width);
+      h = Math.round(r.height);
+    }
+    if (!(w >= 40)) w = fallback.w;
+    if (!(h >= 24)) h = fallback.h;
+    if (svg) svg.setAttribute('viewBox', '0 0 ' + w + ' ' + h);
+    return { w: w, h: h };
+  }
+
+  function activePoints(key) {
+    var pts = [];
+    var span = 120;
+    if (key === 'conc' || speedWindow === '2m') {
+      pts = hist2m.pts;
+    } else {
+      span = HIST_WINDOWS[speedWindow].sec;
+      pts = histWin.key === speedWindow ? histWin.pts : [];
+    }
+    if (key !== 'conc') span = HIST_WINDOWS[speedWindow].sec;
+    var out = [];
+    if (pts.length) {
+      var cutoff = pts[pts.length - 1].ts - span;
+      for (var i = 0; i < pts.length; i++) {
+        if (pts[i].ts > cutoff) out.push(pts[i]);
+      }
+    }
+    return { pts: out, span: span };
+  }
+
+  function timeXs(pts, span, w) {
+    var xs = [];
+    if (!pts.length) return xs;
+    var last = pts[pts.length - 1].ts;
+    for (var i = 0; i < pts.length; i++) {
+      var x = w - ((last - pts[i].ts) / span) * w;
+      xs.push(Math.max(0, Math.min(w, x)));
+    }
+    return xs;
+  }
+
+  function hoverY(v, maxVal, h, padY) {
+    var c = Math.max(0, Math.min(maxVal, v));
+    return padY + Math.max(4, h - padY * 2) * (1 - c / maxVal);
+  }
+
+  function pad2(n) { return (n < 10 ? '0' : '') + n; }
+
+  function formatClock(ts) {
+    var d = new Date(ts * 1000);
+    return pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds());
+  }
+
+  function renderSpeedChart(isNic) {
+    var sz = chartSize('speed-svg', SVG_FALLBACK.speed);
+    var sel = activePoints('speed');
+    var pts = sel.pts;
+    var up = [];
+    var down = [];
+    for (var i = 0; i < pts.length; i++) {
+      up.push(isNic ? pts[i].nic_up : pts[i].tunnel_up);
+      down.push(isNic ? pts[i].nic_down : pts[i].tunnel_down);
+    }
+    var peak = Math.max(arrayMax(up), arrayMax(down));
+    var scaleMax = peak > SPEED_MIN_SCALE ? (peak * 1.18) : SPEED_MIN_SCALE;
+    var fracs = [0.2, 0.5, 0.8];
+    for (var g = 0; g < fracs.length; g++) {
+      var gl = byId('speed-grid-' + (g + 1));
+      if (!gl) continue;
+      var gy = (sz.h * fracs[g]).toFixed(1);
+      gl.setAttribute('x1', '0');
+      gl.setAttribute('x2', String(sz.w));
+      gl.setAttribute('y1', gy);
+      gl.setAttribute('y2', gy);
+    }
+    var xs = timeXs(pts, sel.span, sz.w);
+    renderSparkline('spark-down-line', 'spark-down-area', down, sz.w, sz.h, scaleMax, 8, { xs: xs });
+    renderSparkline('spark-up-line', 'spark-up-area', up, sz.w, sz.h, scaleMax, 8, { xs: xs });
+    charts.speed = { w: sz.w, h: sz.h, pts: pts, xs: xs, padY: 8, scaleMax: scaleMax, v1: up, v2: down, dots: [up, down], tipW: 168, tipH: 68, tipY: 30, fmt: formatBPS };
+    updateHover('speed');
+    return { peak: peak, scaleMax: scaleMax };
+  }
+
+  function updateHover(key) {
+    var g = byId(key + '-hover');
+    if (!g) return;
+    var c = charts[key];
+    var hx = hoverX[key];
+    if (!c || !c.pts.length || hx === null) {
+      g.classList.add('hidden');
+      return;
+    }
+    var idx = 0;
+    var best = Infinity;
+    for (var i = 0; i < c.xs.length; i++) {
+      var dist = Math.abs(c.xs[i] - hx);
+      if (dist < best) { best = dist; idx = i; }
+    }
+    var x = c.xs[idx];
+    var xStr = x.toFixed(1);
+    var line = byId(key + '-hover-line');
+    if (line) {
+      line.setAttribute('x1', xStr);
+      line.setAttribute('x2', xStr);
+      line.setAttribute('y1', '0');
+      line.setAttribute('y2', String(c.h));
+    }
+    var vals = [c.v1[idx], c.v2[idx]];
+    for (var d = 0; d < c.dots.length; d++) {
+      var dot = byId(key + '-hover-dot-' + (d + 1));
+      if (!dot) continue;
+      dot.setAttribute('cx', xStr);
+      dot.setAttribute('cy', hoverY(c.dots[d][idx], c.scaleMax, c.h, c.padY).toFixed(1));
+    }
+    setText(key + '-tip-time', formatClock(c.pts[idx].ts));
+    setText(key + '-tip-v1', c.fmt(vals[0]));
+    setText(key + '-tip-v2', c.fmt(vals[1]));
+    var tx = x + 12;
+    if (tx + c.tipW > c.w - 2) tx = x - 12 - c.tipW;
+    if (tx < 2) tx = 2;
+    var ty = Math.max(2, Math.min(c.tipY, c.h - c.tipH - 2));
+    var tip = byId(key + '-tip');
+    if (tip) tip.setAttribute('transform', 'translate(' + tx.toFixed(1) + ' ' + ty.toFixed(1) + ')');
+    g.classList.remove('hidden');
+  }
+
+  function bindHover(key, svgId) {
+    var svg = byId(svgId);
+    if (!svg) return;
+    svg.addEventListener('pointermove', function (ev) {
+      var c = charts[key];
+      var r = svg.getBoundingClientRect();
+      if (!c || !(r.width > 0)) return;
+      hoverX[key] = (ev.clientX - r.left) * (c.w / r.width);
+      updateHover(key);
+    });
+    var leave = function () {
+      hoverX[key] = null;
+      updateHover(key);
+    };
+    svg.addEventListener('pointerleave', leave);
+    svg.addEventListener('pointercancel', leave);
+  }
+
+  function initChartHover() {
+    bindHover('speed', 'speed-svg');
+    bindHover('conc', 'conc-svg');
+    window.addEventListener('resize', function () {
+      if (resizeRaf) return;
+      resizeRaf = window.requestAnimationFrame(function () {
+        resizeRaf = 0;
+        if (state.view === 'overview' && state.lastSys) {
+          renderSpeedCard();
+          renderConcurrency(state.lastSys);
+        }
+      });
+    });
+  }
+
   function renderSpeedCard() {
     var sys = state.lastSys || {};
     var h = sys.host || {};
@@ -493,12 +831,18 @@
       segBtns[i].classList.toggle('is-active', segBtns[i].getAttribute('data-speed-mode') === state.speedMode);
     }
 
-    var upHist = isNic ? state.history.nicTx : state.history.tunUp;
-    var downHist = isNic ? state.history.nicRx : state.history.tunDown;
-    var upPeak = arrayMax(upHist);
-    var downPeak = arrayMax(downHist);
-    var windowPeak = Math.max(upPeak, downPeak);
-    var scaleMax = windowPeak > SPEED_MIN_SCALE ? (windowPeak * 1.18) : SPEED_MIN_SCALE;
+    var winBtns = document.querySelectorAll('[data-speed-window]');
+    for (var wi = 0; wi < winBtns.length; wi++) {
+      winBtns[wi].classList.toggle('is-active', winBtns[wi].getAttribute('data-speed-window') === speedWindow);
+    }
+    var axis = HIST_WINDOWS[speedWindow].axis;
+    setText('ov-speed-axis-start', axis[0]);
+    setText('ov-speed-axis-mid', axis[1]);
+    setText('ov-speed-axis-now', axis[2]);
+
+    var chartInfo = renderSpeedChart(isNic);
+    var windowPeak = chartInfo.peak;
+    var scaleMax = chartInfo.scaleMax;
 
     setText('ov-speed-scale', formatBPS(scaleMax));
 
@@ -522,8 +866,6 @@
       setText('ov-peak-val', formatBPS(windowPeak));
     }
 
-    renderSparkline('spark-down-line', 'spark-down-area', downHist, 600, 180, scaleMax, 6, { rightAlign: true, maxSlots: HIST_MAX });
-    renderSparkline('spark-up-line', 'spark-up-area', upHist, 600, 180, scaleMax, 6, { rightAlign: true, maxSlots: HIST_MAX });
   }
 
   function renderEndpointsCard() {
@@ -584,7 +926,11 @@
       }
     }
 
-    var peakConc = arrayMax(state.history.conc);
+    var concSel = activePoints('conc');
+    var concPts = concSel.pts;
+    var concTotals = [];
+    for (var ci = 0; ci < concPts.length; ci++) concTotals.push(concPts[ci].tcp + concPts[ci].udp);
+    var peakConc = arrayMax(concTotals);
     var concMuted = peakConc <= 0;
     var concLine = byId('spark-conc-line');
     var concArea = byId('spark-conc-area');
@@ -594,7 +940,14 @@
     }
     if (concArea) concArea.classList.toggle('is-muted', concMuted);
     var concScale = Math.max(CONC_MIN_SCALE, peakConc * 1.2);
-    renderSparkline('spark-conc-line', 'spark-conc-area', state.history.conc, 240, 40, concScale, 3);
+    var concSz = chartSize('conc-svg', SVG_FALLBACK.conc);
+    var concXs = timeXs(concPts, concSel.span, concSz.w);
+    renderSparkline('spark-conc-line', 'spark-conc-area', concTotals, concSz.w, concSz.h, concScale, 4, { xs: concXs });
+    var tcpVals = [];
+    var udpVals = [];
+    for (var cj = 0; cj < concPts.length; cj++) { tcpVals.push(concPts[cj].tcp); udpVals.push(concPts[cj].udp); }
+    charts.conc = { w: concSz.w, h: concSz.h, pts: concPts, xs: concXs, padY: 4, scaleMax: concScale, v1: tcpVals, v2: udpVals, dots: [concTotals], tipW: 232, tipH: 26, tipY: 4, fmt: String };
+    updateHover('conc');
   }
 
   function listenerAllowsSSH(ln) {
@@ -708,11 +1061,7 @@
         setText('ov-go-runtime', 'Go ' + Number(h.go_heap_alloc_mib || 0).toFixed(1) + ' MiB · ' + (h.go_goroutines || 0) + ' gr');
 
         // Continuous rolling histories for Tunnel, Host NIC, Concurrency, and Host KPIs
-        pushHist(state.history.tunUp, sys.live_up_bps);
-        pushHist(state.history.tunDown, sys.live_down_bps);
-        pushHist(state.history.nicTx, h.net_available ? h.net_tx_bps : 0);
-        pushHist(state.history.nicRx, h.net_available ? h.net_rx_bps : 0);
-        pushHist(state.history.conc, Number(sys.active_tcp_conns || 0) + Number(sys.active_udp_streams || 0));
+        appendLivePoint(sys);
 
         var cpuAvail = h.cpu_available !== false;
         var cpuPct = cpuAvail ? Math.max(0, Math.min(100, Number(h.cpu_percent || 0))) : 0;
@@ -744,6 +1093,7 @@
 
         renderSpeedCard();
         renderConcurrency(sys);
+        ensureHistory();
         renderEndpointsCard();
         renderServicesStrip(sys);
 
@@ -3378,6 +3728,7 @@
     byId('ov-act-backup').addEventListener('click', function () { createSQLiteBackup(this); });
 
     document.addEventListener('visibilitychange', restartPoller);
+    initChartHover();
 
     document.addEventListener('keydown', function (ev) {
       if (ev.key === 'Escape') closeModals();
@@ -3391,6 +3742,17 @@
       if (speedBtn) {
         state.speedMode = speedBtn.getAttribute('data-speed-mode') === 'nic' ? 'nic' : 'tunnel';
         renderSpeedCard();
+        return;
+      }
+
+      var winBtn = t.closest('[data-speed-window]');
+      if (winBtn) {
+        var wsel = winBtn.getAttribute('data-speed-window');
+        if (HIST_WINDOWS[wsel] && wsel !== speedWindow) {
+          speedWindow = wsel;
+          renderSpeedCard();
+          if (wsel !== '2m') fetchHistory(wsel);
+        }
         return;
       }
 
