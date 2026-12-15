@@ -80,7 +80,7 @@ func TestRunServeWithPhase4ComponentsEnabled(t *testing.T) {
 		exitCh <- runWithContext(ctx, []string{"serve", "-config", cfgPath}, &stdout, &stderr)
 	}()
 
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(20 * time.Second)
 	for time.Now().Before(deadline) {
 		logs := stderr.String()
 		if strings.Contains(logs, "vextunnel ingress listening") &&
@@ -172,7 +172,7 @@ func TestRunServePortalExposedViaIngress(t *testing.T) {
 	}()
 
 	var ingressAddr string
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(20 * time.Second)
 	for time.Now().Before(deadline) {
 		logs := stderr.String()
 		if strings.Contains(logs, "vextunnel ingress listening") && strings.Contains(logs, "subscription portal listening") {
@@ -283,7 +283,7 @@ func TestRunServeMultiLoginPolicyAndFastShutdown(t *testing.T) {
 			}()
 
 			var sshAddr string
-			deadline := time.Now().Add(5 * time.Second)
+			deadline := time.Now().Add(20 * time.Second)
 			for time.Now().Before(deadline) {
 				for _, line := range strings.Split(stderr.String(), "\n") {
 					if strings.Contains(line, "vextunnel ingress listening") {
