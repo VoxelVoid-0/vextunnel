@@ -300,3 +300,104 @@ func TestAdminAPIUserResponseSubURL(t *testing.T) {
 		t.Fatalf("SubURL = %q, want https://sub.example.com/sub/%s", got.SubURL, got.SubToken)
 	}
 }
+
+func TestAdminAPISessionsIncludesUserSpeeds(t *testing.T) {
+	t.Parallel()
+	f := newTestFixture(t)
+	ctx := context.Background()
+
+	// Empty state returns empty sessions slice and empty user_speeds object.
+	emptyRec := f.doReq(t, http.MethodGet, "/v1/sessions", "", f.token)
+	if emptyRec.Code != http.StatusOK {
+		t.Fatalf("empty GET /v1/sessions = %d %s", emptyRec.Code, emptyRec.Body.String())
+	}
+	var emptyPayload struct {
+		Sessions   []map[string]any `json:"sessions"`
+		UserSpeeds map[string]struct {
+			UpBPS   int64 `json:"up_bps"`
+			DownBPS int64 `json:"down_bps"`
+		} `json:"user_speeds"`
+	}
+	if err := json.Unmarshal(emptyRec.Body.Bytes(), &emptyPayload); err != nil {
+		t.Fatalf("unmarshal empty sessions: %v", err)
+	}
+	if emptyPayload.Sessions == nil || len(emptyPayload.Sessions) != 0 {
+		t.Fatalf("expected empty non-nil sessions, got %#v", emptyPayload.Sessions)
+	}
+	if emptyPayload.UserSpeeds == nil || len(emptyPayload.UserSpeeds) != 0 {
+		t.Fatalf("expected empty non-nil user_speeds, got %#v", emptyPayload.UserSpeeds)
+	}
+
+	u, err := f.st.CreateUser(ctx, store.User{
+		Username:     "speeduser",
+		PasswordHash: "h",
+		QuotaBytes:   1 << 20,
+		MaxDevices:   3,
+	})
+	if err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+
+	sess1, err := f.acct.RegisterSession(u, netip.MustParseAddr("198.51.100.21"), func() {}, func() {})
+	if err != nil {
+		t.Fatalf("RegisterSession 1: %v", err)
+	}
+	sess2, err := f.acct.RegisterSession(u, netip.MustParseAddr("198.51.100.22"), func() {}, func() {})
+	if err != nil {
+		t.Fatalf("RegisterSession 2: %v", err)
+	}
+	if err := sess1.AddBytes(4096, 8192); err != nil {
+		t.Fatalf("sess1.AddBytes: %v", err)
+	}
+	if err := sess2.AddBytes(1024, 2048); err != nil {
+		t.Fatalf("sess2.AddBytes: %v", err)
+	}
+
+	rec := f.doReq(t, http.MethodGet, "/v1/sessions", "", f.token)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /v1/sessions = %d %s", rec.Code, rec.Body.String())
+	}
+	rawBody := rec.Body.String()
+	for _, token := range []string{`"sessions"`, `"user_speeds"`, `"up_bps"`, `"down_bps"`} {
+		if !strings.Contains(rawBody, token) {
+			t.Fatalf("GET /v1/sessions body missing %s: %s", token, rawBody)
+		}
+	}
+
+	var payload struct {
+		Sessions []struct {
+			ID        uint64 `json:"id"`
+			Username  string `json:"username"`
+			ClientIP  string `json:"client_ip"`
+			UpBytes   int64  `json:"up_bytes"`
+			DownBytes int64  `json:"down_bytes"`
+		} `json:"sessions"`
+		UserSpeeds map[string]struct {
+			UpBPS   int64 `json:"up_bps"`
+			DownBPS int64 `json:"down_bps"`
+		} `json:"user_speeds"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("unmarshal sessions: %v", err)
+	}
+	if len(payload.Sessions) != 2 {
+		t.Fatalf("len(sessions) = %d, want 2", len(payload.Sessions))
+	}
+	sp, ok := payload.UserSpeeds["speeduser"]
+	if !ok {
+		t.Fatalf("user_speeds missing speeduser: %#v", payload.UserSpeeds)
+	}
+
+	// Verify exact parity with GET /v1/users/{name} in-memory speed source.
+	userRec := f.doReq(t, http.MethodGet, "/v1/users/speeduser", "", f.token)
+	if userRec.Code != http.StatusOK {
+		t.Fatalf("GET /v1/users/speeduser = %d %s", userRec.Code, userRec.Body.String())
+	}
+	var userResp UserResponse
+	if err := json.Unmarshal(userRec.Body.Bytes(), &userResp); err != nil {
+		t.Fatalf("unmarshal user response: %v", err)
+	}
+	if sp.UpBPS != userResp.LiveUpBPS || sp.DownBPS != userResp.LiveDownBPS {
+		t.Fatalf("user_speeds[speeduser] = %+v, want parity with /v1/users (%d, %d)", sp, userResp.LiveUpBPS, userResp.LiveDownBPS)
+	}
+}

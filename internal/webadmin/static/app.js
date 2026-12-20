@@ -34,6 +34,7 @@
     userFilter: { q: '', group: '', status: '', protocol: '', sort: 'newest' },
     infoUsername: null,
     sessions: [],
+    sessionUserSpeeds: {},
     sessFilter: { q: '', proto: '' },
     sessionsView: 'grouped',
     sessionsRefreshing: false,
@@ -2458,26 +2459,32 @@
     }
   }
 
-  function computeSessionsSummary(list) {
+  function computeSessionsSummary(list, userSpeeds) {
     var usersMap = {};
     var devMap = {};
-    var totalUp = 0;
-    var totalDown = 0;
+    var totalUpBps = 0;
+    var totalDownBps = 0;
+    var speeds = userSpeeds || {};
     for (var i = 0; i < list.length; i++) {
       var s = list[i];
       var uname = String(s.username || '');
       var ip = String(s.client_ip || '—');
-      if (uname) usersMap[uname] = true;
+      if (uname && !usersMap[uname]) {
+        usersMap[uname] = true;
+        var sp = speeds[uname];
+        if (sp) {
+          totalUpBps += num0(sp.up_bps);
+          totalDownBps += num0(sp.down_bps);
+        }
+      }
       devMap[uname + '\u0000' + ip] = true;
-      totalUp += Number(s.up_bytes || 0);
-      totalDown += Number(s.down_bytes || 0);
     }
     return {
       onlineUsers: Object.keys(usersMap).length,
       activeDevices: Object.keys(devMap).length,
       totalStreams: list.length,
-      totalUp: totalUp,
-      totalDown: totalDown
+      totalUpBps: totalUpBps,
+      totalDownBps: totalDownBps
     };
   }
 
@@ -2538,7 +2545,7 @@
     var tbl = el('table', 'sessions-table');
     var thead = el('thead');
     var hr = el('tr');
-    var cols = ['Subscriber', 'Protocols', 'Devices / Client IPs', 'Streams', 'Total Traffic', 'Longest Session', 'Action'];
+    var cols = ['Subscriber', 'Protocols', 'Devices / Client IPs', 'Streams', 'Live Speed', 'Longest Session', 'Action'];
     for (var c = 0; c < cols.length; c++) hr.appendChild(el('th', '', cols[c]));
     thead.appendChild(hr);
     tbl.appendChild(thead);
@@ -2586,10 +2593,17 @@
       tdStreams.appendChild(el('span', 'pill pill-mono', grp.streams + (grp.streams === 1 ? ' stream' : ' streams')));
       tr.appendChild(tdStreams);
 
-      // 5. Total Traffic
-      var tdTraffic = el('td');
-      tdTraffic.appendChild(makeTrafficInline(grp.upBytes, grp.downBytes));
-      tr.appendChild(tdTraffic);
+      // 5. Live Speed (from in-memory per-user rate tracker, matching Users table)
+      var tdSpeed = el('td');
+      var uSpeed = (state.sessionUserSpeeds && state.sessionUserSpeeds[grp.username]) || null;
+      var upBps = uSpeed ? num0(uSpeed.up_bps) : 0;
+      var dnBps = uSpeed ? num0(uSpeed.down_bps) : 0;
+      if (upBps > 0 || dnBps > 0) {
+        tdSpeed.appendChild(el('span', 'pill pill-mono speed-pill', '↑ ' + formatBPS(upBps) + ' · ↓ ' + formatBPS(dnBps)));
+      } else {
+        tdSpeed.appendChild(el('span', 'cell-muted', '—'));
+      }
+      tr.appendChild(tdSpeed);
 
       // 6. Longest Session
       var durSec = Math.max(0, Math.floor((nowMs - grp.earliestMs) / 1000));
@@ -2597,16 +2611,30 @@
 
       // 7. Action (Kick User)
       var tdAct = el('td');
-      var kickBtn = el('button', 'btn btn-sm btn-danger', 'Kick User');
+      var kickBtn = el('button', 'btn btn-sm btn-danger sess-kick-btn', 'Kick User');
       kickBtn.type = 'button';
       kickBtn.setAttribute('data-kick-user', grp.username);
-      kickBtn.setAttribute('title', 'Disconnect all ' + grp.streams + ' active stream(s) for ' + grp.username);
+      kickBtn.setAttribute('data-tooltip', 'Closes active streams (account stays enabled)');
+      kickBtn.setAttribute('aria-label', 'Kick User ' + grp.username + ': Closes active streams (account stays enabled)');
       tdAct.appendChild(kickBtn);
       tr.appendChild(tdAct);
       tbody.appendChild(tr);
 
-      // Expandable Per-IP Device Sub-Rows
+      // Expandable Per-IP Device Sub-Table (explicitly labels per-device open stream bytes)
       if (isExp) {
+        var wrapTr = el('tr', 'sess-subrow-wrap');
+        var wrapTd = el('td', 'sess-subtable-cell');
+        wrapTd.colSpan = cols.length;
+
+        var subTbl = el('table', 'sess-subtable');
+        var subHead = el('thead');
+        var subHr = el('tr');
+        var subCols = ['Device', 'Protocols', 'Client IP', 'Streams', 'Stream Traffic', 'Duration'];
+        for (var sc = 0; sc < subCols.length; sc++) subHr.appendChild(el('th', '', subCols[sc]));
+        subHead.appendChild(subHr);
+        subTbl.appendChild(subHead);
+
+        var subBody = el('tbody');
         for (var di = 0; di < devKeys.length; di++) {
           var dev = grp.devicesMap[devKeys[di]];
           var subTr = el('tr', 'sess-subrow');
@@ -2635,9 +2663,12 @@
           var devDurSec = Math.max(0, Math.floor((nowMs - dev.earliestMs) / 1000));
           subTr.appendChild(el('td', 'mono-num', formatDuration(devDurSec)));
 
-          subTr.appendChild(el('td', 'cell-muted', '—'));
-          tbody.appendChild(subTr);
+          subBody.appendChild(subTr);
         }
+        subTbl.appendChild(subBody);
+        wrapTd.appendChild(subTbl);
+        wrapTr.appendChild(wrapTd);
+        tbody.appendChild(wrapTr);
       }
     }
 
@@ -2672,9 +2703,11 @@
       tr.appendChild(el('td', 'mono-num', formatDuration(durSec)));
 
       var tdKick = el('td');
-      var kBtn = el('button', 'btn btn-sm btn-danger', 'Kick');
+      var kBtn = el('button', 'btn btn-sm btn-danger sess-kick-btn', 'Kick');
       kBtn.type = 'button';
       kBtn.setAttribute('data-kick-sess', String(row.id));
+      kBtn.setAttribute('data-tooltip', 'Closes this stream (client may reconnect)');
+      kBtn.setAttribute('aria-label', 'Kick stream #' + row.id + ': Closes this stream (client may reconnect)');
       tdKick.appendChild(kBtn);
       tr.appendChild(tdKick);
       tbody.appendChild(tr);
@@ -2684,13 +2717,13 @@
   }
 
   function renderLiveSessions() {
-    var sum = computeSessionsSummary(state.sessions);
+    var sum = computeSessionsSummary(state.sessions, state.sessionUserSpeeds);
     updateNavSessionsBadge(sum.onlineUsers, sum.activeDevices, sum.totalStreams);
     setText('ssum-users', sum.onlineUsers);
     setText('ssum-devices', sum.activeDevices);
     setText('ssum-streams', sum.totalStreams);
-    setText('ssum-up', '↑ ' + formatBytes(sum.totalUp));
-    setText('ssum-down', '↓ ' + formatBytes(sum.totalDown));
+    setText('ssum-up', '↑ ' + formatBPS(sum.totalUpBps));
+    setText('ssum-down', '↓ ' + formatBPS(sum.totalDownBps));
     syncSessionsViewToggle();
 
     var wrap = byId('sessions-table-wrap');
@@ -2728,6 +2761,7 @@
     return apiFetch('/api/v1/sessions')
       .then(function (data) {
         state.sessions = (data && data.sessions) ? data.sessions : [];
+        state.sessionUserSpeeds = (data && data.user_speeds && typeof data.user_speeds === 'object') ? data.user_speeds : {};
         renderLiveSessions();
       })
       .catch(function () {});

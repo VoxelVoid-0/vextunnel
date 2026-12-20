@@ -54,11 +54,18 @@ func (s *Server) handleListSessions(w http.ResponseWriter, _ *http.Request) {
 		UpBytes     int64     `json:"up_bytes"`
 		DownBytes   int64     `json:"down_bytes"`
 	}
+	type userSpeedOut struct {
+		UpBPS   int64 `json:"up_bps"`
+		DownBPS int64 `json:"down_bps"`
+	}
 	var raw []accounting.SessionInfo
+	var metrics map[string]accounting.UserLiveMetrics
 	if s.opts.Accounting != nil {
 		raw = s.opts.Accounting.ActiveSessions()
+		metrics = s.opts.Accounting.AllUserLiveMetrics()
 	}
 	out := make([]sessionOut, 0, len(raw))
+	userSpeeds := make(map[string]userSpeedOut)
 	for _, sess := range raw {
 		out = append(out, sessionOut{
 			ID:          sess.ID,
@@ -69,8 +76,20 @@ func (s *Server) handleListSessions(w http.ResponseWriter, _ *http.Request) {
 			UpBytes:     sess.UpBytes,
 			DownBytes:   sess.DownBytes,
 		})
+		if sess.Username != "" {
+			if _, ok := userSpeeds[sess.Username]; !ok {
+				m := metrics[sess.Username]
+				userSpeeds[sess.Username] = userSpeedOut{
+					UpBPS:   m.LiveUpBPS,
+					DownBPS: m.LiveDownBPS,
+				}
+			}
+		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"sessions": out})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"sessions":    out,
+		"user_speeds": userSpeeds,
+	})
 }
 
 func (s *Server) handleKickSession(w http.ResponseWriter, r *http.Request) {
