@@ -76,7 +76,21 @@ func TestRun(t *testing.T) {
 			args:          []string{"serve", "-h"},
 			wantExit:      exitOK,
 			wantZeroExit:  true,
-			wantStderrSub: []string{"Usage: vextunnel serve", "-config"},
+			wantStderrSub: []string{"Usage: vextunnel serve", "-config", "-log-level"},
+			wantEmptyOut:  true,
+		},
+		{
+			name:          "serve rejects invalid log-level flag",
+			args:          []string{"serve", "--config", missingCfg, "--log-level", "trace"},
+			wantExit:      exitUsage,
+			wantStderrSub: []string{`invalid --log-level "trace"`},
+			wantEmptyOut:  true,
+		},
+		{
+			name:          "serve accepts valid debug log-level flag",
+			args:          []string{"serve", "--config", missingCfg, "--log-level", "debug"},
+			wantExit:      exitFailed,
+			wantStderrSub: []string{"failed to load configuration"},
 			wantEmptyOut:  true,
 		},
 		{

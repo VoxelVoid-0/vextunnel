@@ -14,10 +14,10 @@ import (
 
 const (
 	defaultDialTimeout         = 10 * time.Second
-	defaultIdleTimeout         = 120 * time.Second
+	defaultIdleTimeout         = 300 * time.Second
 	defaultWriteTimeout        = 30 * time.Second
-	defaultUplinkOnlyTimeout   = 2 * time.Second
-	defaultDownlinkOnlyTimeout = 5 * time.Second
+	defaultUplinkOnlyTimeout   = 5 * time.Second
+	defaultDownlinkOnlyTimeout = 10 * time.Second
 	relayBufferSize            = 32 * 1024
 )
 

@@ -345,3 +345,60 @@ func TestVLESSRapid200StreamsNeverExhaustMaxStreamsPerUser(t *testing.T) {
 		t.Fatalf("active sessions after 200 streams = %d, want 0", active)
 	}
 }
+
+func TestVLESSTCPDebugLoggingOnIPv6AndDialFailure(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "dbg.db"))
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	defer func() { _ = st.Close() }()
+
+	logs := &syncBuffer{}
+	srv, err := New(Options{
+		Store:      st,
+		Router:     router.New(router.Options{}),
+		UDPEnabled: true,
+		Logger:     slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
+	})
+	if err != nil {
+		t.Fatalf("vless.New: %v", err)
+	}
+
+	hash, _ := security.HashPasswordArgon2id("pw")
+	u, err := st.CreateUser(ctx, store.User{Username: "dbg_u", PasswordHash: hash, Protocols: "vless_tcp", MaxDevices: 2})
+	if err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+	uid, _ := store.ParseUUID(u.UUID)
+	clientIP := netip.MustParseAddr("198.51.100.90")
+
+	// 1) Pure IPv6 target rejected at Debug level.
+	v6Hdr := buildVLESSRequest(uid, nil, CmdTCP, 443, AtypIPv6, netip.MustParseAddr("2001:4860:4860::8888").AsSlice())
+	c1, c2 := net.Pipe()
+	done1 := make(chan struct{})
+	go func() { defer close(done1); srv.HandleStream(ctx, c1, clientIP, accounting.ProtoVLESSTCP) }()
+	_, _ = c2.Write(v6Hdr)
+	_, _ = io.ReadAll(c2)
+	_ = c2.Close()
+	<-done1
+
+	// 2) Blocked port / dial failure logged at Debug level.
+	dialFailHdr := buildVLESSRequest(uid, nil, CmdTCP, 25, AtypIPv4, []byte{1, 1, 1, 1})
+	c3, c4 := net.Pipe()
+	done2 := make(chan struct{})
+	go func() { defer close(done2); srv.HandleStream(ctx, c3, clientIP, accounting.ProtoVLESSTCP) }()
+	_, _ = c4.Write(dialFailHdr)
+	_, _ = io.ReadAll(c4)
+	_ = c4.Close()
+	<-done2
+
+	out := logs.String()
+	if !strings.Contains(out, "vless tcp target rejected") || !strings.Contains(out, "non_ipv4_destination") {
+		t.Fatalf("missing IPv6 rejection debug log:\n%s", out)
+	}
+	if !strings.Contains(out, "vless tcp dial failed") {
+		t.Fatalf("missing dial failure debug log:\n%s", out)
+	}
+}

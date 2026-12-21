@@ -239,10 +239,21 @@ func (m *Manager) registerSession(user *store.User, addr netip.Addr, proto Sessi
 	m.sessions[user.Username] = append(remaining, sess)
 	m.activeTCPConns.Add(int64(1 - len(evicted)))
 	uState.LastTouchUnix.Store(now.Unix())
+	policy := m.policy
 	m.mu.Unlock()
 
 	for _, old := range evicted {
 		old.close()
+	}
+	if len(evicted) > 0 && m.logger != nil {
+		m.logger.Warn("evicted oldest device session",
+			"event", "session_evicted",
+			"policy", string(policy),
+			"username", user.Username,
+			"old_ip", formatEvictedIPs(evicted),
+			"new_ip", formatClientIP(addr),
+			"evicted_count", len(evicted),
+		)
 	}
 	return sess, nil
 }

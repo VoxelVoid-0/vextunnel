@@ -245,3 +245,46 @@ func hasSameIP(list []*Session, ip netip.Addr) bool {
 	}
 	return false
 }
+
+func formatClientIP(ip netip.Addr) string {
+	if !ip.IsValid() {
+		return ""
+	}
+	return ip.Unmap().String()
+}
+
+func formatEvictedIPs(evicted []*Session) string {
+	var first netip.Addr
+	var extra []string
+	for _, s := range evicted {
+		if s == nil || !s.ClientIP.IsValid() {
+			continue
+		}
+		ip := s.ClientIP.Unmap()
+		if !first.IsValid() {
+			first = ip
+			continue
+		}
+		if ip == first {
+			continue
+		}
+		sStr := ip.String()
+		dup := false
+		for _, existing := range extra {
+			if existing == sStr {
+				dup = true
+				break
+			}
+		}
+		if !dup {
+			extra = append(extra, sStr)
+		}
+	}
+	if !first.IsValid() {
+		return ""
+	}
+	if len(extra) == 0 {
+		return first.String()
+	}
+	return first.String() + "," + strings.Join(extra, ",")
+}

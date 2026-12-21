@@ -197,3 +197,13 @@ func TestValidateUDPTargetZeroAllocs(t *testing.T) {
 		t.Fatalf("ValidateUDPTarget(block port) allocs = %v, want 0", allocs)
 	}
 }
+
+func TestSafeDialerKeepAliveConfig(t *testing.T) {
+	t.Parallel()
+
+	d := NewSafeDialer(5 * time.Second)
+	ka := d.dialer.KeepAliveConfig
+	if !ka.Enable || ka.Idle != 30*time.Second || ka.Interval != 15*time.Second || ka.Count != 4 {
+		t.Fatalf("SafeDialer KeepAliveConfig = %+v, want Enable=true Idle=30s Interval=15s Count=4", ka)
+	}
+}

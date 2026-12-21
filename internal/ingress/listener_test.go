@@ -137,6 +137,15 @@ func TestListenerWSSDirectSSLToSSHAndWSUpgrade(t *testing.T) {
 	}
 }
 
+func TestIngressKeepAliveConfig(t *testing.T) {
+	t.Parallel()
+
+	ka := ingressKeepAliveConfig
+	if !ka.Enable || ka.Idle != 30*time.Second || ka.Interval != 15*time.Second || ka.Count != 4 {
+		t.Fatalf("ingressKeepAliveConfig = %+v, want Enable=true Idle=30s Interval=15s Count=4", ka)
+	}
+}
+
 func writeSelfSignedTestCert(t *testing.T, dir string) (string, string) {
 	t.Helper()
 

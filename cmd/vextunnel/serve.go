@@ -31,6 +31,7 @@ const daemonShutdownTimeout = 5 * time.Second
 func runServeWithContext(ctx context.Context, args []string, stderr io.Writer) int {
 	fs := newSubcommandFlagSet("serve", "Run the unprivileged VexTunnel VPN daemon.", stderr)
 	configPath := fs.String("config", defaultConfigPath(), "path to JSON configuration file")
+	logLevelFlag := fs.String("log-level", "info", "minimum log level (debug, info, warn, error)")
 
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -46,9 +47,14 @@ func runServeWithContext(ctx context.Context, args []string, stderr io.Writer) i
 		fmt.Fprintln(stderr, "vextunnel serve: --config path must not be empty")
 		return exitUsage
 	}
+	logLevel, err := parseServeLogLevel(*logLevelFlag)
+	if err != nil {
+		fmt.Fprintf(stderr, "vextunnel serve: %v\n", err)
+		return exitUsage
+	}
 
 	logBuf := adminapi.NewLogBuffer(adminapi.DefaultLogBufferCapacity)
-	textHandler := slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: slog.LevelInfo})
+	textHandler := slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: logLevel})
 	logger := slog.New(logBuf.Handler(textHandler))
 	cfg, err := config.Load(*configPath)
 	if err != nil {

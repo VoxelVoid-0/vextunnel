@@ -1,9 +1,12 @@
 package accounting
 
 import (
+	"bytes"
 	"errors"
+	"log/slog"
 	"net/netip"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -26,9 +29,11 @@ func TestVLESSThirtyStreamsSameIPAndMaxDevicesEviction(t *testing.T) {
 	)
 
 	// 1) 30 concurrent VLESS streams from IP_1 must count as 1 logical device.
+	var logBuf bytes.Buffer
 	kickMgr := NewManager(ManagerConfig{
 		MultiLoginPolicy:  PolicyKickOldest,
 		MaxStreamsPerUser: 128,
+		Logger:            slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelInfo})),
 	})
 	var ip1Closed atomic.Int32
 	ip1Sessions := make([]*Session, 0, 30)
@@ -79,6 +84,20 @@ func TestVLESSThirtyStreamsSameIPAndMaxDevicesEviction(t *testing.T) {
 	}
 	if m3 := kickMgr.UserLiveMetrics(user.Username); m3.ActiveDevices != 2 || m3.ActiveVLESS != 6 || kickMgr.ActiveTCPConns() != 6 {
 		t.Fatalf("post-eviction metrics=%+v tcpConns=%d, want devices=2 vless=6", m3, kickMgr.ActiveTCPConns())
+	}
+	evictLog := logBuf.String()
+	for _, want := range []string{
+		"level=WARN",
+		"event=session_evicted",
+		"policy=kick_oldest",
+		"username=vless_user",
+		"old_ip=" + ip1,
+		"new_ip=" + ip3,
+		"evicted_count=29",
+	} {
+		if !strings.Contains(evictLog, want) {
+			t.Fatalf("missing %q in kick_oldest eviction log:\n%s", want, evictLog)
+		}
 	}
 
 	// 4) PolicyStrictReject must reject IP_3 with ErrMaxDevicesReached without evicting IP_1/IP_2.

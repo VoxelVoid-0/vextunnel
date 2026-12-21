@@ -74,16 +74,11 @@ func (r *Router) Relay(ctx context.Context, client io.ReadWriteCloser, target ne
 	} else {
 		state.downlinkClosed.Store(true)
 		closeWriteStream(client, r.writeTimeout)
+		state.touch()
 		if hasClientRD && r.uplinkOnlyTimeout > 0 {
 			_ = clientRD.SetReadDeadline(time.Now().Add(r.uplinkOnlyTimeout))
 		}
-		timer := time.NewTimer(r.uplinkOnlyTimeout)
-		select {
-		case <-uplinkDone:
-			timer.Stop()
-		case <-timer.C:
-			tearDown()
-		}
+		r.waitUplinkHalfClose(uplinkDone, state, tearDown)
 	}
 
 	wg.Wait()
@@ -93,6 +88,28 @@ func (r *Router) Relay(ctx context.Context, client io.ReadWriteCloser, target ne
 		return err
 	}
 	return nil
+}
+
+func (r *Router) waitUplinkHalfClose(uplinkDone <-chan struct{}, state *relayState, tearDown func()) {
+	if r.uplinkOnlyTimeout <= 0 {
+		<-uplinkDone
+		return
+	}
+	timer := time.NewTimer(r.uplinkOnlyTimeout)
+	defer timer.Stop()
+	for {
+		select {
+		case <-uplinkDone:
+			return
+		case <-timer.C:
+			rem := r.uplinkOnlyTimeout - time.Since(state.lastActive())
+			if rem <= 0 {
+				tearDown()
+				return
+			}
+			timer.Reset(rem)
+		}
+	}
 }
 
 func (r *Router) copyUplinkStream(ctx context.Context, dst io.Writer, src io.Reader, rd readDeadliner, state *relayState) error {

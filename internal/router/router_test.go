@@ -346,3 +346,109 @@ func TestRelayBlackholedClientWriteTimeoutReapsStream(t *testing.T) {
 		t.Fatalf("goroutine leak after write timeout: before=%d after=%d", before, got)
 	}
 }
+
+func TestRouterDefaultTimeouts(t *testing.T) {
+	t.Parallel()
+
+	r := New(Options{})
+	if r.dialTimeout != 10*time.Second {
+		t.Fatalf("dialTimeout = %v, want 10s", r.dialTimeout)
+	}
+	if r.idleTimeout != 300*time.Second {
+		t.Fatalf("idleTimeout = %v, want 300s", r.idleTimeout)
+	}
+	if r.writeTimeout != 30*time.Second {
+		t.Fatalf("writeTimeout = %v, want 30s", r.writeTimeout)
+	}
+	if r.uplinkOnlyTimeout != 5*time.Second {
+		t.Fatalf("uplinkOnlyTimeout = %v, want 5s", r.uplinkOnlyTimeout)
+	}
+	if r.downlinkOnlyTimeout != 10*time.Second {
+		t.Fatalf("downlinkOnlyTimeout = %v, want 10s", r.downlinkOnlyTimeout)
+	}
+}
+
+type noDeadlineRWC struct {
+	io.ReadWriteCloser
+}
+
+func TestRelayDownlinkEOFRespectsActiveUplinkAndReapsWhenIdle(t *testing.T) {
+	t.Parallel()
+
+	t.Run("active upload survives beyond single uplinkOnlyTimeout window", func(t *testing.T) {
+		t.Parallel()
+
+		r := New(Options{
+			IdleTimeout:       2 * time.Second,
+			UplinkOnlyTimeout: 80 * time.Millisecond,
+		})
+		clientApp, clientSide := tcpLoopbackPair(t)
+		targetSide, targetApp := tcpLoopbackPair(t)
+
+		relayDone := make(chan error, 1)
+		go func() {
+			relayDone <- r.Relay(context.Background(), clientSide, targetSide)
+		}()
+
+		// Target half-closes downlink immediately while client continues uploading.
+		if err := targetApp.CloseWrite(); err != nil {
+			t.Fatalf("targetApp.CloseWrite: %v", err)
+		}
+
+		readDone := make(chan []byte, 1)
+		go func() {
+			b, _ := io.ReadAll(targetApp)
+			readDone <- b
+		}()
+
+		var want bytes.Buffer
+		for i := 0; i < 5; i++ {
+			time.Sleep(40 * time.Millisecond)
+			chunk := []byte{'A' + byte(i)}
+			want.Write(chunk)
+			if _, err := clientApp.Write(chunk); err != nil {
+				t.Fatalf("clientApp.Write chunk %d: %v", i, err)
+			}
+		}
+		_ = clientApp.CloseWrite()
+
+		if err := <-relayDone; err != nil {
+			t.Fatalf("Relay() error = %v, want nil", err)
+		}
+		if got := <-readDone; !bytes.Equal(got, want.Bytes()) {
+			t.Fatalf("targetApp received %q, want %q", got, want.Bytes())
+		}
+	})
+
+	t.Run("idle non-deadliner uplink still tears down under uplinkOnlyTimeout", func(t *testing.T) {
+		t.Parallel()
+
+		r := New(Options{
+			IdleTimeout:       2 * time.Second,
+			UplinkOnlyTimeout: 80 * time.Millisecond,
+		})
+		clientApp, clientSide := net.Pipe()
+		targetSide, targetApp := tcpLoopbackPair(t)
+		defer clientApp.Close()
+
+		relayDone := make(chan error, 1)
+		start := time.Now()
+		go func() {
+			relayDone <- r.Relay(context.Background(), noDeadlineRWC{ReadWriteCloser: clientSide}, targetSide)
+		}()
+
+		_ = targetApp.CloseWrite()
+
+		select {
+		case err := <-relayDone:
+			if err != nil {
+				t.Fatalf("Relay() error = %v, want nil", err)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("Relay() hung when non-deadliner uplink stayed idle after downlink EOF")
+		}
+		if elapsed := time.Since(start); elapsed >= 400*time.Millisecond {
+			t.Fatalf("Relay() took %v, want < 400ms", elapsed)
+		}
+	})
+}

@@ -20,10 +20,10 @@ import (
 const (
 	defaultPreAuthTimeout    = 10 * time.Second
 	defaultDialTimeout       = 10 * time.Second
-	defaultUDPIdleTimeout    = 90 * time.Second
+	defaultUDPIdleTimeout    = 300 * time.Second
 	defaultUDPDNSTimeout     = 15 * time.Second
 	defaultMaxStreamsPerUser = 512
-	maxUDPCapCeiling         = 128
+	maxUDPCapCeiling         = 512
 	authDBTimeout            = 3 * time.Second
 	touchDBIntervalSec       = 60
 	maxTouchCacheEntries     = 4096
@@ -250,7 +250,7 @@ func (s *Server) HandleStream(ctx context.Context, conn net.Conn, clientIP netip
 
 	switch req.Command {
 	case CmdTCP:
-		s.handleTCP(streamCtx, countedConn, req)
+		s.handleTCP(streamCtx, countedConn, req, user.Username, clientIP)
 	case CmdUDP:
 		if err := s.handleUDP(streamCtx, countedConn, sess, req, user.Username, clientIP); err != nil {
 			s.logger.Debug("vless udp stream ended",
@@ -263,23 +263,42 @@ func (s *Server) HandleStream(ctx context.Context, conn net.Conn, clientIP netip
 	}
 }
 
-func (s *Server) handleTCP(ctx context.Context, clientConn net.Conn, req RequestHeader) {
-	targetHost := req.Host
+func (s *Server) handleTCP(ctx context.Context, clientConn net.Conn, req RequestHeader, username string, clientIP netip.Addr) {
+	targetAddr := net.JoinHostPort(req.Host, strconv.Itoa(int(req.Port)))
 	if req.AddrType == AtypIPv4 || req.AddrType == AtypIPv6 {
 		ip := req.IP.Unmap()
 		if !ip.Is4() {
+			s.logger.Debug("vless tcp target rejected",
+				"reason", "non_ipv4_destination",
+				"username", username,
+				"ip", clientIP.String(),
+				"target", targetAddr,
+			)
 			return
 		}
-		targetHost = ip.String()
+		targetAddr = net.JoinHostPort(ip.String(), strconv.Itoa(int(req.Port)))
 	}
 
 	dialCtx, cancel := context.WithTimeout(ctx, s.dialTimeout)
-	targetConn, err := s.router.DialContext(dialCtx, "tcp4", net.JoinHostPort(targetHost, strconv.Itoa(int(req.Port))))
+	targetConn, err := s.router.DialContext(dialCtx, "tcp4", targetAddr)
 	cancel()
 	if err != nil {
+		s.logger.Debug("vless tcp dial failed",
+			"username", username,
+			"ip", clientIP.String(),
+			"target", targetAddr,
+			"err", err,
+		)
 		return
 	}
 	defer func() { _ = targetConn.Close() }()
 
-	_ = s.router.Relay(ctx, newLazyResponseConn(clientConn), targetConn)
+	if err := s.router.Relay(ctx, newLazyResponseConn(clientConn), targetConn); err != nil {
+		s.logger.Debug("vless tcp relay ended",
+			"username", username,
+			"ip", clientIP.String(),
+			"target", targetAddr,
+			"err", err,
+		)
+	}
 }

@@ -24,6 +24,21 @@ import (
 	"github.com/VoxelVoid-0/vextunnel/internal/webadmin"
 )
 
+func parseServeLogLevel(raw string) (slog.Level, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "debug":
+		return slog.LevelDebug, nil
+	case "info":
+		return slog.LevelInfo, nil
+	case "warn":
+		return slog.LevelWarn, nil
+	case "error":
+		return slog.LevelError, nil
+	default:
+		return 0, fmt.Errorf("invalid --log-level %q (must be debug, info, warn, or error)", raw)
+	}
+}
+
 func buildVLESSHandler(
 	cfg config.Config,
 	st *store.Store,
@@ -46,7 +61,6 @@ func buildVLESSHandler(
 		Router:            rtr,
 		AuthRateLimiter:   rateLimiter,
 		UDPEnabled:        cfg.VLESS.UDPEnabled,
-		UDPIdleTimeout:    time.Duration(cfg.UDPGWIdleTimeoutSec) * time.Second,
 		UDPDNSTimeout:     time.Duration(cfg.UDPGWDNSTimeoutSec) * time.Second,
 		MaxStreamsPerUser: cfg.VLESS.MaxStreamsPerUser,
 		Logger:            logger,

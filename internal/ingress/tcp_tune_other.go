@@ -9,9 +9,9 @@ import (
 
 var ingressKeepAliveConfig = net.KeepAliveConfig{
 	Enable:   true,
-	Idle:     15 * time.Second,
-	Interval: 5 * time.Second,
-	Count:    3,
+	Idle:     30 * time.Second,
+	Interval: 15 * time.Second,
+	Count:    4,
 }
 
 func configureAcceptedTCP(rawConn net.Conn) {

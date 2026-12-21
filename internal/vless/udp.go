@@ -8,8 +8,10 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"os"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/VoxelVoid-0/vextunnel/internal/accounting"
@@ -20,9 +22,58 @@ const (
 	// MaxUDPFramePayload caps a single VLESS UDP datagram payload at 16 KiB.
 	MaxUDPFramePayload = 16384
 
-	udpHalfCloseGrace = 2 * time.Second
-	udpReplyGrace     = 200 * time.Millisecond
+	udpHalfCloseGrace          = 2 * time.Second
+	udpReplyGrace              = 1 * time.Second
+	udpWriteTimeout            = 30 * time.Second
+	udpDeadlineRefreshInterval = 1 * time.Second
 )
+
+type udpDeadlineTracker struct {
+	clientConn      net.Conn
+	udpConn         *net.UDPConn
+	idleTimeout     time.Duration
+	refreshInterval time.Duration
+	lastClientNano  atomic.Int64
+	lastUDPNano     atomic.Int64
+}
+
+func newUDPDeadlineTracker(clientConn net.Conn, udpConn *net.UDPConn, idleTimeout time.Duration, now time.Time) *udpDeadlineTracker {
+	refresh := min(udpDeadlineRefreshInterval, idleTimeout/4)
+	_ = udpConn.SetReadDeadline(now.Add(idleTimeout))
+	_ = clientConn.SetReadDeadline(now.Add(idleTimeout))
+	t := &udpDeadlineTracker{
+		clientConn:      clientConn,
+		udpConn:         udpConn,
+		idleTimeout:     idleTimeout,
+		refreshInterval: refresh,
+	}
+	nowNano := now.UnixNano()
+	t.lastClientNano.Store(nowNano)
+	t.lastUDPNano.Store(nowNano)
+	return t
+}
+
+func (t *udpDeadlineTracker) refreshClient(now time.Time) {
+	nowNano := now.UnixNano()
+	prev := t.lastClientNano.Load()
+	if t.refreshInterval > 0 && nowNano >= prev && nowNano-prev < int64(t.refreshInterval) {
+		return
+	}
+	if t.lastClientNano.CompareAndSwap(prev, nowNano) {
+		_ = t.clientConn.SetReadDeadline(now.Add(t.idleTimeout))
+	}
+}
+
+func (t *udpDeadlineTracker) refreshUDP(now time.Time) {
+	nowNano := now.UnixNano()
+	prev := t.lastUDPNano.Load()
+	if t.refreshInterval > 0 && nowNano >= prev && nowNano-prev < int64(t.refreshInterval) {
+		return
+	}
+	if t.lastUDPNano.CompareAndSwap(prev, nowNano) {
+		_ = t.udpConn.SetReadDeadline(now.Add(t.idleTimeout))
+	}
+}
 
 func (s *Server) handleUDP(
 	ctx context.Context,
@@ -36,6 +87,7 @@ func (s *Server) handleUDP(
 	if err != nil {
 		return err
 	}
+	dstIP = dstIP.Unmap()
 	if err := s.validateUDPTarget(dstIP, req.Port); err != nil {
 		return err
 	}
@@ -55,8 +107,8 @@ func (s *Server) handleUDP(
 		defer releaseUDP()
 	}
 
-	raddr := net.UDPAddrFromAddrPort(netip.AddrPortFrom(dstIP, req.Port))
-	udpConn, err := net.DialUDP("udp4", nil, raddr)
+	dstAddrPort := netip.AddrPortFrom(dstIP, req.Port)
+	udpConn, err := net.ListenUDP("udp4", &net.UDPAddr{Port: 0})
 	if err != nil {
 		return err
 	}
@@ -76,9 +128,7 @@ func (s *Server) handleUDP(
 	})
 	defer stopClose()
 
-	_ = udpConn.SetReadDeadline(s.now().Add(idleTimeout))
-	_ = clientConn.SetReadDeadline(s.now().Add(idleTimeout))
-
+	deadlines := newUDPDeadlineTracker(clientConn, udpConn, idleTimeout, s.now())
 	lazyConn := newLazyResponseConn(clientConn)
 	var downPackets atomic.Int64
 	var uplinkEOF atomic.Bool
@@ -87,10 +137,10 @@ func (s *Server) handleUDP(
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		s.relayUDPDownlink(udpCancel, lazyConn, clientConn, udpConn, idleTimeout, &downPackets, &uplinkEOF)
+		s.relayUDPDownlink(udpCtx, udpCancel, lazyConn, udpConn, dstAddrPort, idleTimeout, deadlines, &downPackets, &uplinkEOF)
 	}()
 
-	relayErr := s.relayUDPUplink(udpCancel, clientConn, udpConn, idleTimeout, &downPackets, &uplinkEOF)
+	relayErr := s.relayUDPUplink(udpCtx, udpCancel, clientConn, udpConn, dstAddrPort, idleTimeout, deadlines, &downPackets, &uplinkEOF)
 	wg.Wait()
 	if relayErr == nil {
 		_ = lazyConn.EnsureHeaderSent()
@@ -120,34 +170,42 @@ func (s *Server) resolveUDPIPv4(ctx context.Context, req RequestHeader) (netip.A
 }
 
 func (s *Server) relayUDPDownlink(
+	udpCtx context.Context,
 	udpCancel context.CancelFunc,
 	lazyConn *lazyResponseConn,
-	clientConn net.Conn,
 	udpConn *net.UDPConn,
+	dstAddrPort netip.AddrPort,
 	idleTimeout time.Duration,
+	deadlines *udpDeadlineTracker,
 	downPackets *atomic.Int64,
 	uplinkEOF *atomic.Bool,
 ) {
 	buf := make([]byte, 2+MaxUDPFramePayload)
 	for {
-		n, err := udpConn.Read(buf[2:])
+		n, srcAddr, err := udpConn.ReadFromUDPAddrPort(buf[2:])
 		if n > 0 {
-			now := s.now()
-			_ = clientConn.SetReadDeadline(now.Add(idleTimeout))
-			binary.BigEndian.PutUint16(buf[:2], uint16(n))
-			if werr := writeFull(lazyConn, buf[:2+n]); werr != nil {
-				udpCancel()
-				return
-			}
-			downPackets.Add(1)
-			if uplinkEOF.Load() {
-				grace := min(idleTimeout, udpReplyGrace)
-				_ = udpConn.SetReadDeadline(now.Add(grace))
-			} else {
-				_ = udpConn.SetReadDeadline(now.Add(idleTimeout))
+			srcIP := srcAddr.Addr().Unmap()
+			if srcIP.Is4() && netip.AddrPortFrom(srcIP, srcAddr.Port()) == dstAddrPort {
+				now := s.now()
+				deadlines.refreshClient(now)
+				binary.BigEndian.PutUint16(buf[:2], uint16(n))
+				if werr := writeUDPDownlink(lazyConn, buf[:2+n], udpWriteTimeout); werr != nil {
+					udpCancel()
+					return
+				}
+				downPackets.Add(1)
+				if uplinkEOF.Load() {
+					grace := min(idleTimeout, udpReplyGrace)
+					_ = udpConn.SetReadDeadline(now.Add(grace))
+				} else {
+					deadlines.refreshUDP(now)
+				}
 			}
 		}
 		if err != nil {
+			if udpCtx.Err() == nil && isTransientUDPErr(err) {
+				continue
+			}
 			if !uplinkEOF.Load() {
 				udpCancel()
 			}
@@ -157,10 +215,13 @@ func (s *Server) relayUDPDownlink(
 }
 
 func (s *Server) relayUDPUplink(
+	udpCtx context.Context,
 	udpCancel context.CancelFunc,
 	clientConn net.Conn,
 	udpConn *net.UDPConn,
+	dstAddrPort netip.AddrPort,
 	idleTimeout time.Duration,
+	deadlines *udpDeadlineTracker,
 	downPackets *atomic.Int64,
 	uplinkEOF *atomic.Bool,
 ) error {
@@ -196,11 +257,41 @@ func (s *Server) relayUDPUplink(
 		}
 
 		now := s.now()
-		_ = clientConn.SetReadDeadline(now.Add(idleTimeout))
-		_ = udpConn.SetReadDeadline(now.Add(idleTimeout))
-		if _, err := udpConn.Write(upBuf[:frameLen]); err != nil {
+		deadlines.refreshClient(now)
+		deadlines.refreshUDP(now)
+		if err := s.validateUDPTarget(dstAddrPort.Addr(), dstAddrPort.Port()); err != nil {
+			udpCancel()
+			return err
+		}
+		if _, err := udpConn.WriteToUDPAddrPort(upBuf[:frameLen], dstAddrPort); err != nil {
+			if udpCtx.Err() == nil && isTransientUDPErr(err) {
+				continue
+			}
 			udpCancel()
 			return err
 		}
 	}
+}
+
+func writeUDPDownlink(conn *lazyResponseConn, data []byte, timeout time.Duration) error {
+	if timeout > 0 {
+		_ = conn.SetWriteDeadline(time.Now().Add(timeout))
+		defer func() { _ = conn.SetWriteDeadline(time.Time{}) }()
+	}
+	return writeFull(conn, data)
+}
+
+func isTransientUDPErr(err error) bool {
+	if err == nil || errors.Is(err, net.ErrClosed) || errors.Is(err, os.ErrDeadlineExceeded) {
+		return false
+	}
+	var ne net.Error
+	if errors.As(err, &ne) && ne.Timeout() {
+		return false
+	}
+	return errors.Is(err, syscall.ECONNREFUSED) ||
+		errors.Is(err, syscall.EHOSTUNREACH) ||
+		errors.Is(err, syscall.ENETUNREACH) ||
+		errors.Is(err, syscall.EAGAIN) ||
+		errors.Is(err, syscall.EINTR)
 }
