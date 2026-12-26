@@ -62,6 +62,9 @@ func runServeWithContext(ctx context.Context, args []string, stderr io.Writer) i
 		return exitFailed
 	}
 
+	serveCtx, cancelServe := context.WithCancel(ctx)
+	defer cancelServe()
+
 	var (
 		notifier    *notify.Dispatcher
 		st          *store.Store
@@ -73,41 +76,17 @@ func runServeWithContext(ctx context.Context, args []string, stderr io.Writer) i
 	)
 
 	shutdownAll := func() {
-		shutCtx, cancel := context.WithTimeout(context.Background(), daemonShutdownTimeout)
-		defer cancel()
-
-		if webAdminSrv != nil {
-			if err := webAdminSrv.Shutdown(shutCtx); err != nil {
-				logger.Error("failed to shutdown web admin", "err", err)
-			}
-		}
-		if portalSrv != nil {
-			if err := portalSrv.Shutdown(shutCtx); err != nil {
-				logger.Error("failed to shutdown portal", "err", err)
-			}
-		}
-		if adminSrv != nil && cfg.AdminAPI.Enabled {
-			if err := adminSrv.Shutdown(shutCtx); err != nil {
-				logger.Error("failed to shutdown admin api", "err", err)
-			}
-		}
-		srvWG.Wait()
-
-		if acctMgr != nil {
-			if err := acctMgr.Shutdown(shutCtx); err != nil {
-				logger.Error("failed to flush accounting on shutdown", "err", err)
-			}
-		}
-		if notifier != nil {
-			if err := notifier.Close(shutCtx); err != nil {
-				logger.Warn("notify dispatcher close incomplete", "err", err)
-			}
-		}
-		if st != nil {
-			if err := st.Close(); err != nil {
-				logger.Error("failed to close sqlite store", "err", err)
-			}
-		}
+		shutdownDaemonServices(
+			cfg.AdminAPI.Enabled,
+			webAdminSrv,
+			portalSrv,
+			adminSrv,
+			&srvWG,
+			acctMgr,
+			notifier,
+			st,
+			logger,
+		)
 	}
 	defer shutdownAll()
 
@@ -128,7 +107,7 @@ func runServeWithContext(ctx context.Context, args []string, stderr io.Writer) i
 
 	var auth sshserver.Authenticator
 	if cfg.DBPath != "" {
-		st, err = store.Open(ctx, cfg.DBPath)
+		st, _, err = store.ApplyPendingRestore(serveCtx, cfg.DBPath, cfg.WebAdmin.Enabled, logger)
 		if err != nil {
 			logger.Error("failed to open sqlite store", "db_path", cfg.DBPath, "err", err)
 			return exitFailed
@@ -147,8 +126,8 @@ func runServeWithContext(ctx context.Context, args []string, stderr io.Writer) i
 			OnUserExpired:     buildUserExpiredHook(st, notifier, cfg.Notify.Events),
 			OnQuotaThreshold:  buildQuotaThresholdHook(st, notifier, cfg.Notify.Events),
 		})
-		acctMgr.Start(ctx)
-		stopAcctShutdown := context.AfterFunc(ctx, acctMgr.BeginShutdown)
+		acctMgr.Start(serveCtx)
+		stopAcctShutdown := context.AfterFunc(serveCtx, acctMgr.BeginShutdown)
 		defer stopAcctShutdown()
 		auth = sshserver.NewSQLiteAuthenticator(st, acctMgr)
 		logger.Info("sqlite user store enabled", "db_path", cfg.DBPath, "flush_sec", cfg.AccountingFlushSec)
@@ -217,12 +196,19 @@ func runServeWithContext(ctx context.Context, args []string, stderr io.Writer) i
 		webAdminHandler  http.Handler
 		webAdminBasePath string
 	)
+	requestRestart := func(reason string) {
+		logger.Info("daemon restart requested", "event", "daemon_restart_requested", "reason", reason)
+		cancelServe()
+	}
 	adminSrv, webAdminSrv, webAdminHandler, webAdminBasePath, err = initAdminAndWebAdmin(
-		ctx, cfg, version, st, acctMgr, notifier, logBuf, logger,
+		serveCtx, cfg, version, st, acctMgr, notifier, logBuf, requestRestart, logger,
 	)
 	if err != nil {
 		logger.Error("failed to initialize admin services", "err", err)
 		return exitFailed
+	}
+	if adminSrv != nil {
+		adminSrv.StartBackupScheduler(serveCtx)
 	}
 
 	vlessHandler, err := buildVLESSHandler(cfg, st, acctMgr, rtr, rateLimiter, notifier, logger)
@@ -255,7 +241,7 @@ func runServeWithContext(ctx context.Context, args []string, stderr io.Writer) i
 		return exitFailed
 	}
 
-	if err := ingSrv.Listen(ctx); err != nil {
+	if err := ingSrv.Listen(serveCtx); err != nil {
 		logger.Error("failed to bind ingress listeners", "err", err)
 		return exitFailed
 	}
@@ -264,7 +250,7 @@ func runServeWithContext(ctx context.Context, args []string, stderr io.Writer) i
 	}
 
 	if cfg.AdminAPI.Enabled && adminSrv != nil {
-		if err := adminSrv.Listen(ctx); err != nil {
+		if err := adminSrv.Listen(serveCtx); err != nil {
 			logger.Error("failed to bind admin api", "err", err)
 			return exitFailed
 		}
@@ -279,7 +265,7 @@ func runServeWithContext(ctx context.Context, args []string, stderr io.Writer) i
 	}
 
 	if webAdminSrv != nil {
-		if err := webAdminSrv.Listen(ctx); err != nil {
+		if err := webAdminSrv.Listen(serveCtx); err != nil {
 			logger.Error("failed to bind web admin", "err", err)
 			return exitFailed
 		}
@@ -298,7 +284,7 @@ func runServeWithContext(ctx context.Context, args []string, stderr io.Writer) i
 	}
 
 	if portalSrv != nil {
-		if err := portalSrv.Listen(ctx); err != nil {
+		if err := portalSrv.Listen(serveCtx); err != nil {
 			logger.Error("failed to bind portal", "err", err)
 			return exitFailed
 		}
@@ -326,7 +312,7 @@ func runServeWithContext(ctx context.Context, args []string, stderr io.Writer) i
 		})
 	}
 
-	serveErr := ingSrv.Serve(ctx)
+	serveErr := ingSrv.Serve(serveCtx)
 	if notifier != nil && cfg.Notify.Events.DaemonLifecycle {
 		notifier.Notify(notify.Event{
 			Type:     notify.EventDaemonStop,

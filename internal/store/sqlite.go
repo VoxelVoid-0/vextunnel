@@ -91,6 +91,14 @@ func Open(ctx context.Context, dbPath string) (*Store, error) {
 	}, nil
 }
 
+// Path returns the filesystem path of the opened SQLite database.
+func (s *Store) Path() string {
+	if s == nil {
+		return ""
+	}
+	return s.path
+}
+
 // Checkpoint flushes the WAL file back into the main database file and truncates
 // the WAL so clean restarts and backups stay compact.
 func (s *Store) Checkpoint(ctx context.Context) error {

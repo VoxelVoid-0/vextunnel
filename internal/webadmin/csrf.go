@@ -74,7 +74,8 @@ func isMutatingMethod(method string) bool {
 }
 
 // csrfLayer1Middleware enforces Fetch Metadata, Origin host matching, and
-// application/json Content-Type on every mutating HTTP request.
+// application/json Content-Type on every mutating HTTP request (with
+// application/octet-stream allowlisted strictly for POST /api/v1/backups/restore/upload).
 func (s *Server) csrfLayer1Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !isMutatingMethod(r.Method) {
@@ -102,7 +103,10 @@ func (s *Server) csrfLayer1Middleware(next http.Handler) http.Handler {
 		}
 
 		mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-		if err != nil || !strings.EqualFold(mediaType, "application/json") {
+		isRestoreUpload := r.Method == http.MethodPost && r.URL.Path == "/api/v1/backups/restore/upload"
+		validMedia := err == nil && (strings.EqualFold(mediaType, "application/json") ||
+			(isRestoreUpload && strings.EqualFold(mediaType, "application/octet-stream")))
+		if !validMedia {
 			writeError(w, http.StatusUnsupportedMediaType, "content-type must be application/json")
 			return
 		}

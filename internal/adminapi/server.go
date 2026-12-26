@@ -28,9 +28,11 @@ const (
 	defaultBackupDir   = "/var/lib/vextunnel/backups"
 	defaultSocketMode  = fs.FileMode(0o660)
 	shutdownGraceLimit = 5 * time.Second
+	transferDeadline   = 2 * time.Minute
+	restartFlushDelay  = 250 * time.Millisecond
 )
 
-var validBackupFileRe = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}\.db$`)
+var validBackupFileRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\.db$`)
 
 type auditClientIPKey struct{}
 
@@ -66,9 +68,12 @@ type Options struct {
 	Portal     config.PortalConfig
 	VLESS      config.VLESSConfig
 	Listeners  []config.ListenerConfig
-	Telemetry  *telemetry.Collector
-	PublicIP   *telemetry.PublicIPResolver
-	Logger     *slog.Logger
+	Telemetry      *telemetry.Collector
+	PublicIP       *telemetry.PublicIPResolver
+	RequestRestart func(reason string)
+	AutoBackupTick time.Duration
+	Now            func() time.Time
+	Logger         *slog.Logger
 }
 
 // Server exposes the local management HTTP REST API over a Unix domain socket
@@ -79,6 +84,7 @@ type Server struct {
 	authHash    [32]byte
 	hasAuth     bool
 	startedAt   time.Time
+	now         func() time.Time
 	coreHandler http.Handler
 	httpSrv     *http.Server
 	logger      *slog.Logger
@@ -86,6 +92,15 @@ type Server struct {
 	mu         sync.Mutex
 	ln         net.Listener
 	isUnixSock bool
+
+	restoreMu       sync.Mutex
+	restoreInFlight bool
+	restoreStaged   bool
+
+	schedMu     sync.Mutex
+	schedCancel context.CancelFunc
+	schedWG     sync.WaitGroup
+	schedWake   chan struct{}
 }
 
 // New constructs a configured Admin API Server without binding a listener yet.
@@ -113,11 +128,18 @@ func New(opts Options) (*Server, error) {
 		logger = slog.Default()
 	}
 
+	nowFn := opts.Now
+	if nowFn == nil {
+		nowFn = func() time.Time { return time.Now().UTC() }
+	}
+
 	s := &Server{
 		opts:      opts,
 		publicIP:  opts.PublicIP,
-		startedAt: time.Now().UTC(),
+		startedAt: nowFn().UTC(),
+		now:       nowFn,
 		logger:    logger,
+		schedWake: make(chan struct{}, 1),
 	}
 	if strings.TrimSpace(opts.ListenAddr) != "" && strings.TrimSpace(opts.AuthToken) == "" {
 		return nil, errors.New("adminapi: auth_token is required when listen_addr is set")
@@ -250,6 +272,7 @@ func (s *Server) Shutdown(ctx context.Context) error {
 		ctx, cancel = context.WithTimeout(context.Background(), shutdownGraceLimit)
 		defer cancel()
 	}
+	s.StopBackupScheduler()
 	err := s.httpSrv.Shutdown(ctx)
 
 	s.mu.Lock()
@@ -284,6 +307,12 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/audit", s.handleListAudit)
 	mux.HandleFunc("GET /v1/logs", s.handleListLogs)
 	mux.HandleFunc("POST /v1/backup", s.handleBackup)
+	mux.HandleFunc("GET /v1/backups", s.handleListBackups)
+	mux.HandleFunc("GET /v1/backups/{name}/download", s.handleDownloadBackup)
+	mux.HandleFunc("DELETE /v1/backups/{name}", s.handleDeleteBackup)
+	mux.HandleFunc("PUT /v1/backups/schedule", s.handlePutBackupSchedule)
+	mux.HandleFunc("POST /v1/backups/restore", s.handleRestoreBackup)
+	mux.HandleFunc("POST /v1/backups/restore/upload", s.handleUploadRestoreBackup)
 }
 
 func (s *Server) jsonHeadersMiddleware(next http.Handler) http.Handler {

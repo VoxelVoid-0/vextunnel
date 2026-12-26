@@ -49,6 +49,20 @@
     auditFilter: { username: '', q: '', category: '' },
     adminSessionsRefreshing: false,
     adminSessionsCount: 0,
+    settingsTab: 'security',
+    settingsRefreshing: false,
+    backupsRefreshing: false,
+    backups: [],
+    backupAuto: {
+      enabled: false,
+      interval_hours: 24,
+      retention_count: 7,
+      last_auto_at: null,
+      next_due_at: null
+    },
+    uploadFile: null,
+    restoreTarget: null,
+    restoreReconnectTimer: null,
     security: {
       sessionTTLHours: 12,
       selectedTTLHours: 12,
@@ -92,6 +106,10 @@
     var savedSessView = localStorage.getItem('vex_sessions_view');
     if (savedSessView === 'raw' || savedSessView === 'grouped') {
       state.sessionsView = savedSessView;
+    }
+    var savedSettingsTab = localStorage.getItem('vex_settings_tab');
+    if (savedSettingsTab === 'security' || savedSettingsTab === 'backups') {
+      state.settingsTab = savedSettingsTab;
     }
   } catch (e) {}
 
@@ -340,9 +358,11 @@
       if (state.logTab === 'daemon' && !state.auditLogs.length) loadAuditLogs();
       else if (state.logTab === 'audit' && !state.daemonLogs.length) loadDaemonLogs();
     } else if (view === 'settings') {
+      syncSettingsSubTabUI();
       loadSecuritySettings();
       loadPortalBranding();
       loadAdminSessions();
+      loadBackups();
     }
   }
 
@@ -1129,6 +1149,7 @@
       .then(function (res) {
         showToast('SQLite backup created: ' + (res.file || 'ok'), false);
         if (state.view === 'logs' && state.logTab === 'audit') loadAuditLogs();
+        if (state.view === 'settings') loadBackups();
       })
       .catch(function (err) { showToast('Backup failed: ' + err.message, true); })
       .finally(function () { if (btn) btn.disabled = false; });
@@ -1165,7 +1186,7 @@
     else if (state.view === 'users') triggerUsersRefresh();
     else if (state.view === 'sessions') triggerSessionsRefresh();
     else if (state.view === 'logs') triggerLogsRefresh();
-    else if (state.view === 'settings') { loadPortalBranding(); triggerAdminSessionsRefresh(); }
+    else if (state.view === 'settings') triggerSettingsRefresh();
   }
 
   /* 2. USERS VIEW — WAVE 2 HIGH-DENSITY TABLE & INFO MODAL */
@@ -1708,6 +1729,7 @@
       'modal-user-info',
       'modal-2fa-setup',
       'modal-2fa-regen',
+      'modal-restore-confirm',
       'modal-confirm'
     ];
     for (var i = 0; i < boxes.length; i++) {
@@ -1718,6 +1740,7 @@
     if (qrImg) qrImg.removeAttribute('src');
     clearNode(byId('tfa-recovery-grid'));
     state.twoFASetup = { step: 1, setupToken: '', secret: '', recoveryCodes: [] };
+    state.restoreTarget = null;
     state.confirmFn = null;
     state.infoUsername = null;
   }
@@ -3004,6 +3027,8 @@
     ) {
       return 'pill-warn';
     }
+    if (ev === 'db_restore_applied' || ev === 'auto_backup_created') return 'pill-ok';
+    if (ev === 'admin_backup_restore_staged' || ev === 'admin_backup_schedule_update') return 'pill-warn';
     if (
       ev.indexOf('delete') !== -1 || ev.indexOf('kick') !== -1 ||
       ev.indexOf('fail') !== -1 || ev.indexOf('deny') !== -1 ||
@@ -3046,7 +3071,7 @@
       return 'security';
     }
     if (ev.indexOf('kick') !== -1) return 'sessions';
-    if (ev.indexOf('backup') !== -1 || ev.indexOf('portal') !== -1 || ev.indexOf('system') !== -1 || ev.indexOf('config') !== -1) return 'system';
+    if (ev.indexOf('backup') !== -1 || ev.indexOf('restore') !== -1 || ev.indexOf('portal') !== -1 || ev.indexOf('system') !== -1 || ev.indexOf('config') !== -1) return 'system';
     if (ev.indexOf('login') !== -1 || ev.indexOf('logout') !== -1 || ev.indexOf('auth') !== -1 || ev.indexOf('password') !== -1 || ev.indexOf('revoke') !== -1) return 'auth';
     if (ev.indexOf('session') !== -1) return 'sessions';
     if (ev.indexOf('user') !== -1) return 'users';
@@ -3733,6 +3758,487 @@
     else finish();
   }
 
+  /* 5B. SETTINGS SUB-TABS & BACKUPS / RESTORE MANAGER (v2.6.0) */
+  var MAX_RESTORE_UPLOAD_BYTES = 64 * 1024 * 1024;
+  var VALID_BACKUP_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\.db$/;
+
+  function syncSettingsSubTabUI() {
+    var active = state.settingsTab === 'backups' ? 'backups' : 'security';
+    state.settingsTab = active;
+    var btns = document.querySelectorAll('[data-settings-tab]');
+    for (var i = 0; i < btns.length; i++) {
+      var isAct = btns[i].getAttribute('data-settings-tab') === active;
+      btns[i].classList.toggle('is-active', isAct);
+      btns[i].setAttribute('aria-selected', isAct ? 'true' : 'false');
+    }
+    var secPanel = byId('panel-settings-security');
+    var bkpPanel = byId('panel-settings-backups');
+    if (secPanel) secPanel.classList.toggle('is-hidden', active !== 'security');
+    if (bkpPanel) bkpPanel.classList.toggle('is-hidden', active !== 'backups');
+  }
+
+  function switchSettingsTab(tab) {
+    state.settingsTab = tab === 'backups' ? 'backups' : 'security';
+    try { localStorage.setItem('vex_settings_tab', state.settingsTab); } catch (e) {}
+    syncSettingsSubTabUI();
+    if (state.settingsTab === 'backups') {
+      loadBackups();
+    } else {
+      loadSecuritySettings();
+      loadPortalBranding();
+      loadAdminSessions();
+    }
+  }
+
+  function triggerSettingsRefresh() {
+    if (state.settingsRefreshing) return;
+    state.settingsRefreshing = true;
+    var btn = byId('settings-refresh-btn');
+    var icon = btn ? btn.querySelector('svg') : null;
+    if (icon) icon.classList.add('is-spinning');
+    if (btn) btn.setAttribute('aria-busy', 'true');
+
+    var startedAt = Date.now();
+    var p = state.settingsTab === 'backups'
+      ? loadBackups()
+      : Promise.all([loadSecuritySettings(), loadPortalBranding(), loadAdminSessions(), loadBackups()]);
+    var finish = function () {
+      var elapsed = Date.now() - startedAt;
+      var wait = Math.max(0, 450 - elapsed);
+      setTimeout(function () {
+        if (icon) icon.classList.remove('is-spinning');
+        if (btn) btn.removeAttribute('aria-busy');
+        state.settingsRefreshing = false;
+      }, wait);
+    };
+    if (p && typeof p.then === 'function') p.then(finish, finish);
+    else finish();
+  }
+
+  function syncBackupIntervalChips(hoursVal) {
+    var target = String(hoursVal);
+    var chips = document.querySelectorAll('[data-bkp-interval]');
+    for (var i = 0; i < chips.length; i++) {
+      chips[i].classList.toggle('is-active', chips[i].getAttribute('data-bkp-interval') === target);
+    }
+  }
+
+  function syncAutoBackupUI() {
+    var auto = state.backupAuto || {};
+    var enabled = Boolean(auto.enabled);
+    var badge = byId('auto-backup-status-badge');
+    if (badge) {
+      badge.textContent = enabled ? ('Every ' + (auto.interval_hours || 24) + 'h') : 'Disabled';
+      badge.className = enabled ? 'pill pill-ok mono-num' : 'pill';
+    }
+    var chk = byId('backup-auto-enabled');
+    if (chk) chk.checked = enabled;
+    var intEl = byId('backup-interval-hours');
+    var hrs = Number(auto.interval_hours) || 24;
+    if (intEl) intEl.value = String(hrs);
+    syncBackupIntervalChips(hrs);
+
+    var retEl = byId('backup-retention-count');
+    if (retEl) retEl.value = String(Number(auto.retention_count) || 7);
+
+    setText('backup-last-auto', auto.last_auto_at ? formatCompactUTC(auto.last_auto_at) : 'Never');
+    if (!enabled) {
+      setText('backup-next-due', 'Disabled');
+    } else if (auto.next_due_at) {
+      var rem = formatRemainingShort(auto.next_due_at);
+      setText('backup-next-due', formatCompactUTC(auto.next_due_at) + (rem && rem.text !== 'expired' ? (' (' + rem.text + ')') : ' (due)'));
+    } else {
+      setText('backup-next-due', 'Next check');
+    }
+  }
+
+  function backupKindPill(kind) {
+    var k = String(kind || 'manual').toLowerCase();
+    if (k === 'auto') return el('span', 'pill pill-ok', 'Auto');
+    if (k === 'pre_restore') return el('span', 'pill pill-warn', 'Pre-Restore');
+    return el('span', 'pill pill-accent', 'Manual');
+  }
+
+  function renderBackupsTable() {
+    var list = state.backups || [];
+    setText('settings-backups-count', list.length);
+    var wrap = byId('backups-table-wrap');
+    clearNode(wrap);
+    if (!wrap) return;
+
+    if (!list.length) {
+      wrap.appendChild(el('div', 'empty-box', 'No SQLite snapshots found yet. Click Create Backup to take an online snapshot.'));
+      return;
+    }
+
+    var tbl = el('table', 'backups-table');
+    var thead = el('thead');
+    var hr = el('tr');
+    var cols = ['Snapshot File', 'Kind', 'Size', 'Created (UTC)', 'Actions'];
+    for (var c = 0; c < cols.length; c++) hr.appendChild(el('th', '', cols[c]));
+    thead.appendChild(hr);
+    tbl.appendChild(thead);
+
+    var tbody = el('tbody');
+    for (var i = 0; i < list.length; i++) {
+      var item = list[i];
+      var tr = el('tr');
+
+      tr.appendChild(el('td', 'mono-num backup-row-name', item.name || '—'));
+
+      var tdKind = el('td');
+      tdKind.appendChild(backupKindPill(item.kind));
+      tr.appendChild(tdKind);
+
+      tr.appendChild(el('td', 'mono-num', formatBytes(item.size_bytes)));
+      tr.appendChild(el('td', 'mono-num admin-sess-time', formatShortTime(item.created_at)));
+
+      var tdAct = el('td');
+      var acts = el('div', 'row-actions');
+
+      var dlBtn = el('button', 'btn btn-subtle btn-sm', 'Download');
+      dlBtn.type = 'button';
+      dlBtn.setAttribute('data-backup-act', 'download');
+      dlBtn.setAttribute('data-backup-name', item.name);
+      acts.appendChild(dlBtn);
+
+      var rsBtn = el('button', 'btn btn-subtle btn-sm', 'Restore…');
+      rsBtn.type = 'button';
+      rsBtn.setAttribute('data-backup-act', 'restore');
+      rsBtn.setAttribute('data-backup-name', item.name);
+      rsBtn.setAttribute('data-backup-size', String(item.size_bytes || 0));
+      acts.appendChild(rsBtn);
+
+      var delBtn = el('button', 'btn btn-danger btn-sm', 'Delete');
+      delBtn.type = 'button';
+      delBtn.setAttribute('data-backup-act', 'delete');
+      delBtn.setAttribute('data-backup-name', item.name);
+      acts.appendChild(delBtn);
+
+      tdAct.appendChild(acts);
+      tr.appendChild(tdAct);
+      tbody.appendChild(tr);
+    }
+    tbl.appendChild(tbody);
+    wrap.appendChild(tbl);
+  }
+
+  function loadBackups() {
+    return apiFetch('/api/v1/backups')
+      .then(function (data) {
+        state.backups = (data && Array.isArray(data.backups)) ? data.backups : [];
+        if (data && data.auto) {
+          state.backupAuto = data.auto;
+        }
+        syncAutoBackupUI();
+        renderBackupsTable();
+      })
+      .catch(function (err) {
+        showToast('Backups load failed: ' + err.message, true);
+      });
+  }
+
+  function triggerBackupsRefresh() {
+    if (state.backupsRefreshing) return;
+    state.backupsRefreshing = true;
+    var btn = byId('backups-refresh-btn');
+    var icon = btn ? btn.querySelector('svg') : null;
+    if (icon) icon.classList.add('is-spinning');
+    if (btn) btn.setAttribute('aria-busy', 'true');
+
+    var startedAt = Date.now();
+    var p = loadBackups();
+    var finish = function () {
+      var elapsed = Date.now() - startedAt;
+      var wait = Math.max(0, 450 - elapsed);
+      setTimeout(function () {
+        if (icon) icon.classList.remove('is-spinning');
+        if (btn) btn.removeAttribute('aria-busy');
+        state.backupsRefreshing = false;
+      }, wait);
+    };
+    if (p && typeof p.then === 'function') p.then(finish, finish);
+    else finish();
+  }
+
+  function createBackupFromManager() {
+    var nameIn = byId('backup-custom-name');
+    var rawName = nameIn ? nameIn.value.trim() : '';
+    if (rawName && !/\.db$/i.test(rawName)) {
+      rawName += '.db';
+    } else if (rawName && /\.DB$/.test(rawName)) {
+      rawName = rawName.slice(0, -3) + '.db';
+    }
+    if (rawName && (rawName.indexOf('..') !== -1 || !VALID_BACKUP_NAME_RE.test(rawName))) {
+      showToast('Invalid filename (use letters, digits, ., _, - ending in .db)', true);
+      if (nameIn) nameIn.focus();
+      return;
+    }
+
+    var btn = byId('backups-create-btn');
+    if (btn) btn.disabled = true;
+    var payload = rawName ? { filename: rawName } : {};
+    apiFetch('/api/v1/backup', { method: 'POST', body: payload })
+      .then(function (res) {
+        if (nameIn) nameIn.value = '';
+        var msg = 'Created snapshot ' + (res.file || 'ok');
+        if (res.size_bytes) msg += ' (' + formatBytes(res.size_bytes) + ')';
+        showToast(msg, false);
+        loadBackups();
+      })
+      .catch(function (err) {
+        showToast('Backup failed: ' + err.message, true);
+      })
+      .finally(function () {
+        if (btn) btn.disabled = false;
+      });
+  }
+
+  function downloadBackupSnapshot(name, btn) {
+    if (!name) return;
+    if (btn) btn.disabled = true;
+    fetch(basePrefix + '/api/v1/backups/' + encodeURIComponent(name) + '/download', {
+      method: 'GET',
+      credentials: 'same-origin',
+      cache: 'no-store'
+    })
+      .then(function (res) {
+        if (res.status === 401) {
+          window.location.replace(basePrefix + '/');
+          return Promise.reject(new Error('Session expired'));
+        }
+        if (!res.ok) {
+          return res.json().catch(function () { return {}; }).then(function (errObj) {
+            throw new Error((errObj && errObj.error) ? errObj.error : ('HTTP ' + res.status));
+          });
+        }
+        return res.blob();
+      })
+      .then(function (blob) {
+        var url = URL.createObjectURL(blob);
+        var a = el('a', 'clip-fallback');
+        a.setAttribute('href', url);
+        a.setAttribute('download', name);
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
+        showToast('Downloaded ' + name, false);
+      })
+      .catch(function (err) {
+        showToast('Download failed: ' + err.message, true);
+      })
+      .finally(function () {
+        if (btn) btn.disabled = false;
+      });
+  }
+
+  function deleteBackupSnapshot(name) {
+    if (!name) return;
+    askConfirm(
+      'Delete Backup Snapshot',
+      'Permanently delete snapshot "' + name + '" from the server backup directory?',
+      function () {
+        apiFetch('/api/v1/backups/' + encodeURIComponent(name), { method: 'DELETE' })
+          .then(function () {
+            showToast('Deleted ' + name, false);
+            closeModals();
+            loadBackups();
+          })
+          .catch(function (err) {
+            showToast('Delete failed: ' + err.message, true);
+          });
+      }
+    );
+  }
+
+  function syncUploadSelectionUI() {
+    var f = state.uploadFile;
+    var clearBtn = byId('backup-upload-clear-btn');
+    var restoreBtn = byId('backup-upload-restore-btn');
+    if (!f) {
+      setText('backup-upload-meta', 'No file selected');
+      if (clearBtn) clearBtn.disabled = true;
+      if (restoreBtn) restoreBtn.disabled = true;
+      return;
+    }
+    setText('backup-upload-meta', f.name + ' · ' + formatBytes(f.size));
+    if (clearBtn) clearBtn.disabled = false;
+    var validSize = f.size >= 16 && f.size <= MAX_RESTORE_UPLOAD_BYTES;
+    if (restoreBtn) restoreBtn.disabled = !validSize;
+  }
+
+  function clearSelectedUploadFile() {
+    state.uploadFile = null;
+    var inp = byId('backup-upload-input');
+    if (inp) inp.value = '';
+    syncUploadSelectionUI();
+  }
+
+  function openRestoreConfirmModal(target) {
+    if (!target) return;
+    openModal('modal-restore-confirm');
+    state.restoreTarget = target;
+    clearModalAlert('restore-modal-error');
+
+    var label = target.mode === 'upload'
+      ? ('Upload: ' + target.file.name + ' (' + formatBytes(target.file.size) + ')')
+      : ('Server snapshot: ' + target.filename + (target.sizeBytes ? (' (' + formatBytes(target.sizeBytes) + ')') : ''));
+    setText('restore-target-label', label);
+
+    var inRow = byId('restore-confirm-input-row');
+    var inp = byId('restore-confirm-input');
+    var prog = byId('restore-progress-box');
+    var foot = byId('restore-modal-foot');
+    var closeX = byId('restore-close-x-btn');
+    var cancelBtn = byId('restore-cancel-btn');
+    var subBtn = byId('restore-confirm-submit-btn');
+
+    if (inRow) inRow.classList.remove('is-hidden');
+    if (inp) {
+      inp.disabled = false;
+      inp.value = '';
+    }
+    if (prog) prog.classList.add('is-hidden');
+    if (foot) foot.classList.remove('is-hidden');
+    if (closeX) closeX.classList.remove('is-hidden');
+    if (cancelBtn) cancelBtn.disabled = false;
+    if (subBtn) subBtn.disabled = true;
+    if (inp) inp.focus();
+  }
+
+  function startPostRestoreReconnectPoller(preRestoreFile) {
+    if (state.restoreReconnectTimer) {
+      clearInterval(state.restoreReconnectTimer);
+      state.restoreReconnectTimer = null;
+    }
+    stopPoller();
+    var attempts = 0;
+    var maxAttempts = 30;
+    var safetyNote = preRestoreFile ? ('Safety snapshot: ' + preRestoreFile + '. ') : '';
+
+    setTimeout(function () {
+      state.restoreReconnectTimer = setInterval(function () {
+        attempts++;
+        setText(
+          'restore-progress-text',
+          safetyNote + 'Daemon restarting — checking WebAdmin status (' + attempts + '/' + maxAttempts + ')…'
+        );
+        fetch(basePrefix + '/api/auth/me', {
+          method: 'GET',
+          credentials: 'same-origin',
+          cache: 'no-store'
+        })
+          .then(function (res) {
+            if (res.status === 200) {
+              clearInterval(state.restoreReconnectTimer);
+              state.restoreReconnectTimer = null;
+              setText('restore-progress-text', 'Database restored and daemon is online. Reloading console…');
+              setTimeout(function () { window.location.reload(); }, 350);
+              return;
+            }
+            if (res.status === 401) {
+              clearInterval(state.restoreReconnectTimer);
+              state.restoreReconnectTimer = null;
+              setText('restore-progress-text', 'Database restored and daemon is online. Redirecting to sign in…');
+              setTimeout(function () { window.location.replace(basePrefix + '/'); }, 450);
+            }
+          })
+          .catch(function () {});
+
+        if (attempts >= maxAttempts && state.restoreReconnectTimer) {
+          clearInterval(state.restoreReconnectTimer);
+          state.restoreReconnectTimer = null;
+          state.modalLocked = false;
+          var closeX = byId('restore-close-x-btn');
+          if (closeX) closeX.classList.remove('is-hidden');
+          showModalAlert('restore-modal-error', 'Reconnect timed out after 45s. Refresh the page manually once the daemon finishes restarting.');
+        }
+      }, 1500);
+    }, 1200);
+  }
+
+  function submitRestoreConfirm(ev) {
+    ev.preventDefault();
+    var target = state.restoreTarget;
+    if (!target) return;
+
+    var inp = byId('restore-confirm-input');
+    var word = inp ? inp.value.trim() : '';
+    if (word !== 'RESTORE') {
+      showModalAlert('restore-modal-error', 'Type RESTORE in uppercase to confirm.');
+      if (inp) inp.focus();
+      return;
+    }
+
+    clearModalAlert('restore-modal-error');
+    var subBtn = byId('restore-confirm-submit-btn');
+    var cancelBtn = byId('restore-cancel-btn');
+    var prog = byId('restore-progress-box');
+    if (inp) inp.disabled = true;
+    if (subBtn) subBtn.disabled = true;
+    if (cancelBtn) cancelBtn.disabled = true;
+    if (prog) prog.classList.remove('is-hidden');
+    setText('restore-progress-text', 'Validating snapshot, saving pre-restore backup, and staging restore…');
+
+    var reqPromise;
+    if (target.mode === 'upload') {
+      reqPromise = fetch(basePrefix + '/api/v1/backups/restore/upload', {
+        method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: {
+          'Accept': 'application/json',
+          'Content-Type': 'application/octet-stream',
+          'X-Vex-CSRF': state.csrfToken,
+          'X-Vex-Confirm': 'RESTORE'
+        },
+        body: target.file
+      }).then(function (res) {
+        if (res.status === 401) {
+          window.location.replace(basePrefix + '/');
+          return Promise.reject(new Error('Session expired'));
+        }
+        return res.json().catch(function () { return {}; }).then(function (data) {
+          if (!res.ok) {
+            throw new Error((data && data.error) ? data.error : ('HTTP ' + res.status));
+          }
+          return data;
+        });
+      });
+    } else {
+      reqPromise = apiFetch('/api/v1/backups/restore', {
+        method: 'POST',
+        body: { filename: target.filename, confirm: 'RESTORE' }
+      });
+    }
+
+    reqPromise
+      .then(function (res) {
+        state.modalLocked = true;
+        var closeX = byId('restore-close-x-btn');
+        var foot = byId('restore-modal-foot');
+        var inRow = byId('restore-confirm-input-row');
+        if (closeX) closeX.classList.add('is-hidden');
+        if (foot) foot.classList.add('is-hidden');
+        if (inRow) inRow.classList.add('is-hidden');
+        if (target.mode === 'upload') clearSelectedUploadFile();
+        var preSnap = (res && res.pre_restore_backup) ? res.pre_restore_backup : '';
+        setText(
+          'restore-progress-text',
+          (preSnap ? ('Saved ' + preSnap + '. ') : '') + 'Restore staged — restarting VexTunnel daemon…'
+        );
+        startPostRestoreReconnectPoller(preSnap);
+      })
+      .catch(function (err) {
+        if (prog) prog.classList.add('is-hidden');
+        if (inp) inp.disabled = false;
+        if (cancelBtn) cancelBtn.disabled = false;
+        if (subBtn) subBtn.disabled = (inp ? inp.value.trim() !== 'RESTORE' : true);
+        showModalAlert('restore-modal-error', err.message || 'Database restore failed.');
+      });
+  }
+
   /* Event Wiring */
   function bindEvents() {
     setText('admin-username-label', state.username);
@@ -3936,6 +4442,41 @@
         if (picked > 0) {
           state.security.selectedTTLHours = picked;
           renderSessionTTLPicker();
+        }
+        return;
+      }
+
+      var setTabBtn = t.closest('[data-settings-tab]');
+      if (setTabBtn) {
+        switchSettingsTab(setTabBtn.getAttribute('data-settings-tab'));
+        return;
+      }
+
+      var bkpIntBtn = t.closest('[data-bkp-interval]');
+      if (bkpIntBtn) {
+        var hrsPick = bkpIntBtn.getAttribute('data-bkp-interval');
+        var hrsInp = byId('backup-interval-hours');
+        if (hrsInp && hrsPick) {
+          hrsInp.value = hrsPick;
+          syncBackupIntervalChips(hrsPick);
+        }
+        return;
+      }
+
+      var bkpActBtn = t.closest('[data-backup-act]');
+      if (bkpActBtn) {
+        var bAct = bkpActBtn.getAttribute('data-backup-act');
+        var bName = bkpActBtn.getAttribute('data-backup-name');
+        if (bAct === 'download') {
+          downloadBackupSnapshot(bName, bkpActBtn);
+        } else if (bAct === 'delete') {
+          deleteBackupSnapshot(bName);
+        } else if (bAct === 'restore') {
+          openRestoreConfirmModal({
+            mode: 'server',
+            filename: bName,
+            sizeBytes: Number(bkpActBtn.getAttribute('data-backup-size') || 0)
+          });
         }
         return;
       }
@@ -4411,6 +4952,118 @@
           })
           .finally(function () { if (btn) btn.disabled = false; });
       });
+    }
+
+    syncSettingsSubTabUI();
+    syncUploadSelectionUI();
+
+    var settingsRefreshBtn = byId('settings-refresh-btn');
+    if (settingsRefreshBtn) settingsRefreshBtn.addEventListener('click', triggerSettingsRefresh);
+
+    var backupsRefreshBtn = byId('backups-refresh-btn');
+    if (backupsRefreshBtn) backupsRefreshBtn.addEventListener('click', triggerBackupsRefresh);
+
+    var backupsCreateBtn = byId('backups-create-btn');
+    if (backupsCreateBtn) backupsCreateBtn.addEventListener('click', createBackupFromManager);
+
+    var backupCustomName = byId('backup-custom-name');
+    if (backupCustomName) {
+      backupCustomName.addEventListener('keydown', function (ev) {
+        if (ev.key === 'Enter') {
+          ev.preventDefault();
+          createBackupFromManager();
+        }
+      });
+    }
+
+    var bkpIntervalInput = byId('backup-interval-hours');
+    if (bkpIntervalInput) {
+      bkpIntervalInput.addEventListener('input', function () {
+        syncBackupIntervalChips(this.value.trim());
+      });
+    }
+
+    var autoBackupForm = byId('auto-backup-form');
+    if (autoBackupForm) {
+      autoBackupForm.addEventListener('submit', function (ev) {
+        ev.preventDefault();
+        var enabled = Boolean(byId('backup-auto-enabled') && byId('backup-auto-enabled').checked);
+        var intervalHours = parseInt(byId('backup-interval-hours').value || '0', 10);
+        var retentionCount = parseInt(byId('backup-retention-count').value || '0', 10);
+        if (isNaN(intervalHours) || intervalHours < 1 || intervalHours > 720) {
+          showToast('Backup interval must be between 1 and 720 hours.', true);
+          return;
+        }
+        if (isNaN(retentionCount) || retentionCount < 1 || retentionCount > 100) {
+          showToast('Retention count must be between 1 and 100.', true);
+          return;
+        }
+        var btn = byId('backup-schedule-save-btn');
+        if (btn) btn.disabled = true;
+        apiFetch('/api/v1/backups/schedule', {
+          method: 'PUT',
+          body: {
+            enabled: enabled,
+            interval_hours: intervalHours,
+            retention_count: retentionCount
+          }
+        })
+          .then(function (res) {
+            if (res && res.auto) state.backupAuto = res.auto;
+            syncAutoBackupUI();
+            showToast(enabled ? ('Auto-backup enabled (every ' + intervalHours + 'h, keep ' + retentionCount + ')') : 'Auto-backup disabled', false);
+            loadBackups();
+          })
+          .catch(function (err) { showToast(err.message, true); })
+          .finally(function () { if (btn) btn.disabled = false; });
+      });
+    }
+
+    var uploadInput = byId('backup-upload-input');
+    if (uploadInput) {
+      uploadInput.addEventListener('change', function () {
+        var f = (this.files && this.files.length) ? this.files[0] : null;
+        if (!f) {
+          state.uploadFile = null;
+          syncUploadSelectionUI();
+          return;
+        }
+        if (f.size > MAX_RESTORE_UPLOAD_BYTES) {
+          showToast('Selected file exceeds 64 MiB web upload limit.', true);
+        } else if (f.size < 16) {
+          showToast('Selected file is too small to be a valid SQLite database.', true);
+        }
+        state.uploadFile = f;
+        syncUploadSelectionUI();
+      });
+    }
+
+    var uploadClearBtn = byId('backup-upload-clear-btn');
+    if (uploadClearBtn) uploadClearBtn.addEventListener('click', clearSelectedUploadFile);
+
+    var uploadRestoreBtn = byId('backup-upload-restore-btn');
+    if (uploadRestoreBtn) {
+      uploadRestoreBtn.addEventListener('click', function () {
+        if (!state.uploadFile) return;
+        if (state.uploadFile.size > MAX_RESTORE_UPLOAD_BYTES) {
+          showToast('Selected file exceeds 64 MiB web upload limit.', true);
+          return;
+        }
+        openRestoreConfirmModal({ mode: 'upload', file: state.uploadFile });
+      });
+    }
+
+    var restoreConfirmInput = byId('restore-confirm-input');
+    if (restoreConfirmInput) {
+      restoreConfirmInput.addEventListener('input', function () {
+        var subBtn = byId('restore-confirm-submit-btn');
+        if (subBtn) subBtn.disabled = (this.value.trim() !== 'RESTORE');
+      });
+    }
+
+    var restoreConfirmForm = byId('restore-confirm-form');
+    if (restoreConfirmForm) {
+      restoreConfirmForm.addEventListener('submit', submitRestoreConfirm);
     }
   }
 

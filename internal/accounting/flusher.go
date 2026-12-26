@@ -152,6 +152,11 @@ func (m *Manager) Flush(ctx context.Context) error {
 	return nil
 }
 
+// FlushNow synchronously flushes all pending in-memory RX/TX byte deltas to SQLite.
+func (m *Manager) FlushNow(ctx context.Context) error {
+	return m.Flush(ctx)
+}
+
 // FlushUser flushes pending RX/TX byte deltas for a single user.
 func (m *Manager) FlushUser(ctx context.Context, username string) error {
 	if m == nil || m.store == nil || username == "" {

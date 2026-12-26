@@ -102,6 +102,14 @@ var schemaMigrations = []migration{
 	},
 }
 
+// LatestSchemaVersion returns the highest embedded SQLite schema migration version.
+func LatestSchemaVersion() int {
+	if len(schemaMigrations) == 0 {
+		return 0
+	}
+	return schemaMigrations[len(schemaMigrations)-1].version
+}
+
 func backfillUserUUIDsV2(ctx context.Context, tx *sql.Tx) error {
 	rows, err := tx.QueryContext(ctx, `SELECT id FROM users WHERE uuid = '' ORDER BY id ASC`)
 	if err != nil {

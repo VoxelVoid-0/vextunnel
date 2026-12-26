@@ -186,23 +186,46 @@ func (s *Server) handleBackup(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	name := strings.TrimSpace(req.Filename)
-	if name == "" {
-		name = "vextunnel-" + time.Now().UTC().Format("20060102-150405") + ".db"
-	} else if !validBackupFileRe.MatchString(name) {
-		writeError(w, http.StatusBadRequest, "invalid backup filename")
-		return
-	}
-
-	if err := os.MkdirAll(s.opts.BackupDir, 0o700); err != nil {
+	if err := s.ensureSafeBackupDir(); err != nil {
 		s.logger.Error("failed to prepare backup dir", "err", err)
 		writeError(w, http.StatusInternalServerError, "internal server error")
 		return
 	}
+
+	name := strings.TrimSpace(req.Filename)
+	if name == "" {
+		name = uniqueBackupFilename(s.opts.BackupDir, "vextunnel-", s.now().UTC())
+	} else if !isValidBackupFilename(name) {
+		writeError(w, http.StatusBadRequest, "invalid backup filename")
+		return
+	}
+
 	dest := filepath.Join(s.opts.BackupDir, name)
+	if s.isSameAsLiveDBPath(dest) {
+		writeError(w, http.StatusBadRequest, "backup filename conflicts with live database")
+		return
+	}
+	if _, err := os.Lstat(dest); err == nil {
+		writeError(w, http.StatusConflict, "backup file already exists")
+		return
+	} else if !os.IsNotExist(err) {
+		s.logger.Error("failed to stat backup target", "err", err)
+		writeError(w, http.StatusInternalServerError, "internal server error")
+		return
+	}
+
+	if s.opts.Accounting != nil {
+		if err := s.opts.Accounting.FlushNow(r.Context()); err != nil {
+			s.logger.Warn("pre-backup accounting flush incomplete", "err", err)
+		}
+	}
 	if err := s.opts.Store.Backup(r.Context(), dest); err != nil {
 		s.handleStoreError(w, "backup store", err)
 		return
+	}
+	var sizeBytes int64
+	if info, err := os.Lstat(dest); err == nil && info.Mode().IsRegular() {
+		sizeBytes = info.Size()
 	}
 	_ = s.opts.Store.RecordAudit(r.Context(), "admin_backup", "", auditClientIP(r.Context()), name)
 	if s.opts.Notifier != nil {
@@ -214,7 +237,11 @@ func (s *Server) handleBackup(w http.ResponseWriter, r *http.Request) {
 			Key:      name,
 		})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "file": name})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"status":     "ok",
+		"file":       name,
+		"size_bytes": sizeBytes,
+	})
 }
 
 func decodeJSONBody(w http.ResponseWriter, r *http.Request, dst any) bool {

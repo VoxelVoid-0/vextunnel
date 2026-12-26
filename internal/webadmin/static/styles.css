@@ -3025,9 +3025,250 @@ html[data-sidebar="expanded"] .operator-status-dot {
 }
 
 .settings-top-grid,
-.settings-security-grid {
+.settings-security-grid,
+.backups-top-grid {
   gap: 12px;
   align-items: stretch;
+}
+
+.settings-subpanel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.settings-view-switch .settings-tab-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 28px;
+  padding: 0 11px;
+  font-size: 0.78rem;
+}
+
+.settings-tab-btn.is-active .tab-count {
+  background: var(--accent-cyan-soft);
+  border-color: var(--accent-cyan-border);
+  color: var(--accent-cyan-bright);
+}
+
+.settings-refresh-btn,
+.backups-refresh-btn {
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+}
+
+/* Backups & Restore Sub-Tab (v2.6.0) */
+.backup-sched-meta {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+}
+
+.backup-meta-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.backup-meta-lbl {
+  font-size: 0.69rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.backup-meta-val {
+  font-size: 0.79rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.backup-file-box {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: 9px;
+  border: 1px dashed var(--border-strong);
+  background: var(--bg-elevated);
+  cursor: pointer;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.backup-file-box:hover {
+  border-color: var(--accent-cyan-border);
+  background: var(--bg-hover);
+}
+
+.backup-file-input {
+  position: fixed;
+  top: -9999px;
+  left: -9999px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.backup-file-cta {
+  display: inline-flex;
+  align-items: center;
+  height: 27px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 1px solid var(--accent-cyan-border);
+  background: var(--accent-cyan-soft);
+  color: var(--accent-cyan-bright);
+  font-size: 0.75rem;
+  font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.backup-file-name {
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.backup-safety-box {
+  padding: 10px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-base);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.backup-safety-title {
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.backup-safety-list {
+  margin: 0;
+  padding-left: 17px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.76rem;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.backups-list-card {
+  padding: 14px 16px;
+}
+
+.backups-list-head {
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.backups-head-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.backup-name-input {
+  width: 240px;
+  height: 32px;
+  padding: 0 10px;
+  font-size: 0.78rem;
+}
+
+.backups-table-wrap {
+  min-height: 96px;
+}
+
+.backups-table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+}
+
+.backups-table th {
+  padding: 8px 11px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+  background: var(--bg-elevated);
+  border-bottom: 1px solid var(--border-subtle);
+  white-space: nowrap;
+}
+
+.backups-table td {
+  padding: 9px 11px;
+  border-bottom: 1px solid var(--border-subtle);
+  vertical-align: middle;
+  font-size: 0.8rem;
+  white-space: nowrap;
+}
+
+.backups-table tr:last-child td {
+  border-bottom: none;
+}
+
+.backups-table tbody tr:hover td {
+  background: rgba(255, 255, 255, 0.024);
+}
+
+[data-theme="light"] .backups-table tbody tr:hover td {
+  background: rgba(15, 23, 42, 0.024);
+}
+
+.backup-row-name {
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.restore-target-box {
+  padding: 9px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.restore-target-name {
+  font-size: 0.83rem;
+  font-weight: 700;
+  color: var(--accent-cyan-bright);
+  word-break: break-all;
+}
+
+.restore-progress-box {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--accent-cyan-border);
+  background: var(--accent-cyan-soft);
+  color: var(--text-primary);
+  font-size: 0.8rem;
+  font-weight: 600;
+  line-height: 1.45;
 }
 
 .settings-card {

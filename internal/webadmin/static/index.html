@@ -583,6 +583,26 @@
         </div>
       </div>
 
+      <!-- Settings Segmented Sub-Tab Bar (Decision 2A) -->
+      <div class="logs-header-bar settings-header-bar" id="settings-header-bar">
+        <div class="seg-toggle settings-view-switch" id="settings-subtabs" role="tablist" aria-label="Settings sections">
+          <button type="button" class="seg-btn settings-tab-btn is-active" data-settings-tab="security" role="tab" aria-selected="true" aria-controls="panel-settings-security">
+            <span>Security &amp; Portal</span>
+          </button>
+          <button type="button" class="seg-btn settings-tab-btn" data-settings-tab="backups" role="tab" aria-selected="false" aria-controls="panel-settings-backups">
+            <span>Backups &amp; Restore</span>
+            <span class="tab-count mono-num" id="settings-backups-count">0</span>
+          </button>
+        </div>
+        <div class="logs-header-actions settings-header-actions">
+          <button type="button" class="icon-btn is-icon-only btn-sm settings-refresh-btn" id="settings-refresh-btn" aria-label="Refresh settings view" title="Refresh">
+            <svg class="refresh-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"></polyline><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path></svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- Sub-View A: Security & Portal -->
+      <div id="panel-settings-security" class="settings-subpanel">
       <div class="split-grid settings-top-grid">
         <div class="card settings-card">
           <div class="section-head">
@@ -798,6 +818,110 @@
           <span class="cli-copy-code mono-num">sudo vextunnel cli</span>
           <svg class="cli-copy-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
         </button>
+      </div>
+      </div>
+
+      <!-- Sub-View B: Backups & Restore -->
+      <div id="panel-settings-backups" class="settings-subpanel is-hidden">
+        <div class="split-grid backups-top-grid">
+          <div class="card settings-card" id="auto-backup-card">
+            <div class="section-head">
+              <div>
+                <h2 class="section-title">Automatic Backups</h2>
+                <div class="section-sub">Scheduled online SQLite snapshots via <code>VACUUM INTO</code>. Only <code>auto-vextunnel-*.db</code> files are pruned.</div>
+              </div>
+              <span class="pill" id="auto-backup-status-badge">Disabled</span>
+            </div>
+            <form id="auto-backup-form" class="stack-form settings-form" novalidate>
+              <div class="form-row">
+                <label class="check-item check-box-card">
+                  <input type="checkbox" id="backup-auto-enabled">
+                  <span>Enable scheduled automatic backups</span>
+                </label>
+              </div>
+              <div class="two-col">
+                <div class="form-row">
+                  <label class="form-label" for="backup-interval-hours">Backup interval (hours)</label>
+                  <input class="input mono-num" id="backup-interval-hours" type="number" min="1" max="720" value="24" required>
+                  <div class="quick-picks" id="backup-interval-picks">
+                    <button type="button" class="pick-chip" data-bkp-interval="6">6h</button>
+                    <button type="button" class="pick-chip" data-bkp-interval="12">12h</button>
+                    <button type="button" class="pick-chip is-active" data-bkp-interval="24">24h</button>
+                    <button type="button" class="pick-chip" data-bkp-interval="72">72h</button>
+                    <button type="button" class="pick-chip" data-bkp-interval="168">7d</button>
+                  </div>
+                </div>
+                <div class="form-row">
+                  <label class="form-label" for="backup-retention-count">Auto-backup retention (1–100)</label>
+                  <input class="input mono-num" id="backup-retention-count" type="number" min="1" max="100" value="7" required>
+                  <div class="field-hint">Manual and <code>pre-restore-*</code> snapshots are never auto-pruned.</div>
+                </div>
+              </div>
+              <div class="backup-sched-meta" id="auto-backup-meta">
+                <div class="backup-meta-item">
+                  <span class="backup-meta-lbl">Last Auto-Backup</span>
+                  <span class="backup-meta-val mono-num" id="backup-last-auto">Never</span>
+                </div>
+                <div class="backup-meta-item">
+                  <span class="backup-meta-lbl">Next Scheduled</span>
+                  <span class="backup-meta-val mono-num" id="backup-next-due">Disabled</span>
+                </div>
+              </div>
+              <div class="form-actions settings-form-actions">
+                <button type="submit" class="btn btn-primary" id="backup-schedule-save-btn">Save schedule</button>
+              </div>
+            </form>
+          </div>
+
+          <div class="card settings-card" id="backup-upload-card">
+            <div class="section-head">
+              <div>
+                <h2 class="section-title">Upload &amp; Restore Snapshot</h2>
+                <div class="section-sub">Stream a local VexTunnel <code>.db</code> backup (up to 64 MiB) with automatic pre-restore safety snapshot.</div>
+              </div>
+              <span class="pill pill-accent mono-num">Max 64 MiB</span>
+            </div>
+            <div class="stack-form settings-form">
+              <div class="form-row">
+                <label class="form-label" for="backup-upload-input">Select SQLite snapshot (.db)</label>
+                <label class="backup-file-box" for="backup-upload-input" id="backup-upload-box">
+                  <input class="backup-file-input" id="backup-upload-input" type="file" accept=".db,application/octet-stream">
+                  <span class="backup-file-cta">Choose .db file</span>
+                  <span class="backup-file-name mono-num" id="backup-upload-meta">No file selected</span>
+                </label>
+              </div>
+              <div class="backup-safety-box">
+                <div class="backup-safety-title">Safe Stage-and-Restart Guarantees</div>
+                <ul class="backup-safety-list">
+                  <li>Validates SQLite integrity and VexTunnel schema (<code>v1</code>–<code>v3</code>) read-only before staging.</li>
+                  <li>Flushes live RAM traffic and saves a <code>pre-restore-*.db</code> snapshot automatically.</li>
+                  <li>Preserves current WebAdmin login &amp; 2FA if restoring a legacy <code>v1</code>/<code>v2</code> backup.</li>
+                </ul>
+              </div>
+              <div class="form-actions settings-form-actions">
+                <button type="button" class="btn btn-subtle" id="backup-upload-clear-btn" disabled>Clear</button>
+                <button type="button" class="btn btn-danger" id="backup-upload-restore-btn" disabled>Restore Uploaded .db…</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card backups-list-card" id="backups-list-card">
+          <div class="section-head backups-list-head">
+            <div>
+              <h2 class="section-title">Server Backup Snapshots</h2>
+              <div class="section-sub">Local snapshots stored in the daemon backup directory. Download off-host before major maintenance.</div>
+            </div>
+            <div class="backups-head-controls">
+              <input type="text" id="backup-custom-name" class="input backup-name-input mono-input" maxlength="64" placeholder="Optional filename (e.g. pre-upgrade.db)" autocomplete="off" spellcheck="false">
+              <button type="button" class="btn btn-primary btn-sm" id="backups-create-btn">Create Backup</button>
+              <button type="button" class="icon-btn is-icon-only btn-sm backups-refresh-btn" id="backups-refresh-btn" aria-label="Refresh backup list" title="Refresh">
+                <svg class="refresh-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"></polyline><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path></svg>
+              </button>
+            </div>
+          </div>
+          <div id="backups-table-wrap" class="table-scroll backups-table-wrap"></div>
+        </div>
       </div>
     </section>
   </main>
@@ -1099,6 +1223,40 @@
       <div class="modal-foot">
         <button type="button" class="btn btn-subtle" data-close-modal="1">Cancel</button>
         <button type="submit" class="btn btn-primary" id="tfa-regen-submit-btn">Generate new codes</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- Explicit RESTORE Confirmation & Reconnect Modal -->
+  <div id="modal-restore-confirm" class="modal-box is-hidden">
+    <div class="modal-head">
+      <div class="tfa-modal-head-left">
+        <h2 class="modal-title" id="restore-modal-title">Confirm Database Restore</h2>
+        <span class="pill pill-danger" id="restore-modal-badge">Daemon Restart</span>
+      </div>
+      <button type="button" class="icon-btn is-icon-only" id="restore-close-x-btn" data-close-modal="1" aria-label="Close">✕</button>
+    </div>
+    <div id="restore-modal-error" class="modal-alert is-hidden" role="alert"></div>
+    <form id="restore-confirm-form" class="stack-form" novalidate>
+      <div class="restore-target-box">
+        <span class="uinfo-lbl">Restore Source</span>
+        <span class="restore-target-name mono-num" id="restore-target-label">—</span>
+      </div>
+      <div class="tfa-warning-box" role="alert">
+        <strong>Active VPN connections will briefly reconnect (~3s).</strong>
+        <span>VexTunnel will flush live traffic counters, create a <code>pre-restore-*.db</code> safety backup, atomically swap the database on restart, and self-heal if startup checks fail.</span>
+      </div>
+      <div class="form-row" id="restore-confirm-input-row">
+        <label class="form-label" for="restore-confirm-input">Type <code>RESTORE</code> to confirm</label>
+        <input class="input mono-input" id="restore-confirm-input" type="text" placeholder="RESTORE" autocomplete="off" autocapitalize="characters" spellcheck="false" required>
+      </div>
+      <div id="restore-progress-box" class="restore-progress-box is-hidden" role="status" aria-live="polite">
+        <span class="online-dot"></span>
+        <span id="restore-progress-text">Staging database restore…</span>
+      </div>
+      <div class="modal-foot" id="restore-modal-foot">
+        <button type="button" class="btn btn-subtle" id="restore-cancel-btn" data-close-modal="1">Cancel</button>
+        <button type="submit" class="btn btn-danger" id="restore-confirm-submit-btn" disabled>Stage Restore &amp; Restart</button>
       </div>
     </form>
   </div>

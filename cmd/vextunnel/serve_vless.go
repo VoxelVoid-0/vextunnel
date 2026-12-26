@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/VoxelVoid-0/vextunnel/internal/accounting"
@@ -109,6 +110,7 @@ func newAdminAPIServer(
 	acctMgr *accounting.Manager,
 	notifier *notify.Dispatcher,
 	logBuf *adminapi.LogBuffer,
+	requestRestart func(reason string),
 	logger *slog.Logger,
 ) (*adminapi.Server, error) {
 	var (
@@ -125,21 +127,22 @@ func newAdminAPIServer(
 	_ = sockMode
 	parsedMode, _ := cfg.AdminAPI.ParsedSocketMode()
 	return adminapi.New(adminapi.Options{
-		SocketPath: sockPath,
-		SocketMode: parsedMode,
-		ListenAddr: listenAddr,
-		AuthToken:  authToken,
-		BackupDir:  cfg.AdminAPI.BackupDir,
-		Version:    ver,
-		Store:      st,
-		Accounting: acctMgr,
-		Notifier:   notifier,
-		LogBuffer:  logBuf,
-		Portal:     cfg.Portal,
-		VLESS:      cfg.VLESS,
-		Listeners:  cfg.Listeners,
-		Telemetry:  telemetry.NewCollector(),
-		Logger:     logger,
+		SocketPath:     sockPath,
+		SocketMode:     parsedMode,
+		ListenAddr:     listenAddr,
+		AuthToken:      authToken,
+		BackupDir:      cfg.AdminAPI.BackupDir,
+		Version:        ver,
+		Store:          st,
+		Accounting:     acctMgr,
+		Notifier:       notifier,
+		LogBuffer:      logBuf,
+		Portal:         cfg.Portal,
+		VLESS:          cfg.VLESS,
+		Listeners:      cfg.Listeners,
+		Telemetry:      telemetry.NewCollector(),
+		RequestRestart: requestRestart,
+		Logger:         logger,
 	})
 }
 
@@ -151,6 +154,7 @@ func initAdminAndWebAdmin(
 	acctMgr *accounting.Manager,
 	notifier *notify.Dispatcher,
 	logBuf *adminapi.LogBuffer,
+	requestRestart func(reason string),
 	logger *slog.Logger,
 ) (*adminapi.Server, *webadmin.Server, http.Handler, string, error) {
 	if !cfg.AdminAPI.Enabled && !cfg.WebAdmin.Enabled {
@@ -163,7 +167,7 @@ func initAdminAndWebAdmin(
 		return nil, nil, nil, "", errors.New("admin_api requires db_path to be configured")
 	}
 
-	adminSrv, err := newAdminAPIServer(cfg, ver, st, acctMgr, notifier, logBuf, logger)
+	adminSrv, err := newAdminAPIServer(cfg, ver, st, acctMgr, notifier, logBuf, requestRestart, logger)
 	if err != nil {
 		return nil, nil, nil, "", fmt.Errorf("initialize admin api: %w", err)
 	}
@@ -228,4 +232,55 @@ func maskWebAdminIngressPath(basePath string) string {
 		return string(runes[:6]) + "***"
 	}
 	return "/***"
+}
+
+func shutdownDaemonServices(
+	adminAPIEnabled bool,
+	webAdminSrv *webadmin.Server,
+	portalSrv *portal.Server,
+	adminSrv *adminapi.Server,
+	srvWG *sync.WaitGroup,
+	acctMgr *accounting.Manager,
+	notifier *notify.Dispatcher,
+	st *store.Store,
+	logger *slog.Logger,
+) {
+	shutCtx, cancel := context.WithTimeout(context.Background(), daemonShutdownTimeout)
+	defer cancel()
+
+	if webAdminSrv != nil {
+		if err := webAdminSrv.Shutdown(shutCtx); err != nil {
+			logger.Error("failed to shutdown web admin", "err", err)
+		}
+	}
+	if portalSrv != nil {
+		if err := portalSrv.Shutdown(shutCtx); err != nil {
+			logger.Error("failed to shutdown portal", "err", err)
+		}
+	}
+	if adminSrv != nil {
+		adminSrv.StopBackupScheduler()
+		if adminAPIEnabled {
+			if err := adminSrv.Shutdown(shutCtx); err != nil {
+				logger.Error("failed to shutdown admin api", "err", err)
+			}
+		}
+	}
+	srvWG.Wait()
+
+	if acctMgr != nil {
+		if err := acctMgr.Shutdown(shutCtx); err != nil {
+			logger.Error("failed to flush accounting on shutdown", "err", err)
+		}
+	}
+	if notifier != nil {
+		if err := notifier.Close(shutCtx); err != nil {
+			logger.Warn("notify dispatcher close incomplete", "err", err)
+		}
+	}
+	if st != nil {
+		if err := st.Close(); err != nil {
+			logger.Error("failed to close sqlite store", "err", err)
+		}
+	}
 }
