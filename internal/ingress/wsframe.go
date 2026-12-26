@@ -27,12 +27,26 @@ var (
 	ErrWSProtocol = errors.New("ingress: websocket protocol error")
 )
 
+type wsReadState struct {
+	hdrBuf     [14]byte // max RFC 6455 header: 2 base + 8 ext len + 4 mask key
+	hdrRead    int
+	hdrNeed    int // starts at 2; expands to 2 + extBytes + maskBytes once hdrRead >= 2
+	headerDone bool
+	opcode     byte
+	masked     bool
+	maskKey    [4]byte
+	payload    []byte
+	payRead    int
+}
+
 // WSConn adapts a net.Conn (typically *BufferedConn) into an RFC 6455 binary
 // WebSocket stream satisfying net.Conn for the SSH-2 and VLESS layers.
 type WSConn struct {
 	net.Conn
 	readMu     sync.Mutex
 	writeMu    sync.Mutex
+	rx         wsReadState
+	rxErr      error
 	pending    []byte
 	closeSent  bool
 	strictMask bool
@@ -62,11 +76,15 @@ func (w *WSConn) CloseWrite() error {
 
 // Read decodes incoming WebSocket frames and copies payload bytes into p.
 func (w *WSConn) Read(p []byte) (int, error) {
+	w.readMu.Lock()
+	defer w.readMu.Unlock()
+
+	if w.rxErr != nil {
+		return 0, w.rxErr
+	}
 	if len(p) == 0 {
 		return 0, nil
 	}
-	w.readMu.Lock()
-	defer w.readMu.Unlock()
 
 	for len(w.pending) == 0 {
 		opcode, payload, err := w.readFrame()
@@ -80,6 +98,7 @@ func (w *WSConn) Read(p []byte) (int, error) {
 			return 0, io.EOF
 		case wsOpPing:
 			if len(payload) > 125 {
+				w.rxErr = ErrWSProtocol
 				return 0, ErrWSProtocol
 			}
 			if err := w.writeFrame(wsOpPong, payload); err != nil {
@@ -92,12 +111,17 @@ func (w *WSConn) Read(p []byte) (int, error) {
 				w.pending = payload
 			}
 		default:
+			w.rxErr = ErrWSProtocol
 			return 0, ErrWSProtocol
 		}
 	}
 
 	n := copy(p, w.pending)
-	w.pending = w.pending[n:]
+	if n == len(w.pending) {
+		w.pending = nil
+	} else {
+		w.pending = w.pending[n:]
+	}
 	return n, nil
 }
 
@@ -121,60 +145,121 @@ func (w *WSConn) Write(p []byte) (int, error) {
 	return total, nil
 }
 
+func (w *WSConn) failRead(err error) (byte, []byte, error) {
+	w.rx = wsReadState{}
+	w.rxErr = err
+	return 0, nil, err
+}
+
+func (w *WSConn) readHeaderTo(target int) error {
+	if w.rx.hdrNeed < target {
+		w.rx.hdrNeed = target
+	}
+	for w.rx.hdrRead < target {
+		n, err := w.Conn.Read(w.rx.hdrBuf[w.rx.hdrRead:target])
+		if n > 0 {
+			w.rx.hdrRead += n
+		}
+		if w.rx.hdrRead >= target {
+			return nil
+		}
+		if err != nil {
+			if errors.Is(err, io.EOF) && w.rx.hdrRead > 0 {
+				return io.ErrUnexpectedEOF
+			}
+			return err
+		}
+	}
+	return nil
+}
+
 func (w *WSConn) readFrame() (byte, []byte, error) {
-	var hdr [2]byte
-	if _, err := io.ReadFull(w.Conn, hdr[:]); err != nil {
-		return 0, nil, err
+	if w.rxErr != nil {
+		return 0, nil, w.rxErr
 	}
 
-	opcode := hdr[0] & 0x0F
-	masked := (hdr[1] & 0x80) != 0
-	if w.strictMask && ((hdr[0]&0x70) != 0 || !masked) {
-		return 0, nil, ErrWSProtocol
-	}
-	length := uint64(hdr[1] & 0x7F)
-
-	switch length {
-	case 126:
-		var ext [2]byte
-		if _, err := io.ReadFull(w.Conn, ext[:]); err != nil {
+	if !w.rx.headerDone {
+		if err := w.readHeaderTo(2); err != nil {
 			return 0, nil, err
 		}
-		length = uint64(binary.BigEndian.Uint16(ext[:]))
-	case 127:
-		var ext [8]byte
-		if _, err := io.ReadFull(w.Conn, ext[:]); err != nil {
+
+		opcode := w.rx.hdrBuf[0] & 0x0F
+		masked := (w.rx.hdrBuf[1] & 0x80) != 0
+		if w.strictMask && ((w.rx.hdrBuf[0]&0x70) != 0 || !masked) {
+			return w.failRead(ErrWSProtocol)
+		}
+
+		length := uint64(w.rx.hdrBuf[1] & 0x7F)
+		extEnd := 2
+		switch length {
+		case 126:
+			extEnd = 4
+		case 127:
+			extEnd = 10
+		}
+
+		if err := w.readHeaderTo(extEnd); err != nil {
 			return 0, nil, err
 		}
-		length = binary.BigEndian.Uint64(ext[:])
-		if length>>63 != 0 {
-			return 0, nil, ErrWSProtocol
+
+		switch length {
+		case 126:
+			length = uint64(binary.BigEndian.Uint16(w.rx.hdrBuf[2:4]))
+		case 127:
+			length = binary.BigEndian.Uint64(w.rx.hdrBuf[2:10])
+			if length>>63 != 0 {
+				return w.failRead(ErrWSProtocol)
+			}
 		}
-	}
 
-	if length > maxWSFrameBytes {
-		return 0, nil, ErrWSFrameTooLarge
-	}
-
-	var maskKey [4]byte
-	if masked {
-		if _, err := io.ReadFull(w.Conn, maskKey[:]); err != nil {
-			return 0, nil, err
+		if length > maxWSFrameBytes {
+			return w.failRead(ErrWSFrameTooLarge)
 		}
-	}
 
-	payload := make([]byte, int(length))
-	if len(payload) > 0 {
-		if _, err := io.ReadFull(w.Conn, payload); err != nil {
+		fullHdrEnd := extEnd
+		if masked {
+			fullHdrEnd += 4
+		}
+		if err := w.readHeaderTo(fullHdrEnd); err != nil {
 			return 0, nil, err
 		}
 		if masked {
-			for i := range payload {
-				payload[i] ^= maskKey[i&3]
+			copy(w.rx.maskKey[:], w.rx.hdrBuf[extEnd:fullHdrEnd])
+		}
+
+		w.rx.opcode = opcode
+		w.rx.masked = masked
+		w.rx.payload = make([]byte, int(length))
+		w.rx.payRead = 0
+		w.rx.headerDone = true
+	}
+
+	for w.rx.payRead < len(w.rx.payload) {
+		n, err := w.Conn.Read(w.rx.payload[w.rx.payRead:])
+		if n > 0 {
+			w.rx.payRead += n
+		}
+		if w.rx.payRead >= len(w.rx.payload) {
+			break
+		}
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				return 0, nil, io.ErrUnexpectedEOF
 			}
+			return 0, nil, err
 		}
 	}
 
+	if w.rx.masked {
+		maskKey := w.rx.maskKey
+		for i := range w.rx.payload {
+			w.rx.payload[i] ^= maskKey[i&3]
+		}
+	}
+
+	opcode := w.rx.opcode
+	payload := w.rx.payload
+	w.rx = wsReadState{}
 	return opcode, payload, nil
 }
 

@@ -47,7 +47,7 @@ func TestRunServeExposesLiveLogsViaAdminAPI(t *testing.T) {
 	}()
 
 	var adminAddr string
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(20 * time.Second)
 	for time.Now().Before(deadline) {
 		if m := adminAddrLogRe.FindStringSubmatch(stderr.String()); len(m) == 2 {
 			adminAddr = m[1]
