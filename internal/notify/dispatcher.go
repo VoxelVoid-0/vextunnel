@@ -44,8 +44,9 @@ type Event struct {
 	Message   string            `json:"message"`
 	Key       string            `json:"key,omitempty"`
 	Timestamp time.Time         `json:"timestamp"`
-	Metadata  map[string]string `json:"metadata,omitempty"`
-	Cooldown  time.Duration     `json:"-"`
+	Metadata     map[string]string `json:"metadata,omitempty"`
+	Cooldown     time.Duration     `json:"-"`
+	SkipTelegram bool              `json:"-"`
 }
 
 func (e Event) dedupeKey() string {

@@ -41,7 +41,7 @@ func (b *Bot) handleDeletePrompt(ctx context.Context, cl *tgClient, cb *Callback
 		InlineKeyboard: [][]InlineKeyboardButton{
 			{
 				{Text: "🗑 Confirm Delete", CallbackData: fmt.Sprintf("u:dc:%d:%s", u.ID, nonce)},
-				{Text: "✖ Cancel", CallbackData: fmt.Sprintf("u:dx:%d:%d", u.ID, page)},
+				{Text: "❌ Cancel", CallbackData: fmt.Sprintf("u:dx:%d:%d", u.ID, page)},
 			},
 		},
 	}

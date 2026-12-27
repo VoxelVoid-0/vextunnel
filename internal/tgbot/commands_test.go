@@ -177,7 +177,7 @@ func TestOpsCommandsStatusOnlineKickExpiring(t *testing.T) {
 		t.Fatalf("/status sendMessage count = %d, want 1", len(sends))
 	}
 	statusText := fmt.Sprint(sends[0].Body["text"])
-	for _, want := range []string{"VexTunnel Status", "v2.7.0-test", "2h 0m", "SSH: <code>1</code>", "VLESS: <code>1</code>"} {
+	for _, want := range []string{"VexTunnel Status", "v2.7.0-test", "2h 0m", "<code>1</code> online user\n", "SSH: <code>1</code>", "VLESS: <code>1</code>"} {
 		if !strings.Contains(statusText, want) {
 			t.Fatalf("/status missing %q in %q", want, statusText)
 		}
@@ -193,6 +193,10 @@ func TestOpsCommandsStatusOnlineKickExpiring(t *testing.T) {
 	sends = mock.callsByMethod("sendMessage")
 	if len(sends) != 1 {
 		t.Fatalf("/online sendMessage count = %d, want 1", len(sends))
+	}
+	onlineText := fmt.Sprint(sends[0].Body["text"])
+	if !strings.Contains(onlineText, "<code>1</code> user · <code>2</code> sessions") {
+		t.Fatalf("/online singular/plural mismatch: %q", onlineText)
 	}
 	btns := extractCallbacks(t, sends[0])
 	wantKickCB := fmt.Sprintf("o:u:%d:0", alice.ID)
@@ -333,6 +337,9 @@ func TestUsersPaginationAndUserActions(t *testing.T) {
 	cardText := fmt.Sprint(sends[0].Body["text"])
 	if strings.Contains(cardText, "<script>") || !strings.Contains(cardText, "&lt;script&gt;") {
 		t.Fatalf("expected HTML-escaped note in user card, got %q", cardText)
+	}
+	if !strings.Contains(cardText, "<code>SSH · VLESS-TCP · VLESS-WS</code>") {
+		t.Fatalf("expected formatted protocols in user card, got %q", cardText)
 	}
 	extractCallbacks(t, sends[0])
 
@@ -598,5 +605,49 @@ func TestTwoStepDeleteNonceExpiryReplayAndCallbackCap(t *testing.T) {
 	ans = mock.callsByMethod("answerCallbackQuery")
 	if len(ans) != 1 || !strings.Contains(fmt.Sprint(ans[0].Body["text"]), "expired or already used") {
 		t.Fatalf("expected single-use replay rejection alert, got %+v", ans)
+	}
+}
+
+func TestFormatExpirySummaryCeilingRoundingAndProtocols(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
+
+	tests := []struct {
+		name string
+		u    store.User
+		want string
+	}{
+		{
+			name: "12d18h rounds up to 13d left",
+			u:    store.User{ExpiresAt: now.Add(12*24*time.Hour + 18*time.Hour)},
+			want: "2027-01-09 (13d left)",
+		},
+		{
+			name: "17d1h rounds up to 18d left",
+			u:    store.User{ExpiresAt: now.Add(17*24*time.Hour + time.Hour)},
+			want: "2027-01-13 (18d left)",
+		},
+		{
+			name: "exact 24h stays 1d left",
+			u:    store.User{ExpiresAt: now.Add(24 * time.Hour)},
+			want: "2026-12-28 (1d left)",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := formatExpirySummary(&tc.u, now); got != tc.want {
+				t.Fatalf("formatExpirySummary() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+
+	if got := formatProtocols("ssh,vless_tcp,vless_ws"); got != "SSH · VLESS-TCP · VLESS-WS" {
+		t.Fatalf("formatProtocols() = %q", got)
+	}
+	if got := pluralize(1, "user", "users"); got != "user" {
+		t.Fatalf("pluralize(1) = %q, want user", got)
+	}
+	if got := pluralize(2, "user", "users"); got != "users" {
+		t.Fatalf("pluralize(2) = %q, want users", got)
 	}
 }

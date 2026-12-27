@@ -162,7 +162,7 @@ func (b *Bot) sendUserCard(ctx context.Context, cl *tgClient, chatID, msgID, use
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "%s <b>User:</b> <code>%s</code>\n\n", statusEmoji(effStatus), esc(u.Username, 64))
 	fmt.Fprintf(&sb, "<b>Status:</b> <code>%s</code>\n", esc(effStatus, 24))
-	fmt.Fprintf(&sb, "<b>Protocols:</b> <code>%s</code>\n", esc(u.Protocols, 48))
+	fmt.Fprintf(&sb, "<b>Protocols:</b> <code>%s</code>\n", esc(formatProtocols(u.Protocols), 48))
 	if u.GroupName != "" {
 		fmt.Fprintf(&sb, "<b>Group:</b> <code>%s</code>\n", esc(u.GroupName, 64))
 	}
@@ -191,8 +191,8 @@ func (b *Bot) sendUserCard(ctx context.Context, cl *tgClient, chatID, msgID, use
 				{Text: "⚡ Kick", CallbackData: fmt.Sprintf("u:k:%d:%d", u.ID, returnPage)},
 			},
 			{
-				{Text: "➕ +7d", CallbackData: fmt.Sprintf("u:e:%d:7:%d", u.ID, returnPage)},
-				{Text: "➕ +30d", CallbackData: fmt.Sprintf("u:e:%d:30:%d", u.ID, returnPage)},
+				{Text: "📅 +7d", CallbackData: fmt.Sprintf("u:e:%d:7:%d", u.ID, returnPage)},
+				{Text: "📅 +30d", CallbackData: fmt.Sprintf("u:e:%d:30:%d", u.ID, returnPage)},
 				{Text: "🔄 Reset Traffic", CallbackData: fmt.Sprintf("u:r:%d:%d", u.ID, returnPage)},
 			},
 			{

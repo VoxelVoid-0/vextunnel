@@ -4,6 +4,20 @@ All notable changes to VexTunnel are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.7.1] - 2026-12-27
+
+### Fixed & Improved
+
+- **WebAdmin UI Layout Polish (`internal/webadmin/static/styles.css` — Strict CSP):**
+  - Widened `#modal-plans` and enabled `flex-wrap: wrap` with `min-width: 0` on `.quick-picks` and `.form-row` so `Validity days` and `Traffic quota` quick chips stay cleanly within their own columns without overlapping the adjacent `Activation timing` card, vertically aligned `Traffic quota` and `Max devices` inputs, and equalized `Protocols` preset button heights.
+  - Enabled compact wrapping on `.users-table .proto-inline` badges and added right-side padding on the `EXPIRY` column so 3-protocol rows (`SSH`, `VLESS-TCP`, `VLESS-WS`) no longer push `EXPIRY` under the sticky `ACTIONS` column on `1280px–1440px` viewports.
+- **Telegram Bot UX Polish (`internal/tgbot`, `internal/notify`):**
+  - Deduplicated `/backup` confirmation alerts when `EffectiveAlertChatID()` routes to the same Admin DM that received the `.db` snapshot while keeping `admin_backup` audit logging, webhook/Discord notifications, and separate Alert Chat ID alerts intact.
+  - Matched WebAdmin remaining-days ceiling rounding (`math.Ceil(remaining.Hours() / 24)` clamped to `>= 1`) in `formatExpirySummary`.
+  - Split the `/new` created-user inline keyboard into 2 rows (`[👤 Manage User, ✨ New User]` and `[🏠 Menu]`) to prevent mobile button clipping, replaced dim `➕`/`✖` dark-mode icons with high-contrast icons (`✨`, `📅`, `❌`), formatted protocol lists as `SSH · VLESS-TCP · VLESS-WS`, and fixed singular/plural wording in `/status` and `/online`.
+- **CI Stability (`cmd/vextunnel`, `.github/workflows/ci.yml`):**
+  - Widened daemon startup wait deadlines in `serve_webadmin_test.go` and `main_test.go` to `15s` and bounded CI race test parallelism with `-p 4` to prevent false timeouts under Argon2id/key-gen contention.
+
 ## [2.7.0] - 2026-12-27
 
 ### Added & Fixed

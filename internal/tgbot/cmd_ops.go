@@ -32,7 +32,7 @@ func (b *Bot) sendMenu(ctx context.Context, cl *tgClient, chatID, msgID int64) {
 				{Text: "⏳ Expiring", CallbackData: "m:ex:0"},
 			},
 			{
-				{Text: "➕ New User", CallbackData: "n:p:0"},
+				{Text: "✨ New User", CallbackData: "n:p:0"},
 				{Text: "💾 Backup DB", CallbackData: "m:bk"},
 			},
 		},
@@ -113,7 +113,7 @@ func (b *Bot) sendStatus(ctx context.Context, cl *tgClient, chatID, msgID int64)
 	fmt.Fprintf(&sb, "<b>Disk:</b> <code>%s</code>\n\n", esc(diskLine, 48))
 
 	vlessTotal := vlessTCPCount + vlessWSCount
-	fmt.Fprintf(&sb, "<b>Live Sessions:</b> <code>%d</code> online users\n", len(onlineUsers))
+	fmt.Fprintf(&sb, "<b>Live Sessions:</b> <code>%d</code> online %s\n", len(onlineUsers), pluralize(len(onlineUsers), "user", "users"))
 	fmt.Fprintf(&sb, "• SSH: <code>%d</code> · VLESS: <code>%d</code> (TCP <code>%d</code> / WS <code>%d</code>) · UDP: <code>%d</code>\n",
 		sshCount, vlessTotal, vlessTCPCount, vlessWSCount, udpStreams)
 	fmt.Fprintf(&sb, "• Speed: ↑ <code>%s</code> / ↓ <code>%s</code>\n", esc(formatSpeed(upBPS), 24), esc(formatSpeed(downBPS), 24))

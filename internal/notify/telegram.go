@@ -181,7 +181,7 @@ func (d *Dispatcher) deliver(ev Event) {
 	if !cfg.Enabled {
 		return
 	}
-	hasTG := cfg.HasTelegram()
+	hasTG := cfg.HasTelegram() && !ev.SkipTelegram
 	hasWebhook := cfg.HasWebhook()
 	if !hasTG && !hasWebhook {
 		return

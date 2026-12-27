@@ -124,13 +124,22 @@ func (b *Bot) handleBackupCommand(ctx context.Context, cl *tgClient, chatID int6
 	size := finfo.Size()
 	_ = b.opts.Store.RecordAudit(ctx, "admin_backup", "", auditActorBot, fmt.Sprintf("file=%s size=%d", filename, size))
 	if b.opts.Notifier != nil {
-		b.opts.Notifier.Notify(notify.Event{
-			Type:     notify.EventBackupComplete,
-			Severity: "info",
-			Subject:  "SQLite backup created via Telegram bot",
-			Message:  "Snapshot written to " + filename,
-			Key:      filename,
-		})
+		notifyCfg := b.opts.Notifier.ConfigSnapshot()
+		botCfg := b.configSnapshot()
+		alertChatID := notifyCfg.EffectiveAlertChatID()
+		sameAdminDM := alertChatID != "" &&
+			(alertChatID == strconv.FormatInt(chatID, 10) ||
+				(botCfg.AdminChatID > 0 && alertChatID == strconv.FormatInt(botCfg.AdminChatID, 10)))
+		if !sameAdminDM || notifyCfg.HasWebhook() {
+			b.opts.Notifier.Notify(notify.Event{
+				Type:         notify.EventBackupComplete,
+				Severity:     "info",
+				Subject:      "SQLite backup created via Telegram bot",
+				Message:      "Snapshot written to " + filename,
+				Key:          filename,
+				SkipTelegram: sameAdminDM,
+			})
+		}
 	}
 
 	if size > MaxTelegramBackupBytes {

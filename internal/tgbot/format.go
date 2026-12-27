@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"html"
+	"math"
 	"math/big"
 	"net"
 	"sort"
@@ -136,8 +137,39 @@ func formatExpirySummary(u *store.User, now time.Time) string {
 		}
 		return fmt.Sprintf("%s (%dh left)", expUTC.Format("2006-01-02 15:04 UTC"), hours)
 	}
-	days := int(rem / (24 * time.Hour))
+	days := int(math.Ceil(rem.Hours() / 24))
+	if days < 1 {
+		days = 1
+	}
 	return fmt.Sprintf("%s (%dd left)", expUTC.Format("2006-01-02"), days)
+}
+
+func formatProtocols(raw string) string {
+	parts := store.SplitProtocols(raw)
+	if len(parts) == 0 {
+		return "-"
+	}
+	labels := make([]string, 0, len(parts))
+	for _, p := range parts {
+		switch p {
+		case store.ProtoSSH:
+			labels = append(labels, "SSH")
+		case store.ProtoVLESSTCP:
+			labels = append(labels, "VLESS-TCP")
+		case store.ProtoVLESSWS:
+			labels = append(labels, "VLESS-WS")
+		default:
+			labels = append(labels, strings.ToUpper(strings.ReplaceAll(p, "_", "-")))
+		}
+	}
+	return strings.Join(labels, " · ")
+}
+
+func pluralize(n int, singular, plural string) string {
+	if n == 1 {
+		return singular
+	}
+	return plural
 }
 
 func formatQuotaSummary(used, quota int64) string {

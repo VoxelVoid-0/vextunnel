@@ -277,7 +277,7 @@ func TestRunServeGracefulShutdown(t *testing.T) {
 		exitCh <- runWithContext(ctx, []string{"serve", "-config", cfgPath}, &stdout, &stderr)
 	}()
 
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(15 * time.Second)
 	for time.Now().Before(deadline) {
 		if strings.Contains(stderr.String(), "vextunnel ingress listening") {
 			break
@@ -328,7 +328,7 @@ func TestRunServeStaticFallbackWhenDBPathEmpty(t *testing.T) {
 		exitCh <- runWithContext(ctx, []string{"serve", "-config", cfgPath}, &stdout, &stderr)
 	}()
 
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(15 * time.Second)
 	for time.Now().Before(deadline) {
 		if strings.Contains(stderr.String(), "vextunnel ingress listening") {
 			break

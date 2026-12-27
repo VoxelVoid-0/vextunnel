@@ -21,7 +21,7 @@ func wizardExitMarkup() *InlineKeyboardMarkup {
 	return &InlineKeyboardMarkup{
 		InlineKeyboard: [][]InlineKeyboardButton{
 			{
-				{Text: "➕ New User", CallbackData: "n:p:0"},
+				{Text: "✨ New User", CallbackData: "n:p:0"},
 				{Text: "🏠 Menu", CallbackData: "m:home"},
 			},
 		},
@@ -72,7 +72,7 @@ func (b *Bot) startNewUserWizard(ctx context.Context, cl *tgClient, chatID, msgI
 		return
 	}
 	if len(plans) == 0 {
-		text := "➕ <b>Create User</b>\n\nNo saved user plans found.\nCreate a reusable plan preset in <b>WebAdmin → Users → Plans</b>, then run <code>/new</code> again."
+		text := "✨ <b>Create User</b>\n\nNo saved user plans found.\nCreate a reusable plan preset in <b>WebAdmin → Users → Plans</b>, then run <code>/new</code> again."
 		b.sendOrEdit(ctx, cl, chatID, msgID, text, "No saved user plans found. Create one in WebAdmin -> Users -> Plans.", menuOnlyMarkup())
 		return
 	}
@@ -88,7 +88,7 @@ func (b *Bot) startNewUserWizard(ctx context.Context, cl *tgClient, chatID, msgI
 	}
 
 	var sb strings.Builder
-	fmt.Fprintf(&sb, "➕ <b>Create User — Select Plan</b> (<code>%d</code> · page %d/%d)\n\n", len(plans), page+1, totalPages)
+	fmt.Fprintf(&sb, "✨ <b>Create User — Select Plan</b> (<code>%d</code> · page %d/%d)\n\n", len(plans), page+1, totalPages)
 
 	rows := make([][]InlineKeyboardButton, 0, (end-start)/2+3)
 	var btnRow []InlineKeyboardButton
@@ -98,7 +98,7 @@ func (b *Bot) startNewUserWizard(ctx context.Context, cl *tgClient, chatID, msgI
 			esc(formatPlanQuota(p.QuotaBytes), 24),
 			esc(formatPlanExpiry(p.ExpiryDays, p.StartAfterFirstUse), 32),
 			p.MaxDevices,
-			esc(p.Protocols, 32),
+			esc(formatProtocols(p.Protocols), 48),
 		)
 		btnRow = append(btnRow, InlineKeyboardButton{
 			Text:         "📦 " + shortLabel(p.Name, 20),
@@ -116,7 +116,7 @@ func (b *Bot) startNewUserWizard(ctx context.Context, cl *tgClient, chatID, msgI
 		rows = append(rows, nav)
 	}
 	rows = append(rows, []InlineKeyboardButton{
-		{Text: "✖ Cancel", CallbackData: "n:x"},
+		{Text: "❌ Cancel", CallbackData: "n:x"},
 		{Text: "🏠 Menu", CallbackData: "m:home"},
 	})
 
@@ -149,13 +149,13 @@ func (b *Bot) handleNewWizardCallback(ctx context.Context, cl *tgClient, cb *Cal
 		_ = cl.answerCallback(ctx, cb.ID, "Plan selected", false)
 
 		var sb strings.Builder
-		fmt.Fprintf(&sb, "➕ <b>New User — Plan:</b> <code>%s</code>\n\n", esc(plan.Name, 64))
+		fmt.Fprintf(&sb, "✨ <b>New User — Plan:</b> <code>%s</code>\n\n", esc(plan.Name, 64))
 		fmt.Fprintf(&sb, "• <b>Quota:</b> <code>%s</code> · <b>Expiry:</b> <code>%s</code>\n",
 			esc(formatPlanQuota(plan.QuotaBytes), 24),
 			esc(formatPlanExpiry(plan.ExpiryDays, plan.StartAfterFirstUse), 32),
 		)
 		fmt.Fprintf(&sb, "• <b>Devices:</b> <code>%d</code> · <b>Protocols:</b> <code>%s</code>\n",
-			plan.MaxDevices, esc(plan.Protocols, 48))
+			plan.MaxDevices, esc(formatProtocols(plan.Protocols), 48))
 		if plan.GroupName != "" {
 			fmt.Fprintf(&sb, "• <b>Group:</b> <code>%s</code>\n", esc(plan.GroupName, 64))
 		}
@@ -166,7 +166,7 @@ func (b *Bot) handleNewWizardCallback(ctx context.Context, cl *tgClient, cb *Cal
 			InlineKeyboard: [][]InlineKeyboardButton{
 				{
 					{Text: "◀ Plans", CallbackData: "n:p:0"},
-					{Text: "✖ Cancel", CallbackData: "n:x"},
+					{Text: "❌ Cancel", CallbackData: "n:x"},
 				},
 			},
 		}
@@ -175,7 +175,7 @@ func (b *Bot) handleNewWizardCallback(ctx context.Context, cl *tgClient, cb *Cal
 	case "x":
 		b.clearPendingWizard()
 		_ = cl.answerCallback(ctx, cb.ID, "Cancelled", false)
-		b.sendOrEdit(ctx, cl, chatID, msgID, "✖ User creation cancelled.", "User creation cancelled.", wizardExitMarkup())
+		b.sendOrEdit(ctx, cl, chatID, msgID, "❌ User creation cancelled.", "User creation cancelled.", wizardExitMarkup())
 
 	default:
 		_ = cl.answerCallback(ctx, cb.ID, "Unsupported action", false)
@@ -184,7 +184,7 @@ func (b *Bot) handleNewWizardCallback(ctx context.Context, cl *tgClient, cb *Cal
 
 func (b *Bot) handleCancelCommand(ctx context.Context, cl *tgClient, chatID int64) {
 	if b.clearPendingWizard() {
-		b.sendOrEdit(ctx, cl, chatID, 0, "✖ Cancelled the active <code>/new</code> user wizard.", "Cancelled active /new wizard.", wizardExitMarkup())
+		b.sendOrEdit(ctx, cl, chatID, 0, "❌ Cancelled the active <code>/new</code> user wizard.", "Cancelled active /new wizard.", wizardExitMarkup())
 		return
 	}
 	b.sendOrEdit(ctx, cl, chatID, 0, "ℹ️ No active wizard to cancel.", "No active wizard to cancel.", menuOnlyMarkup())
@@ -204,7 +204,7 @@ func (b *Bot) handleWizardTextInput(ctx context.Context, cl *tgClient, chatID in
 
 	cancelMarkup := &InlineKeyboardMarkup{
 		InlineKeyboard: [][]InlineKeyboardButton{
-			{{Text: "✖ Cancel", CallbackData: "n:x"}},
+			{{Text: "❌ Cancel", CallbackData: "n:x"}},
 		},
 	}
 
@@ -311,7 +311,7 @@ func (b *Bot) sendNewUserConfigCard(ctx context.Context, cl *tgClient, chatID in
 	fmt.Fprintf(&sb, "✅ <b>User Created:</b> <code>%s</code>\n", esc(u.Username, 64))
 	fmt.Fprintf(&sb, "<b>Plan:</b> <code>%s</code> · <b>Quota:</b> <code>%s</code> · <b>Expiry:</b> <code>%s</code>\n",
 		esc(planName, 64), esc(formatPlanQuota(u.QuotaBytes), 24), esc(formatExpirySummary(u, now), 48))
-	fmt.Fprintf(&sb, "<b>Devices:</b> <code>%d</code> · <b>Protocols:</b> <code>%s</code>\n", u.MaxDevices, esc(u.Protocols, 48))
+	fmt.Fprintf(&sb, "<b>Devices:</b> <code>%d</code> · <b>Protocols:</b> <code>%s</code>\n", u.MaxDevices, esc(formatProtocols(u.Protocols), 48))
 	if u.GroupName != "" {
 		fmt.Fprintf(&sb, "<b>Group:</b> <code>%s</code>\n", esc(u.GroupName, 64))
 	}
@@ -326,7 +326,9 @@ func (b *Bot) sendNewUserConfigCard(ctx context.Context, cl *tgClient, chatID in
 		InlineKeyboard: [][]InlineKeyboardButton{
 			{
 				{Text: "👤 Manage User", CallbackData: fmt.Sprintf("u:v:%d:0", u.ID)},
-				{Text: "➕ New User", CallbackData: "n:p:0"},
+				{Text: "✨ New User", CallbackData: "n:p:0"},
+			},
+			{
 				{Text: "🏠 Menu", CallbackData: "m:home"},
 			},
 		},

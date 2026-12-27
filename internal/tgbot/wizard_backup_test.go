@@ -3,14 +3,18 @@ package tgbot
 import (
 	"context"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/VoxelVoid-0/vextunnel/internal/notify"
 	"github.com/VoxelVoid-0/vextunnel/internal/security"
 	"github.com/VoxelVoid-0/vextunnel/internal/store"
 )
@@ -162,6 +166,7 @@ func TestNewUserWizardFlowValidationExpiryAndCancel(t *testing.T) {
 		"User Created:",
 		"<code>new_alice</code>",
 		"VIP 30d &lt;Pro&gt;",
+		"<code>SSH · VLESS-TCP · VLESS-WS</code>",
 		"https://sub.example.com/sub/",
 		"vless://",
 		"SSH Credentials (shown once):",
@@ -173,6 +178,17 @@ func TestNewUserWizardFlowValidationExpiryAndCancel(t *testing.T) {
 		}
 	}
 	extractCallbacks(t, sends[0])
+	// Verify 2-row created-user keyboard ([Manage User, New User] + [Menu]) so mobile doesn't clip.
+	rm, _ := sends[0].Body["reply_markup"].(map[string]any)
+	kbRows, _ := rm["inline_keyboard"].([]any)
+	if len(kbRows) != 2 {
+		t.Fatalf("created-user inline keyboard rows = %d, want 2: %+v", len(kbRows), kbRows)
+	}
+	row0, _ := kbRows[0].([]any)
+	row1, _ := kbRows[1].([]any)
+	if len(row0) != 2 || len(row1) != 1 {
+		t.Fatalf("created-user keyboard layout = [%d, %d], want [2, 1]", len(row0), len(row1))
+	}
 
 	m := sshPasswordLineRe.FindStringSubmatch(card)
 	if len(m) != 2 || len(m[1]) != sshPasswordLen {
@@ -398,5 +414,88 @@ func TestMenuButtonsAndBackupStreamingAndAutoBackup(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), cfg.TelegramBotToken) {
 		t.Fatalf("SendAutoBackup error leaked raw bot token: %q", err.Error())
+	}
+}
+
+func TestBackupCommandDeduplicatesAdminDMAlert(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 12, 27, 17, 0, 0, 0, time.UTC)
+	bot, st, _, mock, adminID := newCommandTestHarness(t, func() time.Time { return now })
+	ctx := context.Background()
+
+	var webhookHits atomic.Int32
+	whSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		webhookHits.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer whSrv.Close()
+
+	// Case 1: Alerts route to the same Admin DM (no webhook) -> zero redundant Telegram sendMessage.
+	nCfg := bot.configSnapshot()
+	nCfg.Enabled = true
+	nCfg.CooldownSec = 0
+	nCfg.TelegramChatID = "" // EffectiveAlertChatID() == AdminChatID
+	disp := notify.New(notify.Options{
+		Config:     &nCfg,
+		HTTPClient: mock.srv.Client(),
+		Logger:     discardLogger(),
+	})
+	defer func() { _ = disp.Close(ctx) }()
+	bot.opts.Notifier = disp
+
+	cl := bot.newClient(nCfg)
+	bot.handleUpdate(ctx, cl, nCfg, now.Unix(), Update{
+		UpdateID: 1,
+		Message:  &Message{MessageID: 1, Date: now.Unix(), Text: "/backup", Chat: Chat{ID: adminID, Type: "private"}, From: &TGUser{ID: adminID}},
+	})
+	time.Sleep(50 * time.Millisecond)
+	if len(mock.callsByMethod("sendDocument")) != 1 {
+		t.Fatalf("case 1: expected 1 sendDocument, got %d", len(mock.callsByMethod("sendDocument")))
+	}
+	if len(mock.callsByMethod("sendMessage")) != 0 {
+		t.Fatalf("case 1: expected 0 duplicate Telegram sendMessage alerts, got %+v", mock.callsByMethod("sendMessage"))
+	}
+
+	// Case 2: Alerts route to same Admin DM + Webhook configured -> Webhook fires, Telegram stays deduplicated.
+	nCfg.WebhookURL = whSrv.URL
+	disp.Reconfigure(nCfg)
+	mock.resetCalls()
+	bot.handleUpdate(ctx, cl, nCfg, now.Unix(), Update{
+		UpdateID: 2,
+		Message:  &Message{MessageID: 2, Date: now.Unix(), Text: "/backup", Chat: Chat{ID: adminID, Type: "private"}, From: &TGUser{ID: adminID}},
+	})
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && webhookHits.Load() < 1 {
+		time.Sleep(15 * time.Millisecond)
+	}
+	if webhookHits.Load() != 1 {
+		t.Fatalf("case 2: expected 1 webhook hit, got %d", webhookHits.Load())
+	}
+	if len(mock.callsByMethod("sendMessage")) != 0 {
+		t.Fatalf("case 2: expected 0 duplicate Telegram sendMessage alerts, got %+v", mock.callsByMethod("sendMessage"))
+	}
+
+	// Case 3: Separate Alert Chat ID (-100999888) -> Alert channel DOES receive Telegram sendMessage.
+	nCfg.WebhookURL = ""
+	nCfg.TelegramChatID = "-100999888"
+	disp.Reconfigure(nCfg)
+	mock.resetCalls()
+	bot.handleUpdate(ctx, cl, nCfg, now.Unix(), Update{
+		UpdateID: 3,
+		Message:  &Message{MessageID: 3, Date: now.Unix(), Text: "/backup", Chat: Chat{ID: adminID, Type: "private"}, From: &TGUser{ID: adminID}},
+	})
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && len(mock.callsByMethod("sendMessage")) < 1 {
+		time.Sleep(15 * time.Millisecond)
+	}
+	sends := mock.callsByMethod("sendMessage")
+	if len(sends) != 1 || fmt.Sprint(sends[0].Body["chat_id"]) != "-100999888" {
+		t.Fatalf("case 3: expected 1 alert sendMessage to -100999888, got %+v", sends)
+	}
+
+	audits, err := st.ListAuditLogs(ctx, "", 10)
+	if err != nil || len(audits) < 3 {
+		t.Fatalf("expected 3 admin_backup audit entries, got %+v (err=%v)", audits, err)
 	}
 }

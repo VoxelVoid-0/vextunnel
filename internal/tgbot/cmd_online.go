@@ -56,8 +56,10 @@ func (b *Bot) sendOnline(ctx context.Context, cl *tgClient, chatID, msgID int64,
 	slice := groups[start:end]
 
 	var sb strings.Builder
-	fmt.Fprintf(&sb, "🟢 <b>Online Users</b> (<code>%d</code> users · <code>%d</code> sessions · page %d/%d)\n\n",
-		total, len(sessions), page+1, totalPages)
+	fmt.Fprintf(&sb, "🟢 <b>Online Users</b> (<code>%d</code> %s · <code>%d</code> %s · page %d/%d)\n\n",
+		total, pluralize(total, "user", "users"),
+		len(sessions), pluralize(len(sessions), "session", "sessions"),
+		page+1, totalPages)
 
 	rows := make([][]InlineKeyboardButton, 0, len(slice)+2)
 	var kickRow []InlineKeyboardButton

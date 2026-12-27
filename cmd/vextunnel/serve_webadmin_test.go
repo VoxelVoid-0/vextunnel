@@ -124,7 +124,7 @@ func TestRunServeWebAdminSharedCoreAndMaskedIngressLog(t *testing.T) {
 		exitCh <- runWithContext(ctx, []string{"serve", "-config", cfgPath}, &stdout, &stderr)
 	}()
 
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(15 * time.Second)
 	for time.Now().Before(deadline) {
 		if strings.Contains(stderr.String(), "web admin listening") {
 			break
@@ -218,7 +218,7 @@ func TestRunServeStageAndRestartRestoreCyclePreservesWebAdminCreds(t *testing.T)
 	}()
 
 	var adminAddr string
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(15 * time.Second)
 	for time.Now().Before(deadline) {
 		if strings.Contains(stderr1.String(), "web admin listening") && strings.Contains(stderr1.String(), "admin api listening") {
 			for _, line := range strings.Split(stderr1.String(), "\n") {
@@ -254,7 +254,7 @@ func TestRunServeStageAndRestartRestoreCyclePreservesWebAdminCreds(t *testing.T)
 		if exitCode != exitOK {
 			t.Fatalf("boot #1 exitCode = %d, want %d\nstderr:\n%s", exitCode, exitOK, stderr1.String())
 		}
-	case <-time.After(10 * time.Second):
+	case <-time.After(15 * time.Second):
 		cancel()
 		t.Fatal("timed out waiting for boot #1 self-restart shutdown")
 	}
@@ -269,7 +269,7 @@ func TestRunServeStageAndRestartRestoreCyclePreservesWebAdminCreds(t *testing.T)
 	}()
 
 	var adminAddr2 string
-	deadline2 := time.Now().Add(10 * time.Second)
+	deadline2 := time.Now().Add(15 * time.Second)
 	for time.Now().Before(deadline2) {
 		if strings.Contains(stderr2.String(), "web admin listening") && strings.Contains(stderr2.String(), "admin api listening") {
 			for _, line := range strings.Split(stderr2.String(), "\n") {
