@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -64,8 +65,11 @@ func DefaultEventsConfig() EventsConfig {
 type RuntimeConfig struct {
 	Enabled              bool         `json:"enabled"`
 	TelegramBotToken     string       `json:"telegram_bot_token"`
+	AdminChatID          int64        `json:"admin_chat_id"`
 	TelegramChatID       string       `json:"telegram_chat_id"`
 	TelegramAPIBase      string       `json:"telegram_api_base"`
+	BotEnabled           bool         `json:"bot_enabled"`
+	AutoBackupTelegram   bool         `json:"auto_backup_telegram"`
 	WebhookURL           string       `json:"webhook_url"`
 	WebhookSecret        string       `json:"webhook_secret"`
 	CooldownSec          int          `json:"cooldown_sec"`
@@ -145,11 +149,27 @@ func (c RuntimeConfig) Validate() error {
 
 	token := strings.TrimSpace(c.TelegramBotToken)
 	chatID := strings.TrimSpace(c.TelegramChatID)
-	if (token == "") != (chatID == "") {
-		return fmt.Errorf("%w: telegram_bot_token and telegram_chat_id must both be set together", ErrInvalidConfig)
+	if c.AdminChatID < 0 {
+		return fmt.Errorf("%w: admin_chat_id must be a positive private user ID; negative group/channel IDs are not allowed", ErrInvalidConfig)
+	}
+	if chatID != "" {
+		v, err := strconv.ParseInt(chatID, 10, 64)
+		if err != nil || v == 0 {
+			return fmt.Errorf("%w: telegram_chat_id must be a valid non-zero numeric chat ID", ErrInvalidConfig)
+		}
+	}
+	hasAnyChat := c.AdminChatID > 0 || chatID != ""
+	if (token == "") != (!hasAnyChat) {
+		return fmt.Errorf("%w: telegram_bot_token requires admin_chat_id (or alert telegram_chat_id), and vice versa", ErrInvalidConfig)
 	}
 	if strings.ContainsAny(token, " \t\r\n/?#") {
 		return fmt.Errorf("%w: telegram_bot_token contains invalid characters", ErrInvalidConfig)
+	}
+	if c.BotEnabled && (token == "" || c.AdminChatID <= 0) {
+		return fmt.Errorf("%w: bot_enabled requires telegram_bot_token and a positive admin_chat_id", ErrInvalidConfig)
+	}
+	if c.AutoBackupTelegram && (token == "" || c.AdminChatID <= 0) {
+		return fmt.Errorf("%w: auto_backup_telegram requires telegram_bot_token and a positive admin_chat_id", ErrInvalidConfig)
 	}
 	if apiBase := strings.TrimSpace(c.TelegramAPIBase); apiBase != "" {
 		if err := validateWebhookHTTPURL(apiBase, "telegram_api_base"); err != nil {
@@ -168,9 +188,21 @@ func (c RuntimeConfig) Validate() error {
 	return nil
 }
 
-// HasTelegram reports whether Telegram delivery credentials are configured.
+// EffectiveAlertChatID returns the single deduplicated Telegram destination for
+// outbound alerts: TelegramChatID override if non-empty, otherwise AdminChatID.
+func (c RuntimeConfig) EffectiveAlertChatID() string {
+	if override := strings.TrimSpace(c.TelegramChatID); override != "" {
+		return override
+	}
+	if c.AdminChatID > 0 {
+		return strconv.FormatInt(c.AdminChatID, 10)
+	}
+	return ""
+}
+
+// HasTelegram reports whether Telegram alert delivery credentials are configured.
 func (c RuntimeConfig) HasTelegram() bool {
-	return strings.TrimSpace(c.TelegramBotToken) != "" && strings.TrimSpace(c.TelegramChatID) != ""
+	return strings.TrimSpace(c.TelegramBotToken) != "" && c.EffectiveAlertChatID() != ""
 }
 
 // HasWebhook reports whether a webhook URL is configured.
@@ -232,70 +264,4 @@ func validateWebhookHTTPURL(raw, field string) error {
 		return fmt.Errorf("%w: %s must be an http or https URL with a host", ErrInvalidConfig, field)
 	}
 	return nil
-}
-
-// MaskTelegramToken returns a masked preview of a Telegram bot token
-// (e.g. "123456:••••••••wxyz") without ever exposing the full secret.
-func MaskTelegramToken(token string) string {
-	tok := strings.TrimSpace(token)
-	if tok == "" {
-		return ""
-	}
-	if idx := strings.IndexByte(tok, ':'); idx > 0 {
-		prefix := tok[:idx]
-		if len(prefix) > 12 {
-			prefix = prefix[:12]
-		}
-		secret := tok[idx+1:]
-		if len(secret) >= 8 {
-			return prefix + ":••••••••" + secret[len(secret)-4:]
-		}
-		return prefix + ":••••••••"
-	}
-	if len(tok) >= 8 {
-		return "••••••••" + tok[len(tok)-4:]
-	}
-	return "••••••••"
-}
-
-// MaskSecret returns a masked preview for an HMAC secret.
-func MaskSecret(secret string) string {
-	s := strings.TrimSpace(secret)
-	if s == "" {
-		return ""
-	}
-	if len(s) >= 8 {
-		return "••••••••" + s[len(s)-4:]
-	}
-	return "••••••••"
-}
-
-// MaskWebhookURL hides webhook secret path segments, userinfo, and query strings.
-func MaskWebhookURL(rawURL string) string {
-	raw := strings.TrimSpace(rawURL)
-	if raw == "" {
-		return ""
-	}
-	u, err := url.Parse(raw)
-	if err != nil || u.Scheme == "" || u.Host == "" {
-		return "••••••••"
-	}
-	base := u.Scheme + "://" + u.Host
-
-	if m := discordWebhookPathRe.FindStringSubmatch(u.Path); len(m) == 3 && IsDiscordWebhookURL(raw) {
-		// m[1] = "/api/webhooks/" (or "/api/v10/webhooks/"), m[2] = numeric/id segment
-		return base + m[1] + m[2] + "/••••••••"
-	}
-
-	segs := strings.Split(strings.Trim(u.Path, "/"), "/")
-	if len(segs) == 0 || (len(segs) == 1 && segs[0] == "") {
-		if u.RawQuery != "" {
-			return base + "/?••••••••"
-		}
-		return base + "/"
-	}
-	if len(segs) == 1 {
-		return base + "/••••••••"
-	}
-	return base + "/" + segs[0] + "/••••••••"
 }

@@ -6,17 +6,72 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/VoxelVoid-0/vextunnel/internal/notify"
 	"github.com/VoxelVoid-0/vextunnel/internal/store"
 )
 
+// BotController manages the optional interactive Telegram admin bot lifecycle
+// and scheduled backup document push. Implemented by internal/tgbot.Bot.
+type BotController interface {
+	Reconfigure(cfg notify.RuntimeConfig)
+	Status() notify.BotStatus
+	SendAutoBackup(ctx context.Context, dbPath, filename string, sizeBytes int64) error
+}
+
+type flexAdminChatID int64
+
+func (f *flexAdminChatID) UnmarshalJSON(data []byte) error {
+	raw := strings.TrimSpace(string(data))
+	if raw == "" {
+		return errors.New("empty admin_chat_id")
+	}
+	if raw[0] == '"' {
+		var s string
+		if err := json.Unmarshal(data, &s); err != nil {
+			return err
+		}
+		if raw = strings.TrimSpace(s); raw == "" {
+			*f = 0
+			return nil
+		}
+	}
+	v, err := parseStrictInt64(raw)
+	if err != nil {
+		return err
+	}
+	*f = flexAdminChatID(v)
+	return nil
+}
+
+func parseStrictInt64(s string) (int64, error) {
+	if s == "" || s == "-" {
+		return 0, errors.New("invalid integer")
+	}
+	start := 0
+	if s[0] == '-' {
+		start = 1
+	}
+	for i := start; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return 0, errors.New("invalid integer")
+		}
+	}
+	return strconv.ParseInt(s, 10, 64)
+}
+
 type notifySettingsResponse struct {
 	Enabled                bool                `json:"enabled"`
 	TelegramBotTokenSet    bool                `json:"telegram_bot_token_set"`
 	TelegramBotTokenMasked string              `json:"telegram_bot_token_masked"`
+	AdminChatID            int64               `json:"admin_chat_id"`
 	TelegramChatID         string              `json:"telegram_chat_id"`
+	EffectiveAlertChatID   string              `json:"effective_alert_chat_id"`
+	BotEnabled             bool                `json:"bot_enabled"`
+	AutoBackupTelegram     bool                `json:"auto_backup_telegram"`
+	BotStatus              notify.BotStatus    `json:"bot_status"`
 	WebhookURLSet          bool                `json:"webhook_url_set"`
 	WebhookURLMasked       string              `json:"webhook_url_masked"`
 	WebhookKind            string              `json:"webhook_kind"`
@@ -44,8 +99,11 @@ type notifyEventsPatch struct {
 type notifySettingsPutRequest struct {
 	Enabled              *bool              `json:"enabled"`
 	TelegramBotToken     *string            `json:"telegram_bot_token"`
+	AdminChatID          *flexAdminChatID   `json:"admin_chat_id"`
 	TelegramChatID       *string            `json:"telegram_chat_id"`
 	TelegramAPIBase      *string            `json:"telegram_api_base"`
+	BotEnabled           *bool              `json:"bot_enabled"`
+	AutoBackupTelegram   *bool              `json:"auto_backup_telegram"`
 	WebhookURL           *string            `json:"webhook_url"`
 	WebhookSecret        *string            `json:"webhook_secret"`
 	CooldownSec          *int               `json:"cooldown_sec"`
@@ -81,11 +139,23 @@ func (s *Server) buildNotifySettingsResponse(cfg notify.RuntimeConfig) notifySet
 	if s.opts.Notifier != nil {
 		stats = s.opts.Notifier.Stats()
 	}
+	botStatus := notify.BotStatus{State: notify.BotStateOff}
+	if s.opts.Bot != nil {
+		botStatus = s.opts.Bot.Status()
+		if botStatus.State == "" {
+			botStatus.State = notify.BotStateOff
+		}
+	}
 	return notifySettingsResponse{
 		Enabled:                cfg.Enabled,
 		TelegramBotTokenSet:    cfg.TelegramBotToken != "",
 		TelegramBotTokenMasked: notify.MaskTelegramToken(cfg.TelegramBotToken),
+		AdminChatID:            cfg.AdminChatID,
 		TelegramChatID:         cfg.TelegramChatID,
+		EffectiveAlertChatID:   cfg.EffectiveAlertChatID(),
+		BotEnabled:             cfg.BotEnabled,
+		AutoBackupTelegram:     cfg.AutoBackupTelegram,
+		BotStatus:              botStatus,
 		WebhookURLSet:          cfg.WebhookURL != "",
 		WebhookURLMasked:       notify.MaskWebhookURL(cfg.WebhookURL),
 		WebhookKind:            notify.DetectWebhookKind(cfg.WebhookURL),
@@ -133,11 +203,20 @@ func (s *Server) handlePutNotifySettings(w http.ResponseWriter, r *http.Request)
 	if req.TelegramBotToken != nil {
 		next.TelegramBotToken = strings.TrimSpace(*req.TelegramBotToken)
 	}
+	if req.AdminChatID != nil {
+		next.AdminChatID = int64(*req.AdminChatID)
+	}
 	if req.TelegramChatID != nil {
 		next.TelegramChatID = strings.TrimSpace(*req.TelegramChatID)
 	}
 	if req.TelegramAPIBase != nil {
 		next.TelegramAPIBase = strings.TrimRight(strings.TrimSpace(*req.TelegramAPIBase), "/")
+	}
+	if req.BotEnabled != nil {
+		next.BotEnabled = *req.BotEnabled
+	}
+	if req.AutoBackupTelegram != nil {
+		next.AutoBackupTelegram = *req.AutoBackupTelegram
 	}
 	if req.WebhookURL != nil {
 		next.WebhookURL = strings.TrimSpace(*req.WebhookURL)
@@ -203,11 +282,16 @@ func (s *Server) handlePutNotifySettings(w http.ResponseWriter, r *http.Request)
 	if s.opts.Notifier != nil {
 		s.opts.Notifier.Reconfigure(next)
 	}
+	if s.opts.Bot != nil {
+		s.opts.Bot.Reconfigure(next)
+	}
 
 	detail := fmt.Sprintf(
-		"enabled=%t telegram=%t webhook=%s cooldown=%ds digest=%t(%02d:00Z) resource=%t(disk=%d%%,ram=%d%%)",
+		"enabled=%t telegram=%t bot=%t auto_backup_tg=%t webhook=%s cooldown=%ds digest=%t(%02d:00Z) resource=%t(disk=%d%%,ram=%d%%)",
 		next.Enabled,
 		next.HasTelegram(),
+		next.BotEnabled,
+		next.AutoBackupTelegram,
 		notify.DetectWebhookKind(next.WebhookURL),
 		next.CooldownSec,
 		next.DailyDigestEnabled,

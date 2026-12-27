@@ -64,6 +64,7 @@ type Options struct {
 	Store      *store.Store
 	Accounting *accounting.Manager
 	Notifier   *notify.Dispatcher
+	Bot        BotController
 	LogBuffer  *LogBuffer
 	Portal     config.PortalConfig
 	VLESS      config.VLESSConfig

@@ -201,15 +201,13 @@ func (m *Monitor) checkDailyDigest(ctx context.Context) {
 		snap = m.telemetryFn()
 	}
 
-	cpuStr := "n/a"
+	cpuStr, ramStr, diskStr := "n/a", "n/a", "n/a"
 	if snap.CPUAvailable {
 		cpuStr = fmt.Sprintf("%.1f%%", snap.CPUPercent)
 	}
-	ramStr := "n/a"
 	if snap.RAMAvailable {
 		ramStr = fmt.Sprintf("%.1f%%", snap.RAMUsedPct)
 	}
-	diskStr := "n/a"
 	if snap.DiskAvailable {
 		diskStr = fmt.Sprintf("%.1f%%", snap.DiskUsedPct)
 	}
@@ -220,19 +218,9 @@ func (m *Monitor) checkDailyDigest(ctx context.Context) {
 
 	msg := fmt.Sprintf(
 		"Host %s (%s): 24h traffic %s (↑ %s / ↓ %s) · Users: %d active / %d total (%d expired, %d exhausted) · Live sessions: %d · CPU %s / RAM %s / Disk %s",
-		host,
-		usageDay,
-		formatBytesHuman(total24h),
-		formatBytesHuman(up24h),
-		formatBytesHuman(down24h),
-		dbStats.ActiveUsers,
-		dbStats.TotalUsers,
-		dbStats.ExpiredUsers,
-		dbStats.ExhaustedUsers,
-		liveSessions,
-		cpuStr,
-		ramStr,
-		diskStr,
+		host, usageDay, formatBytesHuman(total24h), formatBytesHuman(up24h), formatBytesHuman(down24h),
+		dbStats.ActiveUsers, dbStats.TotalUsers, dbStats.ExpiredUsers, dbStats.ExhaustedUsers,
+		liveSessions, cpuStr, ramStr, diskStr,
 	)
 
 	ev := Event{
@@ -243,15 +231,19 @@ func (m *Monitor) checkDailyDigest(ctx context.Context) {
 		Key:       "daily:" + todayUTC,
 		Timestamp: now,
 		Metadata: map[string]string{
-			"hostname":      host,
-			"day_utc":       usageDay,
-			"traffic_24h":   formatBytesHuman(total24h),
-			"users_active":  strconv.Itoa(dbStats.ActiveUsers),
-			"users_total":   strconv.Itoa(dbStats.TotalUsers),
-			"live_sessions": strconv.Itoa(liveSessions),
-			"cpu":           cpuStr,
-			"ram":           ramStr,
-			"disk":          diskStr,
+			"hostname":         host,
+			"day_utc":          usageDay,
+			"traffic_24h":      formatBytesHuman(total24h),
+			"traffic_up_24h":   formatBytesHuman(up24h),
+			"traffic_down_24h": formatBytesHuman(down24h),
+			"users_active":     strconv.Itoa(dbStats.ActiveUsers),
+			"users_total":      strconv.Itoa(dbStats.TotalUsers),
+			"users_expired":    strconv.Itoa(dbStats.ExpiredUsers),
+			"users_exhausted":  strconv.Itoa(dbStats.ExhaustedUsers),
+			"live_sessions":    strconv.Itoa(liveSessions),
+			"cpu":              cpuStr,
+			"ram":              ramStr,
+			"disk":             diskStr,
 		},
 	}
 
@@ -301,60 +293,46 @@ func (m *Monitor) checkResources(_ context.Context) {
 	m.mu.Unlock()
 
 	if emitDisk {
-		sev := "warn"
-		if snap.DiskUsedPct >= 95 {
-			sev = "error"
-		}
-		m.dispatcher.Notify(Event{
-			Type:      EventResourceAlert,
-			Severity:  sev,
-			Subject:   fmt.Sprintf("High disk usage (%.1f%%)", snap.DiskUsedPct),
-			Message:   fmt.Sprintf("Host %s disk usage reached %.1f%% (%.1f / %.1f GiB), exceeding %d%% threshold", host, snap.DiskUsedPct, snap.DiskUsedGiB, snap.DiskTotalGiB, cfg.DiskThresholdPct),
-			Key:       "resource:disk",
-			Timestamp: now,
-			Cooldown:  resourceAlertCooldown,
-			Metadata: map[string]string{
-				"hostname":      host,
-				"metric":        "disk",
-				"used_pct":      fmt.Sprintf("%.1f%%", snap.DiskUsedPct),
-				"threshold_pct": fmt.Sprintf("%d%%", cfg.DiskThresholdPct),
-			},
-		})
+		m.emitResourceEvent("disk", host, snap.DiskUsedPct, cfg.DiskThresholdPct,
+			fmt.Sprintf("Host %s disk usage reached %.1f%% (%.1f / %.1f GiB), exceeding %d%% threshold", host, snap.DiskUsedPct, snap.DiskUsedGiB, snap.DiskTotalGiB, cfg.DiskThresholdPct), now)
 	}
-
 	if emitRAM {
-		sev := "warn"
-		if snap.RAMUsedPct >= 95 {
-			sev = "error"
-		}
-		m.dispatcher.Notify(Event{
-			Type:      EventResourceAlert,
-			Severity:  sev,
-			Subject:   fmt.Sprintf("High RAM usage (%.1f%%)", snap.RAMUsedPct),
-			Message:   fmt.Sprintf("Host %s memory usage reached %.1f%% (%.0f / %.0f MiB), exceeding %d%% threshold", host, snap.RAMUsedPct, snap.RAMUsedMiB, snap.RAMTotalMiB, cfg.RAMThresholdPct),
-			Key:       "resource:ram",
-			Timestamp: now,
-			Cooldown:  resourceAlertCooldown,
-			Metadata: map[string]string{
-				"hostname":      host,
-				"metric":        "ram",
-				"used_pct":      fmt.Sprintf("%.1f%%", snap.RAMUsedPct),
-				"threshold_pct": fmt.Sprintf("%d%%", cfg.RAMThresholdPct),
-			},
-		})
+		m.emitResourceEvent("ram", host, snap.RAMUsedPct, cfg.RAMThresholdPct,
+			fmt.Sprintf("Host %s memory usage reached %.1f%% (%.0f / %.0f MiB), exceeding %d%% threshold", host, snap.RAMUsedPct, snap.RAMUsedMiB, snap.RAMTotalMiB, cfg.RAMThresholdPct), now)
 	}
+}
+
+func (m *Monitor) emitResourceEvent(metric, host string, usedPct float64, threshPct int, msg string, now time.Time) {
+	sev := "warn"
+	if usedPct >= 95 {
+		sev = "error"
+	}
+	label := "disk"
+	if metric == "ram" {
+		label = "RAM"
+	}
+	m.dispatcher.Notify(Event{
+		Type:      EventResourceAlert,
+		Severity:  sev,
+		Subject:   fmt.Sprintf("High %s usage (%.1f%%)", label, usedPct),
+		Message:   msg,
+		Key:       "resource:" + metric,
+		Timestamp: now,
+		Cooldown:  resourceAlertCooldown,
+		Metadata: map[string]string{
+			"hostname":      host,
+			"metric":        metric,
+			"used_pct":      fmt.Sprintf("%.1f%%", usedPct),
+			"threshold_pct": fmt.Sprintf("%d%%", threshPct),
+		},
+	})
 }
 
 func formatBytesHuman(n int64) string {
 	if n <= 0 {
 		return "0 B"
 	}
-	const (
-		kib = 1024
-		mib = 1024 * kib
-		gib = 1024 * mib
-		tib = 1024 * gib
-	)
+	const kib, mib, gib, tib = 1024, 1024 * 1024, 1024 * 1024 * 1024, 1024 * 1024 * 1024 * 1024
 	switch {
 	case n >= tib:
 		return fmt.Sprintf("%.2f TiB", float64(n)/float64(tib))

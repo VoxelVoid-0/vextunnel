@@ -106,16 +106,19 @@ type NotifyEventsConfig struct {
 
 // NotifyConfig configures the asynchronous Telegram and Webhook dispatcher.
 type NotifyConfig struct {
-	Enabled          bool               `json:"enabled"`
-	TelegramBotToken string             `json:"telegram_bot_token,omitempty"`
-	TelegramChatID   string             `json:"telegram_chat_id,omitempty"`
-	TelegramAPIBase  string             `json:"telegram_api_base,omitempty"`
-	WebhookURL       string             `json:"webhook_url,omitempty"`
-	WebhookSecret    string             `json:"webhook_secret,omitempty"`
-	TimeoutSec       int                `json:"timeout_sec"`
-	CooldownSec      int                `json:"cooldown_sec"`
-	QueueSize        int                `json:"queue_size"`
-	Events           NotifyEventsConfig `json:"events"`
+	Enabled            bool               `json:"enabled"`
+	TelegramBotToken   string             `json:"telegram_bot_token,omitempty"`
+	AdminChatID        int64              `json:"admin_chat_id,omitempty"`
+	TelegramChatID     string             `json:"telegram_chat_id,omitempty"`
+	TelegramAPIBase    string             `json:"telegram_api_base,omitempty"`
+	BotEnabled         bool               `json:"bot_enabled,omitempty"`
+	AutoBackupTelegram bool               `json:"auto_backup_telegram,omitempty"`
+	WebhookURL         string             `json:"webhook_url,omitempty"`
+	WebhookSecret      string             `json:"webhook_secret,omitempty"`
+	TimeoutSec         int                `json:"timeout_sec"`
+	CooldownSec        int                `json:"cooldown_sec"`
+	QueueSize          int                `json:"queue_size"`
+	Events             NotifyEventsConfig `json:"events"`
 }
 
 func defaultAdminAPIConfig() AdminAPIConfig {
@@ -241,8 +244,24 @@ func (n NotifyConfig) validate() error {
 
 	token := strings.TrimSpace(n.TelegramBotToken)
 	chatID := strings.TrimSpace(n.TelegramChatID)
-	if (token == "") != (chatID == "") {
-		return fmt.Errorf("%w: notify telegram_bot_token and telegram_chat_id must both be set together", ErrInvalidConfig)
+	if n.AdminChatID < 0 {
+		return fmt.Errorf("%w: notify.admin_chat_id must be a positive private user ID", ErrInvalidConfig)
+	}
+	if chatID != "" {
+		v, err := strconv.ParseInt(chatID, 10, 64)
+		if err != nil || v == 0 {
+			return fmt.Errorf("%w: notify.telegram_chat_id must be a valid non-zero numeric chat ID", ErrInvalidConfig)
+		}
+	}
+	hasAnyChat := n.AdminChatID > 0 || chatID != ""
+	if (token == "") != (!hasAnyChat) {
+		return fmt.Errorf("%w: notify telegram_bot_token requires admin_chat_id (or telegram_chat_id), and vice versa", ErrInvalidConfig)
+	}
+	if n.BotEnabled && (token == "" || n.AdminChatID <= 0) {
+		return fmt.Errorf("%w: notify.bot_enabled requires telegram_bot_token and a positive admin_chat_id", ErrInvalidConfig)
+	}
+	if n.AutoBackupTelegram && (token == "" || n.AdminChatID <= 0) {
+		return fmt.Errorf("%w: notify.auto_backup_telegram requires telegram_bot_token and a positive admin_chat_id", ErrInvalidConfig)
 	}
 	if strings.TrimSpace(n.TelegramAPIBase) != "" {
 		if err := validateHTTPURL(n.TelegramAPIBase, "notify.telegram_api_base"); err != nil {

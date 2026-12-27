@@ -31,6 +31,7 @@ type ChannelTestResult struct {
 type telegramPayload struct {
 	ChatID                string `json:"chat_id"`
 	Text                  string `json:"text"`
+	ParseMode             string `json:"parse_mode,omitempty"`
 	DisableWebPagePreview bool   `json:"disable_web_page_preview"`
 }
 
@@ -56,35 +57,63 @@ func newHTTPClient(timeout time.Duration) *http.Client {
 }
 
 func (d *Dispatcher) sendTelegramWithConfig(ctx context.Context, cfg RuntimeConfig, ev Event) (int, error) {
-	payload := telegramPayload{
-		ChatID:                cfg.TelegramChatID,
-		Text:                  formatTelegramText(ev),
+	chatID := cfg.EffectiveAlertChatID()
+	if chatID == "" {
+		return 0, ErrNoChannelsConfigured
+	}
+
+	htmlPayload := telegramPayload{
+		ChatID:                chatID,
+		Text:                  FormatTelegramHTML(ev),
+		ParseMode:             "HTML",
 		DisableWebPagePreview: true,
 	}
+	statusCode, respBody, err := d.postTelegramMessage(ctx, cfg, htmlPayload)
+	if err == nil {
+		return statusCode, nil
+	}
+	if isTelegramEntityParseError(statusCode, respBody) {
+		d.logger.Warn("telegram HTML parse failed, retrying as plain text",
+			"event", ev.Type,
+			"status", statusCode,
+			"detail", Redact(strings.TrimSpace(string(respBody)), cfg.TelegramBotToken),
+		)
+		plainPayload := telegramPayload{
+			ChatID:                chatID,
+			Text:                  formatTelegramText(ev),
+			DisableWebPagePreview: true,
+		}
+		retryStatus, _, retryErr := d.postTelegramMessage(ctx, cfg, plainPayload)
+		return retryStatus, retryErr
+	}
+	return statusCode, err
+}
+
+func (d *Dispatcher) postTelegramMessage(ctx context.Context, cfg RuntimeConfig, payload telegramPayload) (int, []byte, error) {
 	body, err := json.Marshal(payload)
 	if err != nil {
-		return 0, fmt.Errorf("notify: marshal telegram payload: %w", err)
+		return 0, nil, fmt.Errorf("notify: marshal telegram payload: %w", err)
 	}
 
 	endpoint := fmt.Sprintf("%s/bot%s/sendMessage", cfg.TelegramAPIBase, cfg.TelegramBotToken)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
-		return 0, errors.New(Redact(err.Error(), cfg.TelegramBotToken))
+		return 0, nil, errors.New(Redact(err.Error(), cfg.TelegramBotToken))
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", "VexTunnel/2.0")
 
 	resp, err := d.client.Do(req)
 	if err != nil {
-		return 0, errors.New(Redact(err.Error(), cfg.TelegramBotToken))
+		return 0, nil, errors.New(Redact(err.Error(), cfg.TelegramBotToken))
 	}
 	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	respBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return resp.StatusCode, fmt.Errorf("telegram api returned status %d", resp.StatusCode)
+		return resp.StatusCode, respBytes, fmt.Errorf("telegram api returned status %d", resp.StatusCode)
 	}
-	return resp.StatusCode, nil
+	return resp.StatusCode, respBytes, nil
 }
 
 func (d *Dispatcher) sendWebhookWithConfig(ctx context.Context, cfg RuntimeConfig, ev Event) (int, error) {

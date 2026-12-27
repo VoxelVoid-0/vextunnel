@@ -578,6 +578,8 @@ html[data-sidebar="expanded"] .operator-status-dot {
   display: flex;
   flex-direction: column;
   gap: 14px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 /* =========================================================
@@ -1499,7 +1501,7 @@ html[data-sidebar="expanded"] .operator-status-dot {
 .chip.chip-danger.is-active { background: var(--status-rose-soft); border-color: var(--status-rose-border); color: var(--status-rose); }
 
 /* Tables & Status / Protocol Badges */
-.table-card { padding: 0; overflow: hidden; }
+.table-card { padding: 0; overflow: hidden; min-width: 0; max-width: 100%; }
 .table-scroll { overflow-x: auto; }
 .data-table { width: 100%; border-collapse: collapse; text-align: left; }
 .data-table th {
@@ -1678,6 +1680,8 @@ html[data-sidebar="expanded"] .operator-status-dot {
   align-items: center;
   gap: 8px;
   min-height: 46px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .users-new-btn {
@@ -1741,9 +1745,15 @@ html[data-sidebar="expanded"] .operator-status-dot {
 /* High-Density Users Table */
 .table-wrap {
   overflow-x: auto;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .users-table-wrap {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
   min-height: 124px;
 }
 
@@ -1810,8 +1820,12 @@ html[data-sidebar="expanded"] .operator-status-dot {
   position: sticky;
   bottom: 12px;
   z-index: 30;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
   margin-top: 10px;
-  padding: 9px 12px;
+  padding: 10px 14px;
   border-radius: 12px;
   background: var(--bg-elevated);
   border: 1px solid var(--accent-cyan-border);
@@ -1822,6 +1836,8 @@ html[data-sidebar="expanded"] .operator-status-dot {
 }
 
 .users-bulk-main {
+  width: 100%;
+  min-width: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1833,13 +1849,17 @@ html[data-sidebar="expanded"] .operator-status-dot {
   display: inline-flex;
   align-items: center;
   gap: 8px;
+  flex-shrink: 0;
 }
 
 .users-bulk-actions {
-  display: inline-flex;
+  display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 6px;
   flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .bulk-subpanel {
@@ -2075,8 +2095,52 @@ html[data-sidebar="expanded"] .operator-status-dot {
 /* Right-Aligned Icon-Only Actions + Separated Destructive Delete + Pure-CSS Tooltips */
 .users-table th.uact-col,
 .users-table td.uact-col {
+  position: sticky;
+  right: 0;
+  z-index: 4;
+  padding-right: 14px;
   text-align: right;
   white-space: nowrap;
+  box-shadow: -1px 0 0 var(--border-subtle);
+}
+
+.users-table th.uact-col {
+  z-index: 5;
+  background: var(--bg-elevated);
+}
+
+.users-table td.uact-col {
+  background: var(--bg-card);
+}
+
+.users-table tbody tr:hover td.uact-col {
+  z-index: 6;
+  background: #161D28;
+}
+
+[data-theme="light"] .users-table tbody tr:hover td.uact-col {
+  background: #F1F5F9;
+}
+
+.users-table tbody tr.is-selected td.uact-col {
+  background: #102833;
+}
+
+[data-theme="light"] .users-table tbody tr.is-selected td.uact-col {
+  background: #E6F4FA;
+}
+
+.users-table tbody tr.is-selected:hover td.uact-col {
+  z-index: 6;
+  background: #14313E;
+}
+
+[data-theme="light"] .users-table tbody tr.is-selected:hover td.uact-col {
+  background: #DCEEF8;
+}
+
+.users-table tbody tr:focus-within td.uact-col {
+  z-index: 6;
 }
 
 .uact-row {
@@ -4691,6 +4755,47 @@ html[data-sidebar="expanded"] .operator-status-dot {
   .subs-card {
     flex: 0 0 auto;
     gap: 10px;
+  }
+}
+
+@media (max-width: 1440px) {
+  .users-table th,
+  .users-table td {
+    padding: 7px 7px;
+  }
+  .users-table th.uact-col,
+  .users-table td.uact-col {
+    padding-right: 14px;
+  }
+  .traffic-bar-svg {
+    width: 52px;
+  }
+  .traffic-used {
+    min-width: 48px;
+  }
+  .user-sub-cell {
+    max-width: 155px;
+  }
+  .user-name-btn,
+  .user-note-line {
+    max-width: 145px;
+  }
+}
+
+@media (max-width: 1320px) {
+  .users-toolbar {
+    flex-wrap: wrap;
+  }
+  .users-toolbar-filters {
+    flex-wrap: wrap;
+  }
+  .users-search-wrap {
+    flex: 1 1 180px;
+    min-width: 140px;
+  }
+  .users-filter-select {
+    min-width: 112px;
+    flex: 0 1 auto;
   }
 }
 

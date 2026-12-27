@@ -215,3 +215,148 @@ func TestAdminAPINotifySettingsMaskedSecretsAndLiveReload(t *testing.T) {
 		t.Fatalf("missing admin_notify_settings_update audit log: %+v", logs)
 	}
 }
+
+type mockBotController struct {
+	mu           sync.Mutex
+	reconfigured []notify.RuntimeConfig
+	status       notify.BotStatus
+}
+
+func (m *mockBotController) Reconfigure(cfg notify.RuntimeConfig) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.reconfigured = append(m.reconfigured, cfg)
+}
+
+func (m *mockBotController) Status() notify.BotStatus {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.status
+}
+
+func (m *mockBotController) SendAutoBackup(context.Context, string, string, int64) error {
+	return nil
+}
+
+func TestAdminAPINotifyAdminChatIDAndBotFields(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	tmp := t.TempDir()
+	st, err := store.Open(ctx, filepath.Join(tmp, "notify-bot-api.db"))
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	defer func() { _ = st.Close() }()
+
+	initCfg := notify.DefaultRuntimeConfig()
+	disp := notify.New(notify.Options{Config: &initCfg})
+	defer func() {
+		cctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		_ = disp.Close(cctx)
+	}()
+
+	pollAt := time.Date(2026, 12, 27, 15, 4, 5, 0, time.UTC)
+	bot := &mockBotController{
+		status: notify.BotStatus{
+			State:       notify.BotStateActive,
+			BotUsername: "vex_ops_bot",
+			LastPollAt:  &pollAt,
+		},
+	}
+
+	srv, err := New(Options{
+		Store:     st,
+		Notifier:  disp,
+		Bot:       bot,
+		BackupDir: filepath.Join(tmp, "backups"),
+	})
+	if err != nil {
+		t.Fatalf("adminapi.New: %v", err)
+	}
+
+	// 1. Reject invalid / negative admin_chat_id and bot toggles without positive admin_chat_id.
+	badPayloads := []string{
+		`{"telegram_bot_token":"123:TOK","admin_chat_id":-100123456}`,
+		`{"telegram_bot_token":"123:TOK","admin_chat_id":"-100123456"}`,
+		`{"telegram_bot_token":"123:TOK","admin_chat_id":"not-a-number"}`,
+		`{"telegram_bot_token":"123:TOK","admin_chat_id":12.5}`,
+		`{"telegram_bot_token":"123:TOK","admin_chat_id":true}`,
+		`{"telegram_bot_token":"123:TOK","telegram_chat_id":"-100999","bot_enabled":true}`,
+		`{"telegram_bot_token":"123:TOK","telegram_chat_id":"-100999","auto_backup_telegram":true}`,
+	}
+	for _, body := range badPayloads {
+		rec := httptest.NewRecorder()
+		srv.CoreHandler().ServeHTTP(rec, httptest.NewRequest(http.MethodPut, "/v1/settings/notifications", bytes.NewReader([]byte(body))))
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("PUT %s = %d %s, want 400", body, rec.Code, rec.Body.String())
+		}
+	}
+
+	// 2. Accept positive string admin_chat_id + bot toggles with alerts disabled.
+	putRec := httptest.NewRecorder()
+	srv.CoreHandler().ServeHTTP(putRec, httptest.NewRequest(http.MethodPut, "/v1/settings/notifications",
+		bytes.NewReader([]byte(`{"enabled":false,"telegram_bot_token":"123456:BOT_SECRET_XYZ","admin_chat_id":"987654321","bot_enabled":true,"auto_backup_telegram":true}`))))
+	if putRec.Code != http.StatusOK {
+		t.Fatalf("PUT valid admin_chat_id = %d %s", putRec.Code, putRec.Body.String())
+	}
+	if strings.Contains(putRec.Body.String(), "BOT_SECRET_XYZ") {
+		t.Fatalf("PUT leaked bot token: %s", putRec.Body.String())
+	}
+	var out notifySettingsResponse
+	if err := json.Unmarshal(putRec.Body.Bytes(), &out); err != nil {
+		t.Fatalf("unmarshal PUT: %v", err)
+	}
+	if out.AdminChatID != 987654321 || out.EffectiveAlertChatID != "987654321" || !out.BotEnabled || !out.AutoBackupTelegram {
+		t.Fatalf("unexpected PUT response: %+v", out)
+	}
+	if out.BotStatus.State != notify.BotStateActive || out.BotStatus.BotUsername != "vex_ops_bot" {
+		t.Fatalf("unexpected bot_status: %+v", out.BotStatus)
+	}
+
+	bot.mu.Lock()
+	reconfCount := len(bot.reconfigured)
+	bot.mu.Unlock()
+	if reconfCount != 1 {
+		t.Fatalf("expected Bot.Reconfigure called once, got %d", reconfCount)
+	}
+
+	// 3. Partial PUT omitting admin_chat_id and token preserves both; setting alert override updates EffectiveAlertChatID.
+	patchRec := httptest.NewRecorder()
+	srv.CoreHandler().ServeHTTP(patchRec, httptest.NewRequest(http.MethodPut, "/v1/settings/notifications",
+		bytes.NewReader([]byte(`{"telegram_chat_id":"-100888777"}`))))
+	if patchRec.Code != http.StatusOK {
+		t.Fatalf("partial PUT override = %d %s", patchRec.Code, patchRec.Body.String())
+	}
+	var out2 notifySettingsResponse
+	_ = json.Unmarshal(patchRec.Body.Bytes(), &out2)
+	if out2.AdminChatID != 987654321 || out2.TelegramChatID != "-100888777" || out2.EffectiveAlertChatID != "-100888777" || !out2.BotEnabled {
+		t.Fatalf("partial PUT failed to preserve admin_chat_id or apply override: %+v", out2)
+	}
+
+	// 4. GET reflects persisted settings and live bot status.
+	getRec := httptest.NewRecorder()
+	srv.CoreHandler().ServeHTTP(getRec, httptest.NewRequest(http.MethodGet, "/v1/settings/notifications", nil))
+	if getRec.Code != http.StatusOK {
+		t.Fatalf("GET = %d %s", getRec.Code, getRec.Body.String())
+	}
+	var got notifySettingsResponse
+	_ = json.Unmarshal(getRec.Body.Bytes(), &got)
+	if got.AdminChatID != 987654321 || got.EffectiveAlertChatID != "-100888777" || !got.AutoBackupTelegram || got.BotStatus.BotUsername != "vex_ops_bot" {
+		t.Fatalf("unexpected GET response: %+v", got)
+	}
+
+	// 5. Clearing admin_chat_id with "" and turning off bot toggles succeeds cleanly.
+	clearRec := httptest.NewRecorder()
+	srv.CoreHandler().ServeHTTP(clearRec, httptest.NewRequest(http.MethodPut, "/v1/settings/notifications",
+		bytes.NewReader([]byte(`{"admin_chat_id":"","bot_enabled":false,"auto_backup_telegram":false}`))))
+	if clearRec.Code != http.StatusOK {
+		t.Fatalf("PUT clear admin_chat_id = %d %s", clearRec.Code, clearRec.Body.String())
+	}
+	var out3 notifySettingsResponse
+	_ = json.Unmarshal(clearRec.Body.Bytes(), &out3)
+	if out3.AdminChatID != 0 || out3.EffectiveAlertChatID != "-100888777" || out3.BotEnabled || out3.AutoBackupTelegram {
+		t.Fatalf("unexpected cleared response: %+v", out3)
+	}
+}

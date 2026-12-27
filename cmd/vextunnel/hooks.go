@@ -33,13 +33,16 @@ func notifyHTTPClientFromContext(ctx context.Context) *http.Client {
 
 func seedNotifyRuntimeConfig(ctx context.Context, cfg config.NotifyConfig, st *store.Store, logger *slog.Logger) notify.RuntimeConfig {
 	base := notify.RuntimeConfig{
-		Enabled:          cfg.Enabled,
-		TelegramBotToken: cfg.TelegramBotToken,
-		TelegramChatID:   cfg.TelegramChatID,
-		TelegramAPIBase:  cfg.TelegramAPIBase,
-		WebhookURL:       cfg.WebhookURL,
-		WebhookSecret:    cfg.WebhookSecret,
-		CooldownSec:      cfg.CooldownSec,
+		Enabled:            cfg.Enabled,
+		TelegramBotToken:   cfg.TelegramBotToken,
+		AdminChatID:        cfg.AdminChatID,
+		TelegramChatID:     cfg.TelegramChatID,
+		TelegramAPIBase:    cfg.TelegramAPIBase,
+		BotEnabled:         cfg.BotEnabled,
+		AutoBackupTelegram: cfg.AutoBackupTelegram,
+		WebhookURL:         cfg.WebhookURL,
+		WebhookSecret:      cfg.WebhookSecret,
+		CooldownSec:        cfg.CooldownSec,
 		Events: notify.EventsConfig{
 			DaemonLifecycle: cfg.Events.DaemonLifecycle,
 			BruteForceBan:   cfg.Events.BruteForceBan,
