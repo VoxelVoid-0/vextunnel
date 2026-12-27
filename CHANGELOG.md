@@ -4,6 +4,89 @@ All notable changes to VexTunnel are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.6.0] - 2026-12-27
+
+### Added & Fixed
+
+- **WebSocket Mid-Frame `ReadDeadline` Resumable State Machine (`internal/ingress/wsframe.go`, `internal/router`):**
+  - Replaced ephemeral stack-buffer `io.ReadFull` frame parsing in `WSConn` with an inline resumable `wsReadState` state machine preserving partial header, extended length, mask key, and payload progress across `os.ErrDeadlineExceeded` retries when downlink activity keeps a relay alive, eliminating mid-frame stream desync on `vless_ws` and `ssh_ws` while latching fatal protocol errors closed.
+- **Web Backup Manager, Auto-Backup Scheduler & Validated Stage-and-Restart Restore (`internal/store`, `internal/accounting`, `internal/adminapi`, `internal/webadmin`, `cmd/vextunnel`):**
+  - Added Backup Manager REST endpoints (`GET /v1/backups`, `GET /v1/backups/{name}/download`, `DELETE /v1/backups/{name}`, `PUT /v1/backups/schedule`, `POST /v1/backups/restore`, `POST /v1/backups/restore/upload`) with `2m` per-transfer deadlines, `64 MiB` upload cap, and `application/octet-stream` CSRF Layer 1 allowlisting strictly for the restore upload route.
+  - Added a background auto-backup scheduler persisted in SQLite `settings` (`backup.auto_enabled`, `backup.interval_hours`, `backup.retention_count`, `backup.last_auto_at`) using prefix-isolated `auto-vextunnel-*.db` snapshots so retention pruning never deletes manual or `pre-restore-*.db` backups.
+  - Added pure-Go backup validation (`SQLite format 3\x00` header, `PRAGMA integrity_check`, required tables, schema version bounds), pre-restore `FlushNow` + `VACUUM INTO` safety snapshotting, atomic `.pending_restore` staging inside `/var/lib/vextunnel`, graceful `systemd` restart without `os/exec`, post-migration operator credential & TOTP 2FA preservation for legacy `v1`/`v2`/`v3` backups, and automatic `.rollback_restore` self-healing rollback on startup failure.
+  - Reorganized WebAdmin **Settings** into a 3-way segmented bar (`Security & Portal`, `Backups & Restore`, `Alerts & Notifications`) with backup snapshot management, `.db` upload restore, `RESTORE` confirmation modal, and post-restart reconnect polling.
+- **Migration `v4` User Plans & Atomic Bulk User Actions (`internal/store`, `internal/accounting`, `internal/adminapi`, `internal/webadmin`):**
+  - Added SQLite **Migration `v4`** creating `user_plans` and full CRUD endpoints (`/v1/plans`, `/v1/plans/{id}`) with WebAdmin `#modal-plans` management and 1-click preset auto-fill / "Save current as plan" in the user creation modal.
+  - Added atomic `POST /v1/users/bulk` (up to `200` deduplicated usernames per request) supporting `enable`, `disable`, `extend_expiry`, `reset_traffic` (serialized under `acctMgr.flushMu` via `ResetUsersQuotaBatch` to prevent flusher races), `change_group`, `kick`, and `delete`, paired with multi-select checkboxes, sticky bulk action bar, and target-pill delete confirmation in the Users tab.
+- **Live-Reload Alerts & Notifications UI + Smart Monitors (`internal/notify`, `internal/accounting`, `internal/adminapi`, `internal/webadmin`, `cmd/vextunnel`):**
+  - Unconditionally instantiated `notify.Dispatcher` with `RWMutex`-guarded live `RuntimeConfig` persisted in SQLite `settings` (`notify.config`), adding `GET/PUT /v1/settings/notifications` (masked secrets & pointer-patch updates) and rate-limited synchronous `POST /v1/notifications/test`.
+  - Added automatic Discord embed formatting alongside generic HMAC-SHA256 webhooks (`X-VexTunnel-Signature`), wired `security.SafeDialer` (`tcp4` + `Dialer.Control`) into outbound notification HTTP clients to block SSRF/metadata probing, added opt-in `kick_oldest` `device_evicted` alerts (`false` by default, `300s` per-user cooldown), restart-safe UTC Daily Digest (`notify.last_digest_day`), and Disk/RAM threshold monitors with 2-sample hysteresis and `6h` cooldown.
+
+## [2.5.5] - 2026-12-22
+
+### Fixed & Improved
+
+- **Gaming Idle Timeouts & Half-Close Uplink Grace (`internal/router`, `internal/vless`, `cmd/vextunnel`):**
+  - Raised default TCP and UDP stream idle timeouts to `300s` for long-lived gaming and interactive sessions and fixed half-close uplink grace handling in `internal/router/relay.go` to prevent premature teardown on asymmetric traffic.
+- **Unconnected Source-Filtered `CmdUDP` with ICMP Resilience (`internal/vless/udp.go`):**
+  - Switched VLESS `CmdUDP` (`cmd == 0x02`) from connected UDP sockets to unconnected `ListenUDP("udp4")` with destination source-filtering, pre-send CIDR + amplification-port validation, and transient ICMP `ECONNREFUSED` resilience so game servers and NATed peers do not abort active UDP relays.
+- **Tuned TCP KeepAlive & `TCP_USER_TIMEOUT` (`internal/ingress`, `internal/security`):**
+  - Relaxed dead-peer detection on ingress listeners, accepted TCP sockets, and outbound `SafeDialer` to **`30s`/`15s`/`4` TCP KeepAlive** (`Idle: 30s`, `Interval: 15s`, `Count: 4`) paired with **`95s` `TCP_USER_TIMEOUT`** (`95000ms` on Linux) to survive transient mobile packet loss without dropping healthy connections.
+- **`kick_oldest` Eviction IP Diagnostics (`internal/accounting`):**
+  - Recorded evicted vs incoming client IP diagnostics during `kick_oldest` device slot eviction (`internal/accounting/sessions.go`, `slots.go`).
+
+## [2.5.4] - 2026-12-20
+
+### Added & Improved
+
+- **Live Sessions Throughput & Kick UX (`internal/webadmin`, `internal/adminapi`):**
+  - Added aggregate Live Throughput summary, per-user `LIVE SPEED` columns, and improved Kick button states and tooltips in the WebAdmin Live Sessions view.
+- **CI Stability (`cmd/vextunnel`):**
+  - Widened `serve` startup test deadlines to `20s` to prevent race-detector CI flakes.
+
+## [2.5.3] - 2026-12-15
+
+### Added
+
+- **Telemetry History & Interactive SVG Charts (`internal/webadmin`):**
+  - Added an in-memory dual-ring telemetry history sampler (`GET /api/metrics/history`) covering `2m`, `15m`, `1h`, and `6h` windows and upgraded Overview traffic charts with monotone cubic SVG curves and interactive hover crosshairs.
+
+## [2.5.2] - 2026-12-15
+
+### Improved
+
+- **WebAdmin Visual Polish (`internal/webadmin`):**
+  - Refined Overview KPI `<progress>` bars, Users table action button layout, active sidebar navigation pill, and right-aligned speed chart labels.
+
+## [2.5.1] - 2026-12-15
+
+### Improved
+
+- **WebAdmin Login Ergonomics & Stealth Polish (`internal/webadmin`):**
+  - Polished login form browser autofill hints, light-theme button contrast, password visibility/input ergonomics, and zero-leak neutral favicon in `static/login.html`.
+
+## [2.5.0] - 2026-12-15
+
+### Added
+
+- **Pure-Go TOTP 2FA Engine, Migration `v3` & Hard Session Expiry (`internal/security`, `internal/store`, `internal/webadmin`):**
+  - Added pure-Go RFC 6238 TOTP generation/verification (`internal/security/totp.go`) with replay-step tracking and one-time SHA-256 recovery codes backed by SQLite **Migration `v3`** (`admin_2fa`, `admin_2fa_recovery_codes`).
+  - Added configurable hard session TTL policy (`GET /api/settings/security`, `PUT /api/settings/session-policy`), 2-step login challenge APIs (`/api/auth/login/2fa`), and 2FA enrollment/confirmation/recovery-code endpoints (`/api/settings/2fa/{setup,confirm,recovery-codes}`).
+- **2-Step Login & 2FA Settings UI (`internal/webadmin`):**
+  - Added interactive 2-step TOTP / recovery-code verification in `login.html` and QR-based 2FA enrollment, recovery code regeneration, and session TTL controls in Settings.
+- **CLI & TUI 2FA Rescue (`cmd/vextunnel/admin.go`, `internal/cli`):**
+  - Added `vextunnel admin reset-2fa` (`-yes`) and `vextunnel admin 2fa-status` CLI rescue commands plus TUI Option `16` Web Admin 2FA reset flow to disable 2FA, wipe recovery codes, and revoke active browser sessions locally.
+
+## [2.4.0] - 2026-12-14
+
+### Added & Improved
+
+- **WebAdmin Redesign Waves 1–4 (`internal/webadmin`, `internal/adminapi`, `internal/telemetry`, `internal/portal`):**
+  - **Wave 1 (Shell, Theme, Overview & Public IPv4):** Replaced top navigation with a collapsible icon rail, introduced a deep midnight / neutral graphite palette synced with the Subscription Portal, redesigned Overview into a 4-row zero-scroll bento grid, and added a zero-phone-home Linux public IPv4 resolver with `/proc/net/fib_trie` fallback (`internal/telemetry/publicip.go`, `hostmeta.go`).
+  - **Wave 2 (Users & Subscriber Info):** Upgraded the Users tab to a high-density table with an inline Subscriber Info modal and collapsed-rail badge polish.
+  - **Wave 3 (Sessions, Logs & Audit):** Added grouped Live Sessions view, color-coded Logs & Audit console, and online-users sidebar badge.
+  - **Wave 4 (Settings & Branding Preview):** Added live Subscription Portal branding preview (preferring configured `portal_base_url`), parsed session metadata display, and Settings & Security polish.
+
 ## [2.3.1] - 2026-12-14
 
 ### Fixed & Improved

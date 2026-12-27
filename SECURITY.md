@@ -4,7 +4,7 @@
 
 | Version | Supported |
 | :--- | :--- |
-| `2.0.x` | Yes |
+| `2.x` | Yes |
 | `< 2.0` | No (legacy Python v1) |
 
 ## Reporting a Vulnerability
@@ -40,7 +40,18 @@ VexTunnel v2 is engineered with defense-in-depth across the network, runtime, an
 - **Authentication, Constant-Time Verification & Brute-Force Protection:**
   - Passwords use Argon2id (and constant-time dual verification for migrated v1 PBKDF2-SHA256 hashes), with dummy Argon2id work on unknown usernames to mitigate timing enumeration.
   - Real client IP resolution trusts `CF-Connecting-IP` only when the peer IP falls inside official Cloudflare IPv4 CIDRs.
-  - Failed authentications trigger in-memory sliding-window bans and structured `event=ssh_auth_failed` logs for `fail2ban` (`nftables-multiport`) with Cloudflare edge IPs ignored.
+  - Failed authentications trigger in-memory sliding-window bans and structured `event=(?:ssh|vless|webadmin)_auth_failed` logs for `fail2ban` (`nftables-multiport`) with Cloudflare edge IPs ignored.
+- **VLESS Protocol Guardrails (`internal/vless`, `internal/ingress`):**
+  - Constant-time UUID authentication enforces per-user `protocols`, expiry, quota hard caps, logical device limits, and `max_streams_per_user` ceilings.
+  - VLESS WebSocket uses strict RFC 6455 masking, post-close frame rejection (`NewStrictWSConn`), a `1 MiB` frame cap, and resumable mid-frame deadline state (`wsframe.go`); unconnected source-filtered `CmdUDP` (`udp4`) applies pre-send CIDR and amplification-port validation before every datagram.
+- **WebAdmin Strict-CSP, 2-Layer CSRF & TOTP 2FA (`internal/webadmin`, `internal/security`):**
+  - Binds to IPv4 loopback (`127.0.0.1:8089`, or optional TLS-only `:443` 48-bit CSPRNG secret path), starts fail-closed with zero default password, stores only `SHA-256(token)` session hashes (`HttpOnly`, `SameSite=Strict`, `Secure`) with hard session TTLs, and ships zero-CDN embedded assets under per-request CSPRNG nonce CSP (`default-src 'none'`).
+  - Protects all mutations with 2-layer CSRF (`Sec-Fetch-Site` + `Origin` + media-type enforcement + session-bound HMAC `X-Vex-CSRF`) and supports pure-Go RFC 6238 TOTP 2FA with one-time SHA-256 recovery codes and local CLI/TUI rescue (`vextunnel admin reset-2fa`).
+- **Validated Stage-and-Restart Web Restore (`internal/store`, `internal/adminapi`):**
+  - Rejects symlinks, files exceeding `64 MiB`, non-SQLite headers, `PRAGMA integrity_check` failures, missing core tables, and unsupported schema versions; requires explicit `RESTORE` confirmation and creates a `pre-restore-*.db` `VACUUM INTO` snapshot before staging.
+  - Atomically stages `.pending_restore` inside `/var/lib/vextunnel` (avoiding `PrivateTmp` and `os/exec`), preserves operator WebAdmin/2FA credentials on legacy `v1`/`v2`/`v3` restores, and automatically rolls back via `.rollback_restore` if startup validation fails.
+- **SSRF-Protected Outbound Notification Webhooks (`internal/notify`, `internal/security`):**
+  - Outbound Telegram, Discord, and generic HMAC-SHA256 webhook deliveries dial strictly over `"tcp4"` through `SafeDialer`'s `Dialer.Control` IPv4 CIDR shield, preventing operator-configured endpoints from probing loopback, RFC1918, CGNAT, link-local, or cloud metadata (`169.254.0.0/16`) addresses while masking stored secrets in API responses and redacting tokens in logs.
 - **Loopback-Only Zero-Trust Portal & Socket Admin API:**
   - The subscription portal binds strictly to IPv4 loopback (`127.0.0.1:8088`), returns `404` on `/`, validates 32-hex tokens pre-DB, enforces per-IP rate limits, and sets `X-Robots-Tag: noindex, nofollow`, `X-Content-Type-Options: nosniff`, and strict nonce-based CSP.
   - Local administration binds to `/run/vextunnel/admin.sock` (`0660`).
