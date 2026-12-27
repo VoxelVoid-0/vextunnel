@@ -73,7 +73,7 @@ Keep dependencies minimal to reduce supply-chain risk and simplify auditing.
 | :--- | :--- | :--- |
 | **Language** | Go `1.27.5+` (`CGO_ENABLED=0` for builds) | Static cross-compilation for `linux/amd64` and `linux/arm64` (Oracle ARM64). |
 | **SSH-2 Core** | `golang.org/x/crypto/ssh` | Official battle-tested SSH-2 handshake, KEX, ciphers, and channel mux. |
-| **VLESS Core** | Native Pure-Go (`internal/vless`) | Zero-dependency VLESS v0 TCP+TLS, WS+TLS (`?ed=2048`), and Connected UDP (`udp4`). |
+| **VLESS Core** | Native Pure-Go (`internal/vless`) | Zero-dependency VLESS v0 TCP+TLS, WS+TLS (`?ed=2048`), `CmdUDP (0x02)`, and UDP-only XUDP Full-Cone NAT (`CmdMux = 0x03`, `udp4`). |
 | **Database** | `modernc.org/sqlite` + stdlib `database/sql` | Pure Go SQLite (no CGO, no `sqlx`/`pgx`/ORMs). |
 | **Password Hash** | `golang.org/x/crypto/argon2` (+ `pbkdf2`) | Argon2id for new users; PBKDF2-SHA256 (200k) dual-verify for v1 migration. |
 | **WebSocket** | Custom RFC 6455 raw adapter | Required because stdlib `net/http` rejects non-standard `GET-` and split `100-continue` payloads. |
@@ -216,7 +216,7 @@ vextunnel-v2/
 * **Native Pure-Go VLESS Engine (`internal/vless`):**
   * Authenticates active users via constant-time UUID lookup (`store.GetUserByUUID`), enforcing per-user `protocols` (`vless_tcp`, `vless_ws`), expiry (including atomic `start_after_first_use` activation), quota hard cap, logical device limits, and `max_streams_per_user`.
   * Emits `event=vless_auth_failed ip=<real_ip>` to `journald` and shares `internal/security` brute-force protection.
-  * Routes TCP targets through `internal/router` (`Dialer.Control` SSRF + abuse port shield) and Connected UDP (`cmd == 0x02`) over `udp4` with pre-send `isBlockedCIDR` + amplification-port validation; wraps every stream in `CountingConn`.
+  * Routes TCP targets through `internal/router` (`Dialer.Control` SSRF + abuse port shield), `CmdUDP (0x02)` over unconnected source-filtered `udp4`, and UDP-only XUDP Full-Cone NAT (`CmdMux = 0x03` / `mux.cool` `GlobalID` per-user ref-counted NAT pool with bounded IPv4 DNS cache and `0ms` last-stream teardown) under the same `vless.udp_enabled` gate with zero schema, config, or Portal URI changes; cleanly rejects `MuxNetTCP` and pure IPv6 sub-sessions with `MuxStatusEnd | MuxOptError` while validating every `New` and mid-stream `Keep` destination against blocked CIDRs and amplification ports; wraps every stream in `CountingConn`.
 
 ### 5.2 Virtual SSH-2 Server (`internal/sshserver`)
 

@@ -4,6 +4,17 @@ All notable changes to VexTunnel are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.8.0] - 2026-12-27
+
+### Added
+
+- **Native Pure-Go VLESS XUDP Full-Cone NAT (`CmdMux = 0x03`) (`internal/vless`):**
+  - Added full `mux.cool` / XUDP (`CmdMux = 0x03`) wire framing (`protocol.go`, `xudp_proto.go`, `xudp_stream.go`) compatible with Xray-core (`v2rayNG`, `v2rayN`, `Happ`, `Streisand`) and `sing-box` (`Hiddify`, `NekoBox`, `Karing`) defaults over both VLESS-TCP+TLS and VLESS-WS+TLS (`?ed=2048`), including `SessionID` `0..65535`, `KeepAlive | OptData` padding consumption, and clean sub-session-level rejection (`MuxStatusEnd | MuxOptError`) of `MuxNetTCP` and non-IPv4 targets without disrupting sibling UDP flows. Governed by existing `vless.udp_enabled` with zero database schema, config, or Subscription Portal URI changes.
+  - Added strictly per-user, ref-counted `GlobalID` Full-Cone NAT engine (`xudp_nat.go`, `xudp_entry.go`) with Endpoint-Independent Mapping/Filtering (`udp4`), zero-`GlobalID` isolated-socket fallback, per-user LRU eviction (`128` `GlobalID`s/user, `128` sub-sessions/stream, `4,096` global VLESS UDP sockets), `15s` DNS / `90s` general idle socket GC, and synchronous `0ms` teardown of all user UDP sockets and goroutines on last-stream exit, `KickUser`, or quota hard cut.
+  - Added bounded, request-coalesced SSRF-safe IPv4 UDP DNS cache (`dns_cache.go`: `1,024` entries, `60s` positive / `5s` negative TTL, `2s` lookup timeout) delegating to `SafeDialer.LookupIPv4`.
+  - Enforced per-packet SSRF CIDR, amplification-port (`19`, `161`, `1900`, `11211`), abuse-port, and BitTorrent-port validation on both `MuxStatusNew` and mid-stream `MuxStatusKeep` destination switches plus inbound loopback/LAN peer reflection filtering.
+  - Verified end-to-end on hardened `systemd` staging (`User=vextunnel`, `RestrictAddressFamilies=AF_INET AF_UNIX`, `ProtectSystem=strict`) over both VLESS-TCP+TLS and VLESS-WS+TLS (`?ed=2048`): live UDP DNS (`1.1.1.1:53`, `8.8.8.8:53`), STUN Full-Cone NAT1 Endpoint-Independent Mapping across multiple STUN servers, `KeepAlive | OptData` + `MuxNetTCP` handling, live `New`/`Keep` SSRF & amplification blocks, and immediate zero-leak FD/socket/goroutine teardown on user kick.
+
 ## [2.7.1] - 2026-12-27
 
 ### Fixed & Improved
