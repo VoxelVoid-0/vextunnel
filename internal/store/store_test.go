@@ -237,3 +237,47 @@ func TestConcurrentAddUsageBytesNoBusy(t *testing.T) {
 		t.Fatalf("Status = %q, want active", got.Status)
 	}
 }
+
+func TestGetUserByID(t *testing.T) {
+	t.Parallel()
+
+	st, _ := openTestStore(t)
+	ctx := context.Background()
+
+	hash, err := HashPassword("byid-pass")
+	if err != nil {
+		t.Fatalf("HashPassword: %v", err)
+	}
+	longName := "user_with_very_long_name_0123456789_abcdefghijklmnopqrstuvwxyz_1"
+	created, err := st.CreateUser(ctx, User{
+		Username:     longName,
+		PasswordHash: hash,
+		Protocols:    ProtoSSH + "," + ProtoVLESSTCP,
+		MaxDevices:   3,
+		QuotaBytes:   5 << 30,
+	})
+	if err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+	if created.ID <= 0 {
+		t.Fatalf("created.ID = %d, want > 0", created.ID)
+	}
+
+	got, err := st.GetUserByID(ctx, created.ID)
+	if err != nil {
+		t.Fatalf("GetUserByID(%d): %v", created.ID, err)
+	}
+	if got.ID != created.ID || got.Username != longName || got.QuotaBytes != 5<<30 {
+		t.Fatalf("GetUserByID mismatch: got %+v, want ID=%d Username=%q", got, created.ID, longName)
+	}
+
+	if _, err := st.GetUserByID(ctx, 0); !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("GetUserByID(0) = %v, want ErrInvalidInput", err)
+	}
+	if _, err := st.GetUserByID(ctx, -5); !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("GetUserByID(-5) = %v, want ErrInvalidInput", err)
+	}
+	if _, err := st.GetUserByID(ctx, created.ID+9999); !errors.Is(err, ErrUserNotFound) {
+		t.Fatalf("GetUserByID(missing) = %v, want ErrUserNotFound", err)
+	}
+}

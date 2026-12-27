@@ -21,6 +21,7 @@ import (
 	"github.com/VoxelVoid-0/vextunnel/internal/security"
 	"github.com/VoxelVoid-0/vextunnel/internal/store"
 	"github.com/VoxelVoid-0/vextunnel/internal/telemetry"
+	"github.com/VoxelVoid-0/vextunnel/internal/tgbot"
 	"github.com/VoxelVoid-0/vextunnel/internal/vless"
 	"github.com/VoxelVoid-0/vextunnel/internal/webadmin"
 )
@@ -109,6 +110,7 @@ func newAdminAPIServer(
 	st *store.Store,
 	acctMgr *accounting.Manager,
 	notifier *notify.Dispatcher,
+	bot adminapi.BotController,
 	telCollector *telemetry.Collector,
 	logBuf *adminapi.LogBuffer,
 	requestRestart func(reason string),
@@ -140,6 +142,7 @@ func newAdminAPIServer(
 		Store:          st,
 		Accounting:     acctMgr,
 		Notifier:       notifier,
+		Bot:            bot,
 		LogBuffer:      logBuf,
 		Portal:         cfg.Portal,
 		VLESS:          cfg.VLESS,
@@ -157,6 +160,7 @@ func initAdminAndWebAdmin(
 	st *store.Store,
 	acctMgr *accounting.Manager,
 	notifier *notify.Dispatcher,
+	bot adminapi.BotController,
 	telCollector *telemetry.Collector,
 	logBuf *adminapi.LogBuffer,
 	requestRestart func(reason string),
@@ -172,7 +176,7 @@ func initAdminAndWebAdmin(
 		return nil, nil, nil, "", errors.New("admin_api requires db_path to be configured")
 	}
 
-	adminSrv, err := newAdminAPIServer(cfg, ver, st, acctMgr, notifier, telCollector, logBuf, requestRestart, logger)
+	adminSrv, err := newAdminAPIServer(cfg, ver, st, acctMgr, notifier, bot, telCollector, logBuf, requestRestart, logger)
 	if err != nil {
 		return nil, nil, nil, "", fmt.Errorf("initialize admin api: %w", err)
 	}
@@ -245,6 +249,7 @@ func shutdownDaemonServices(
 	portalSrv *portal.Server,
 	adminSrv *adminapi.Server,
 	srvWG *sync.WaitGroup,
+	tgBot *tgbot.Bot,
 	acctMgr *accounting.Manager,
 	notifyMonitor *notify.Monitor,
 	notifier *notify.Dispatcher,
@@ -274,6 +279,11 @@ func shutdownDaemonServices(
 	}
 	srvWG.Wait()
 
+	if tgBot != nil {
+		if err := tgBot.Stop(shutCtx); err != nil {
+			logger.Warn("telegram bot shutdown incomplete", "err", err)
+		}
+	}
 	if acctMgr != nil {
 		if err := acctMgr.Shutdown(shutCtx); err != nil {
 			logger.Error("failed to flush accounting on shutdown", "err", err)

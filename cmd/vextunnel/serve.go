@@ -23,6 +23,7 @@ import (
 	"github.com/VoxelVoid-0/vextunnel/internal/sshserver"
 	"github.com/VoxelVoid-0/vextunnel/internal/store"
 	"github.com/VoxelVoid-0/vextunnel/internal/telemetry"
+	"github.com/VoxelVoid-0/vextunnel/internal/tgbot"
 	"github.com/VoxelVoid-0/vextunnel/internal/udpgw"
 	"github.com/VoxelVoid-0/vextunnel/internal/webadmin"
 )
@@ -65,10 +66,12 @@ func runServeWithContext(ctx context.Context, args []string, stderr io.Writer) i
 
 	serveCtx, cancelServe := context.WithCancel(ctx)
 	defer cancelServe()
+	startedAt := time.Now().UTC()
 
 	var (
 		notifier      *notify.Dispatcher
 		notifyMonitor *notify.Monitor
+		tgBot         *tgbot.Bot
 		st            *store.Store
 		acctMgr       *accounting.Manager
 		adminSrv      *adminapi.Server
@@ -79,16 +82,8 @@ func runServeWithContext(ctx context.Context, args []string, stderr io.Writer) i
 
 	shutdownAll := func() {
 		shutdownDaemonServices(
-			cfg.AdminAPI.Enabled,
-			webAdminSrv,
-			portalSrv,
-			adminSrv,
-			&srvWG,
-			acctMgr,
-			notifyMonitor,
-			notifier,
-			st,
-			logger,
+			cfg.AdminAPI.Enabled, webAdminSrv, portalSrv, adminSrv,
+			&srvWG, tgBot, acctMgr, notifyMonitor, notifier, st, logger,
 		)
 	}
 	defer shutdownAll()
@@ -197,6 +192,7 @@ func runServeWithContext(ctx context.Context, args []string, stderr io.Writer) i
 	}
 
 	telCollector := telemetry.NewCollector()
+	tgBot = initTelegramBot(serveCtx, cfg, initialNotifyCfg, version, startedAt, st, acctMgr, telCollector, notifier, logger)
 
 	var (
 		webAdminHandler  http.Handler
@@ -207,7 +203,7 @@ func runServeWithContext(ctx context.Context, args []string, stderr io.Writer) i
 		cancelServe()
 	}
 	adminSrv, webAdminSrv, webAdminHandler, webAdminBasePath, err = initAdminAndWebAdmin(
-		serveCtx, cfg, version, st, acctMgr, notifier, telCollector, logBuf, requestRestart, logger,
+		serveCtx, cfg, version, st, acctMgr, notifier, tgBot, telCollector, logBuf, requestRestart, logger,
 	)
 	if err != nil {
 		logger.Error("failed to initialize admin services", "err", err)

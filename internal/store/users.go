@@ -233,6 +233,26 @@ func (s *Store) GetUser(ctx context.Context, username string) (*User, error) {
 	return &u, nil
 }
 
+// GetUserByID fetches a user by numeric primary key ID from the read pool.
+func (s *Store) GetUserByID(ctx context.Context, id int64) (*User, error) {
+	if s == nil {
+		return nil, fmt.Errorf("%w: nil store", ErrInvalidInput)
+	}
+	if id <= 0 {
+		return nil, fmt.Errorf("%w: id must be positive", ErrInvalidInput)
+	}
+	row := s.readDB.QueryRowContext(ctx, `SELECT `+userSelectColumns+` FROM users WHERE id = ?`, id)
+
+	u, err := scanUser(row)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, fmt.Errorf("%w: id=%d", ErrUserNotFound, id)
+		}
+		return nil, fmt.Errorf("store: get user by id %d: %w", id, err)
+	}
+	return &u, nil
+}
+
 // ListUsers returns all users ordered alphabetically by username.
 func (s *Store) ListUsers(ctx context.Context) ([]User, error) {
 	if s == nil {
