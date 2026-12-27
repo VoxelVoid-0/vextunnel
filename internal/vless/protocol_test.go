@@ -86,6 +86,52 @@ func TestReadRequestHeaderVariants(t *testing.T) {
 			t.Fatalf("unexpected ipv6-mapped header: %+v", req)
 		}
 	})
+
+	t.Run("cmd mux stops after command byte leaving pipelined mux frame intact", func(t *testing.T) {
+		t.Parallel()
+		addons := []byte{0x0a, 0x00}
+		pipelinedMux := []byte{
+			0x00, 0x14, // metaLen = 20
+			0x00, 0x01, // SessionID = 1
+			MuxStatusNew, 0x00, // Status = New, Option = 0
+			MuxNetUDP, 0x00, 0x35, // UDP :53
+			AtypIPv4, 1, 1, 1, 1, // 1.1.1.1
+			0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, // GlobalID
+		}
+		var wire bytes.Buffer
+		wire.WriteByte(Version0)
+		wire.Write(uuid[:])
+		wire.WriteByte(byte(len(addons)))
+		wire.Write(addons)
+		wire.WriteByte(CmdMux)
+		wire.Write(pipelinedMux)
+
+		r := bytes.NewReader(wire.Bytes())
+		req, err := ReadRequestHeader(r)
+		if err != nil {
+			t.Fatalf("ReadRequestHeader(CmdMux): %v", err)
+		}
+		if req.UUID != uuid || req.Command != CmdMux {
+			t.Fatalf("unexpected uuid/cmd: %+v", req)
+		}
+		if req.Port != 0 || req.AddrType != 0 || req.Host != "" || req.IP.IsValid() {
+			t.Fatalf("CmdMux must leave address fields zeroed: %+v", req)
+		}
+		if wantSize := 19 + len(addons); req.HeaderSize != wantSize {
+			t.Fatalf("HeaderSize = %d, want %d", req.HeaderSize, wantSize)
+		}
+
+		frame, err := ReadMuxFrame(r, nil)
+		if err != nil {
+			t.Fatalf("ReadMuxFrame on pipelined stream: %v", err)
+		}
+		if frame.SessionID != 1 || frame.Status != MuxStatusNew || frame.Target.Host != "1.1.1.1" || frame.Target.Port != 53 {
+			t.Fatalf("unexpected pipelined mux frame: %+v", frame)
+		}
+		if r.Len() != 0 {
+			t.Fatalf("leftover bytes = %d, want 0", r.Len())
+		}
+	})
 }
 
 func TestReadRequestHeaderRejections(t *testing.T) {
@@ -107,11 +153,30 @@ func TestReadRequestHeaderRejections(t *testing.T) {
 		}
 	})
 
-	t.Run("mux command rejected", func(t *testing.T) {
+	t.Run("unsupported command rejected preserving uuid", func(t *testing.T) {
 		t.Parallel()
-		wire := buildVLESSRequest(uuid, nil, CmdMux, 443, AtypIPv4, []byte{1, 1, 1, 1})
-		req, err := ReadRequestHeader(bytes.NewReader(wire))
-		if !errors.Is(err, ErrUnsupportedCommand) || req.UUID != uuid {
+		for _, badCmd := range []byte{0x00, 0x04, 0xff} {
+			wire := buildVLESSRequest(uuid, nil, badCmd, 443, AtypIPv4, []byte{1, 1, 1, 1})
+			req, err := ReadRequestHeader(bytes.NewReader(wire))
+			if !errors.Is(err, ErrUnsupportedCommand) || req.UUID != uuid {
+				t.Fatalf("cmd 0x%02x: err = %v, uuid match = %v", badCmd, err, req.UUID == uuid)
+			}
+		}
+	})
+
+	t.Run("cmd mux with non-empty flow addon still rejected", func(t *testing.T) {
+		t.Parallel()
+		flow := "xtls-rprx-vision"
+		addons := append([]byte{0x0a, byte(len(flow))}, flow...)
+		var wire bytes.Buffer
+		wire.WriteByte(Version0)
+		wire.Write(uuid[:])
+		wire.WriteByte(byte(len(addons)))
+		wire.Write(addons)
+		wire.WriteByte(CmdMux)
+
+		req, err := ReadRequestHeader(bytes.NewReader(wire.Bytes()))
+		if !errors.Is(err, ErrUnsupportedFlow) || req.UUID != uuid {
 			t.Fatalf("err = %v, uuid match = %v", err, req.UUID == uuid)
 		}
 	})
@@ -207,9 +272,23 @@ func FuzzReadRequestHeader(f *testing.F) {
 	f.Add(buildVLESSRequest(uuid, nil, CmdTCP, 443, AtypIPv4, []byte{1, 1, 1, 1}))
 	f.Add(buildVLESSRequest(uuid, []byte{0x0a, 0x00}, CmdUDP, 53, AtypDomain, append([]byte{7}, "one.one"...)))
 	f.Add(buildVLESSRequest(uuid, []byte{0x0a, 0x04, 'x', 't', 'l', 's'}, CmdTCP, 443, AtypIPv6, make([]byte, 16)))
+	muxSeed := append([]byte{Version0}, uuid[:]...)
+	muxSeed = append(muxSeed, 0x00, CmdMux, 0x00, 0x04, 0x00, 0x01, MuxStatusEnd, 0x00)
+	f.Add(muxSeed)
 	f.Add([]byte{0x00, 0x01})
 
-	f.Fuzz(func(_ *testing.T, data []byte) {
-		_, _ = ReadRequestHeader(bytes.NewReader(data))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		r := bytes.NewReader(data)
+		req, err := ReadRequestHeader(r)
+		if err != nil {
+			return
+		}
+		consumed := len(data) - r.Len()
+		if consumed != req.HeaderSize {
+			t.Fatalf("consumed %d bytes != HeaderSize %d", consumed, req.HeaderSize)
+		}
+		if req.Command == CmdMux && (req.Port != 0 || req.AddrType != 0 || req.Host != "" || req.IP.IsValid()) {
+			t.Fatalf("CmdMux populated address fields: %+v", req)
+		}
 	})
 }

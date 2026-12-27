@@ -18,7 +18,7 @@ const (
 	CmdTCP byte = 0x01
 	// CmdUDP requests an outbound IPv4 UDP stream.
 	CmdUDP byte = 0x02
-	// CmdMux is the XUDP/Mux command, explicitly rejected.
+	// CmdMux requests an XUDP / mux.cool multiplexed UDP stream.
 	CmdMux byte = 0x03
 
 	// AtypIPv4 encodes a 4-byte IPv4 destination address.
@@ -90,23 +90,32 @@ func ReadRequestHeader(r io.Reader) (RequestHeader, error) {
 		}
 	}
 
-	var meta [4]byte
-	if _, err := io.ReadFull(r, meta[:]); err != nil {
+	var cmdBuf [1]byte
+	if _, err := io.ReadFull(r, cmdBuf[:]); err != nil {
 		return req, err
 	}
-	req.HeaderSize += len(meta)
+	req.HeaderSize += len(cmdBuf)
 
-	req.Command = meta[0]
+	req.Command = cmdBuf[0]
+	if req.Command == CmdMux {
+		return req, nil
+	}
 	if req.Command != CmdTCP && req.Command != CmdUDP {
 		return req, fmt.Errorf("%w: 0x%02x", ErrUnsupportedCommand, req.Command)
 	}
 
-	req.Port = binary.BigEndian.Uint16(meta[1:3])
+	var addrHdr [3]byte
+	if _, err := io.ReadFull(r, addrHdr[:]); err != nil {
+		return req, err
+	}
+	req.HeaderSize += len(addrHdr)
+
+	req.Port = binary.BigEndian.Uint16(addrHdr[0:2])
 	if req.Port == 0 {
 		return req, fmt.Errorf("%w: port 0", ErrInvalidAddress)
 	}
 
-	req.AddrType = meta[3]
+	req.AddrType = addrHdr[2]
 	switch req.AddrType {
 	case AtypIPv4:
 		var addr [4]byte
