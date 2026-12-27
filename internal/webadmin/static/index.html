@@ -638,6 +638,10 @@
             <span>Backups &amp; Restore</span>
             <span class="tab-count mono-num" id="settings-backups-count">0</span>
           </button>
+          <button type="button" class="seg-btn settings-tab-btn" data-settings-tab="notifications" role="tab" aria-selected="false" aria-controls="panel-settings-notifications">
+            <span>Alerts &amp; Notifications</span>
+            <span class="tab-count mono-num" id="settings-notify-pill">Off</span>
+          </button>
         </div>
         <div class="logs-header-actions settings-header-actions">
           <button type="button" class="icon-btn is-icon-only btn-sm settings-refresh-btn" id="settings-refresh-btn" aria-label="Refresh settings view" title="Refresh">
@@ -967,6 +971,258 @@
           </div>
           <div id="backups-table-wrap" class="table-scroll backups-table-wrap"></div>
         </div>
+      </div>
+
+      <!-- Sub-View C: Alerts & Notifications -->
+      <div id="panel-settings-notifications" class="settings-subpanel is-hidden">
+        <form id="notify-settings-form" class="notify-settings-form" novalidate>
+          <!-- Master Status, Counters & Actions Card -->
+          <div class="card notify-status-card" id="notify-status-card">
+            <div class="notify-status-top">
+              <div class="notify-master-block">
+                <div class="notify-master-head">
+                  <h2 class="section-title">Live Alert Dispatcher</h2>
+                  <span class="pill" id="notify-status-pill">Disabled</span>
+                </div>
+                <div class="section-sub">Applies immediately without daemon restart. Stored in SQLite and protected by IPv4 SSRF filtering.</div>
+                <label class="check-item check-box-card notify-master-toggle">
+                  <input type="checkbox" id="notify-enabled">
+                  <span>Enable outbound Telegram &amp; Webhook notifications</span>
+                </label>
+              </div>
+              <div class="notify-stats-and-actions">
+                <div class="notify-stats-grid" id="notify-stats-strip" aria-label="Notification delivery counters">
+                  <div class="notify-stat-cell">
+                    <span class="notify-stat-lbl">Delivered</span>
+                    <span class="notify-stat-val mono-num is-ok" id="notify-stat-delivered">0</span>
+                  </div>
+                  <div class="notify-stat-cell">
+                    <span class="notify-stat-lbl">Failed</span>
+                    <span class="notify-stat-val mono-num is-bad" id="notify-stat-failed">0</span>
+                  </div>
+                  <div class="notify-stat-cell">
+                    <span class="notify-stat-lbl">Suppressed</span>
+                    <span class="notify-stat-val mono-num" id="notify-stat-suppressed">0</span>
+                  </div>
+                  <div class="notify-stat-cell">
+                    <span class="notify-stat-lbl">Dropped</span>
+                    <span class="notify-stat-val mono-num" id="notify-stat-dropped">0</span>
+                  </div>
+                </div>
+                <div class="notify-top-actions">
+                  <div class="notify-cooldown-inline">
+                    <label class="form-label" for="notify-cooldown-sec">Cooldown (s)</label>
+                    <input class="input mono-num notify-cooldown-input" id="notify-cooldown-sec" type="number" min="0" max="86400" value="300" required>
+                  </div>
+                  <button type="button" class="btn btn-subtle" id="notify-test-btn">Send Test Alert</button>
+                  <button type="submit" class="btn btn-primary" id="notify-save-btn">Save Alert Settings</button>
+                </div>
+              </div>
+            </div>
+            <div id="notify-test-results" class="notify-test-results is-hidden" aria-live="polite"></div>
+          </div>
+
+          <!-- Channels Row: Telegram + Discord / Generic Webhook -->
+          <div class="split-grid notify-channels-grid">
+            <div class="card settings-card" id="notify-telegram-card">
+              <div class="section-head">
+                <div>
+                  <h2 class="section-title">Telegram Bot</h2>
+                  <div class="section-sub">Deliver real-time alerts to a private operator chat or ops channel.</div>
+                </div>
+                <span class="pill" id="notify-tg-state">Not configured</span>
+              </div>
+              <div class="stack-form settings-form">
+                <div class="form-row">
+                  <div class="form-label-row">
+                    <label class="form-label" for="notify-tg-token">Bot token</label>
+                    <button type="button" class="btn btn-subtle btn-xs notify-clear-secret-btn" id="notify-tg-clear-btn" disabled>Clear</button>
+                  </div>
+                  <div class="pw-field">
+                    <input class="input pw-input mono-input" id="notify-tg-token" type="password" autocomplete="off" spellcheck="false" placeholder="123456789:AAH... (leave blank to keep stored)">
+                    <button type="button" class="pw-eye-btn" data-pw-toggle="notify-tg-token" aria-label="Show Telegram bot token" aria-pressed="false" title="Show token">
+                      <svg class="icon-eye-open" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+                      <svg class="icon-eye-off" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path><line x1="1" y1="1" x2="23" y2="23"></line></svg>
+                    </button>
+                  </div>
+                  <div class="field-hint mono-num" id="notify-tg-token-hint">Not configured</div>
+                </div>
+                <div class="form-row">
+                  <label class="form-label" for="notify-tg-chat-id">Chat ID</label>
+                  <input class="input mono-input" id="notify-tg-chat-id" type="text" autocomplete="off" spellcheck="false" placeholder="-1001234567890 or 987654321">
+                  <div class="field-hint">Both Bot Token and Chat ID must be set together to activate Telegram.</div>
+                </div>
+              </div>
+            </div>
+
+            <div class="card settings-card" id="notify-webhook-card">
+              <div class="section-head">
+                <div>
+                  <h2 class="section-title">Webhook / Discord</h2>
+                  <div class="section-sub">Auto-formats native Discord embeds or signs generic JSON with HMAC-SHA256.</div>
+                </div>
+                <span class="pill" id="notify-webhook-badge">Not configured</span>
+              </div>
+              <div class="stack-form settings-form">
+                <div class="form-row">
+                  <div class="form-label-row">
+                    <label class="form-label" for="notify-webhook-url">Webhook URL</label>
+                    <button type="button" class="btn btn-subtle btn-xs notify-clear-secret-btn" id="notify-webhook-clear-btn" disabled>Clear</button>
+                  </div>
+                  <div class="pw-field">
+                    <input class="input pw-input mono-input" id="notify-webhook-url" type="password" autocomplete="off" spellcheck="false" placeholder="discord.com/api/webhooks/... or hooks.example.com/...">
+                    <button type="button" class="pw-eye-btn" data-pw-toggle="notify-webhook-url" aria-label="Show webhook URL" aria-pressed="false" title="Show URL">
+                      <svg class="icon-eye-open" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+                      <svg class="icon-eye-off" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path><line x1="1" y1="1" x2="23" y2="23"></line></svg>
+                    </button>
+                  </div>
+                  <div class="field-hint mono-num" id="notify-webhook-url-hint">Not configured</div>
+                </div>
+                <div class="form-row">
+                  <div class="form-label-row">
+                    <label class="form-label" for="notify-webhook-secret">HMAC signing secret (generic webhooks)</label>
+                    <button type="button" class="btn btn-subtle btn-xs notify-clear-secret-btn" id="notify-webhook-secret-clear-btn" disabled>Clear</button>
+                  </div>
+                  <div class="pw-field">
+                    <input class="input pw-input mono-input" id="notify-webhook-secret" type="password" autocomplete="off" spellcheck="false" placeholder="Optional secret for X-VexTunnel-Signature header">
+                    <button type="button" class="pw-eye-btn" data-pw-toggle="notify-webhook-secret" aria-label="Show webhook secret" aria-pressed="false" title="Show secret">
+                      <svg class="icon-eye-open" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+                      <svg class="icon-eye-off" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path><line x1="1" y1="1" x2="23" y2="23"></line></svg>
+                    </button>
+                  </div>
+                  <div class="field-hint mono-num" id="notify-webhook-secret-hint">Optional · Not configured</div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Event Toggles + Smart Monitors Row -->
+          <div class="split-grid notify-monitors-grid">
+            <div class="card settings-card" id="notify-events-card">
+              <div class="section-head">
+                <div>
+                  <h2 class="section-title">Event Triggers</h2>
+                  <div class="section-sub">Choose which daemon, security, and subscriber events dispatch alerts.</div>
+                </div>
+              </div>
+              <div class="notify-event-list" id="notify-event-list">
+                <label class="notify-event-row" for="notify-ev-daemon">
+                  <span class="notify-event-copy">
+                    <span class="notify-event-name">Daemon Lifecycle</span>
+                    <span class="notify-event-desc">Startup online and graceful shutdown notices</span>
+                  </span>
+                  <input type="checkbox" class="notify-toggle-input" id="notify-ev-daemon" checked>
+                </label>
+                <label class="notify-event-row" for="notify-ev-ban">
+                  <span class="notify-event-copy">
+                    <span class="notify-event-name">Brute-Force IP Ban</span>
+                    <span class="notify-event-desc">Temporary IP bans triggered by repeated auth failures</span>
+                  </span>
+                  <input type="checkbox" class="notify-toggle-input" id="notify-ev-ban" checked>
+                </label>
+                <label class="notify-event-row" for="notify-ev-quota">
+                  <span class="notify-event-copy">
+                    <span class="notify-event-name">Quota Thresholds (80% / 90% / 100%)</span>
+                    <span class="notify-event-desc">Subscriber quota warnings and hard exhaustion cutoffs</span>
+                  </span>
+                  <input type="checkbox" class="notify-toggle-input" id="notify-ev-quota" checked>
+                </label>
+                <label class="notify-event-row" for="notify-ev-expired">
+                  <span class="notify-event-copy">
+                    <span class="notify-event-name">Subscriber Expired</span>
+                    <span class="notify-event-desc">Account validity expiration and active session disconnect</span>
+                  </span>
+                  <input type="checkbox" class="notify-toggle-input" id="notify-ev-expired" checked>
+                </label>
+                <label class="notify-event-row" for="notify-ev-backup">
+                  <span class="notify-event-copy">
+                    <span class="notify-event-name">Backup Complete</span>
+                    <span class="notify-event-desc">Manual and scheduled SQLite snapshot completion</span>
+                  </span>
+                  <input type="checkbox" class="notify-toggle-input" id="notify-ev-backup" checked>
+                </label>
+                <label class="notify-event-row" for="notify-ev-evicted">
+                  <span class="notify-event-copy">
+                    <span class="notify-event-name">Device Evicted <span class="pill notify-optin-pill">Opt-in</span></span>
+                    <span class="notify-event-desc">Session eviction under <code>kick_oldest</code> policy (per-user cooldown)</span>
+                  </span>
+                  <input type="checkbox" class="notify-toggle-input" id="notify-ev-evicted">
+                </label>
+              </div>
+            </div>
+
+            <div class="card settings-card" id="notify-monitors-card">
+              <div class="section-head">
+                <div>
+                  <h2 class="section-title">Smart Monitors</h2>
+                  <div class="section-sub">Scheduled daily summaries and sustained host resource warnings.</div>
+                </div>
+              </div>
+              <div class="stack-form settings-form">
+                <div class="notify-monitor-box">
+                  <div class="notify-monitor-head">
+                    <label class="check-item" for="notify-digest-enabled">
+                      <input type="checkbox" id="notify-digest-enabled">
+                      <span class="notify-event-name">Daily Digest Summary</span>
+                    </label>
+                    <span class="pill mono-num" id="notify-digest-badge">Off</span>
+                  </div>
+                  <div class="notify-monitor-controls">
+                    <label class="form-label" for="notify-digest-hour">Send hour (UTC)</label>
+                    <select class="input mono-num notify-hour-select" id="notify-digest-hour">
+                      <option value="0">00:00 UTC</option>
+                      <option value="1">01:00 UTC</option>
+                      <option value="2">02:00 UTC</option>
+                      <option value="3">03:00 UTC</option>
+                      <option value="4">04:00 UTC</option>
+                      <option value="5">05:00 UTC</option>
+                      <option value="6">06:00 UTC</option>
+                      <option value="7">07:00 UTC</option>
+                      <option value="8">08:00 UTC</option>
+                      <option value="9">09:00 UTC</option>
+                      <option value="10">10:00 UTC</option>
+                      <option value="11">11:00 UTC</option>
+                      <option value="12">12:00 UTC</option>
+                      <option value="13">13:00 UTC</option>
+                      <option value="14">14:00 UTC</option>
+                      <option value="15">15:00 UTC</option>
+                      <option value="16">16:00 UTC</option>
+                      <option value="17">17:00 UTC</option>
+                      <option value="18">18:00 UTC</option>
+                      <option value="19">19:00 UTC</option>
+                      <option value="20">20:00 UTC</option>
+                      <option value="21">21:00 UTC</option>
+                      <option value="22">22:00 UTC</option>
+                      <option value="23">23:00 UTC</option>
+                    </select>
+                  </div>
+                  <div class="field-hint">Summarizes 24h traffic, user health counts, live sessions, and host CPU/RAM/Disk once per UTC day.</div>
+                </div>
+
+                <div class="notify-monitor-box">
+                  <div class="notify-monitor-head">
+                    <label class="check-item" for="notify-resource-enabled">
+                      <input type="checkbox" id="notify-resource-enabled">
+                      <span class="notify-event-name">High Disk / RAM Alerts</span>
+                    </label>
+                    <span class="pill mono-num" id="notify-resource-badge">Off</span>
+                  </div>
+                  <div class="two-col">
+                    <div class="form-row">
+                      <label class="form-label" for="notify-disk-pct">Disk threshold (%)</label>
+                      <input class="input mono-num" id="notify-disk-pct" type="number" min="50" max="99" value="85" required>
+                    </div>
+                    <div class="form-row">
+                      <label class="form-label" for="notify-ram-pct">RAM threshold (%)</label>
+                      <input class="input mono-num" id="notify-ram-pct" type="number" min="50" max="99" value="90" required>
+                    </div>
+                  </div>
+                  <div class="field-hint">Checked every 60s · Requires 2 consecutive samples above threshold · Dedicated 6h cooldown per metric.</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </form>
       </div>
     </section>
   </main>

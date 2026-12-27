@@ -71,7 +71,7 @@ func TestRunServeWithPhase4ComponentsEnabled(t *testing.T) {
 		t.Fatalf("write config: %v", err)
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(withNotifyHTTPClient(context.Background(), whSrv.Client()))
 	defer cancel()
 
 	var stdout, stderr syncBuffer

@@ -72,6 +72,12 @@
     uploadFile: null,
     restoreTarget: null,
     restoreReconnectTimer: null,
+    notify: null,
+    notifyDirty: {
+      clearTgToken: false,
+      clearWebhookURL: false,
+      clearWebhookSecret: false
+    },
     security: {
       sessionTTLHours: 12,
       selectedTTLHours: 12,
@@ -117,7 +123,7 @@
       state.sessionsView = savedSessView;
     }
     var savedSettingsTab = localStorage.getItem('vex_settings_tab');
-    if (savedSettingsTab === 'security' || savedSettingsTab === 'backups') {
+    if (savedSettingsTab === 'security' || savedSettingsTab === 'backups' || savedSettingsTab === 'notifications') {
       state.settingsTab = savedSettingsTab;
     }
   } catch (e) {}
@@ -373,6 +379,7 @@
       loadPortalBranding();
       loadAdminSessions();
       loadBackups();
+      loadNotifySettings();
     }
   }
 
@@ -4524,7 +4531,9 @@
   var VALID_BACKUP_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\.db$/;
 
   function syncSettingsSubTabUI() {
-    var active = state.settingsTab === 'backups' ? 'backups' : 'security';
+    var active = (state.settingsTab === 'backups' || state.settingsTab === 'notifications')
+      ? state.settingsTab
+      : 'security';
     state.settingsTab = active;
     var btns = document.querySelectorAll('[data-settings-tab]');
     for (var i = 0; i < btns.length; i++) {
@@ -4534,16 +4543,20 @@
     }
     var secPanel = byId('panel-settings-security');
     var bkpPanel = byId('panel-settings-backups');
+    var ntfPanel = byId('panel-settings-notifications');
     if (secPanel) secPanel.classList.toggle('is-hidden', active !== 'security');
     if (bkpPanel) bkpPanel.classList.toggle('is-hidden', active !== 'backups');
+    if (ntfPanel) ntfPanel.classList.toggle('is-hidden', active !== 'notifications');
   }
 
   function switchSettingsTab(tab) {
-    state.settingsTab = tab === 'backups' ? 'backups' : 'security';
+    state.settingsTab = (tab === 'backups' || tab === 'notifications') ? tab : 'security';
     try { localStorage.setItem('vex_settings_tab', state.settingsTab); } catch (e) {}
     syncSettingsSubTabUI();
     if (state.settingsTab === 'backups') {
       loadBackups();
+    } else if (state.settingsTab === 'notifications') {
+      loadNotifySettings();
     } else {
       loadSecuritySettings();
       loadPortalBranding();
@@ -4560,9 +4573,14 @@
     if (btn) btn.setAttribute('aria-busy', 'true');
 
     var startedAt = Date.now();
-    var p = state.settingsTab === 'backups'
-      ? loadBackups()
-      : Promise.all([loadSecuritySettings(), loadPortalBranding(), loadAdminSessions(), loadBackups()]);
+    var p;
+    if (state.settingsTab === 'backups') {
+      p = loadBackups();
+    } else if (state.settingsTab === 'notifications') {
+      p = loadNotifySettings();
+    } else {
+      p = Promise.all([loadSecuritySettings(), loadPortalBranding(), loadAdminSessions(), loadBackups(), loadNotifySettings()]);
+    }
     var finish = function () {
       var elapsed = Date.now() - startedAt;
       var wait = Math.max(0, 450 - elapsed);
@@ -6017,6 +6035,390 @@
     var restoreConfirmForm = byId('restore-confirm-form');
     if (restoreConfirmForm) {
       restoreConfirmForm.addEventListener('submit', submitRestoreConfirm);
+    }
+
+    bindNotifyEvents();
+  }
+
+  /* 5C. ALERTS & NOTIFICATIONS SUB-TAB (v2.6.0) */
+  var NOTIFY_HTTP_URL_RE = /^https?:\/\/[^/\s]+/i;
+  var NOTIFY_DISCORD_URL_RE = /^https?:\/\/(?:(?:ptb|canary)\.)?discord(?:app)?\.com\/api\/(?:v\d+\/)?webhooks\/[^/\s]+/i;
+
+  function detectClientWebhookKind(raw) {
+    var trimmed = String(raw || '').trim();
+    if (!trimmed) return 'none';
+    if (NOTIFY_DISCORD_URL_RE.test(trimmed)) return 'discord';
+    return 'generic';
+  }
+
+  function renderNotifyStats(stats) {
+    var s = stats || {};
+    setText('notify-stat-delivered', String(Number(s.delivered) || 0));
+    setText('notify-stat-failed', String(Number(s.failed) || 0));
+    setText('notify-stat-suppressed', String(Number(s.suppressed) || 0));
+    setText('notify-stat-dropped', String(Number(s.dropped) || 0));
+  }
+
+  function updateWebhookKindBadge(kind) {
+    var badge = byId('notify-webhook-badge');
+    if (!badge) return;
+    if (kind === 'discord') {
+      badge.textContent = 'Discord Embed';
+      badge.className = 'pill pill-violet';
+    } else if (kind === 'generic') {
+      badge.textContent = 'Generic JSON + HMAC';
+      badge.className = 'pill pill-accent';
+    } else {
+      badge.textContent = 'Not configured';
+      badge.className = 'pill';
+    }
+  }
+
+  function syncNotifyMonitorBadges() {
+    var digOn = Boolean(byId('notify-digest-enabled') && byId('notify-digest-enabled').checked);
+    var digHour = byId('notify-digest-hour') ? byId('notify-digest-hour').value : '0';
+    var digBadge = byId('notify-digest-badge');
+    if (digBadge) {
+      var hh = String(digHour).padStart(2, '0');
+      digBadge.textContent = digOn ? (hh + ':00 UTC') : 'Off';
+      digBadge.className = digOn ? 'pill pill-ok mono-num' : 'pill mono-num';
+    }
+    var resOn = Boolean(byId('notify-resource-enabled') && byId('notify-resource-enabled').checked);
+    var diskPct = byId('notify-disk-pct') ? byId('notify-disk-pct').value : '85';
+    var ramPct = byId('notify-ram-pct') ? byId('notify-ram-pct').value : '90';
+    var resBadge = byId('notify-resource-badge');
+    if (resBadge) {
+      resBadge.textContent = resOn ? ('Disk ' + diskPct + '% · RAM ' + ramPct + '%') : 'Off';
+      resBadge.className = resOn ? 'pill pill-ok mono-num' : 'pill mono-num';
+    }
+  }
+
+  function syncNotifyUI() {
+    var cfg = state.notify || {};
+    var enabled = Boolean(cfg.enabled);
+
+    var pill = byId('notify-status-pill');
+    if (pill) {
+      pill.textContent = enabled ? 'Active' : 'Disabled';
+      pill.className = enabled ? 'pill pill-ok' : 'pill';
+    }
+    var tabPill = byId('settings-notify-pill');
+    if (tabPill) tabPill.textContent = enabled ? 'On' : 'Off';
+
+    var enChk = byId('notify-enabled');
+    if (enChk) enChk.checked = enabled;
+
+    var cdEl = byId('notify-cooldown-sec');
+    if (cdEl) cdEl.value = String(cfg.cooldown_sec !== undefined ? cfg.cooldown_sec : 300);
+
+    var tgTokenEl = byId('notify-tg-token');
+    if (tgTokenEl) tgTokenEl.value = '';
+    var tgChatEl = byId('notify-tg-chat-id');
+    if (tgChatEl) tgChatEl.value = cfg.telegram_chat_id || '';
+    var tgSet = Boolean(cfg.telegram_bot_token_set);
+    var tgState = byId('notify-tg-state');
+    if (tgState) {
+      tgState.textContent = (tgSet && cfg.telegram_chat_id) ? 'Configured ••••' : 'Not configured';
+      tgState.className = (tgSet && cfg.telegram_chat_id) ? 'pill pill-ok' : 'pill';
+    }
+    setText('notify-tg-token-hint', tgSet
+      ? ('Configured · ' + (cfg.telegram_bot_token_masked || '••••••••') + ' (leave blank to keep)')
+      : 'Not configured');
+    var tgClear = byId('notify-tg-clear-btn');
+    if (tgClear) tgClear.disabled = !tgSet && !cfg.telegram_chat_id;
+
+    var whUrlEl = byId('notify-webhook-url');
+    if (whUrlEl) whUrlEl.value = '';
+    var whSet = Boolean(cfg.webhook_url_set);
+    updateWebhookKindBadge(whSet ? (cfg.webhook_kind || 'generic') : 'none');
+    setText('notify-webhook-url-hint', whSet
+      ? ('Configured · ' + (cfg.webhook_url_masked || '••••••••') + ' (leave blank to keep)')
+      : 'Not configured');
+    var whClear = byId('notify-webhook-clear-btn');
+    if (whClear) whClear.disabled = !whSet;
+
+    var whSecEl = byId('notify-webhook-secret');
+    if (whSecEl) whSecEl.value = '';
+    var whSecSet = Boolean(cfg.webhook_secret_set);
+    setText('notify-webhook-secret-hint', whSecSet
+      ? ('Configured · ' + (cfg.webhook_secret_masked || '••••••••') + ' (leave blank to keep)')
+      : 'Optional · Not configured');
+    var whSecClear = byId('notify-webhook-secret-clear-btn');
+    if (whSecClear) whSecClear.disabled = !whSecSet;
+
+    var evs = cfg.events || {};
+    var evMap = [
+      ['notify-ev-daemon', evs.daemon_lifecycle !== false],
+      ['notify-ev-ban', evs.brute_force_ban !== false],
+      ['notify-ev-quota', evs.quota_alerts !== false],
+      ['notify-ev-expired', evs.user_expired !== false],
+      ['notify-ev-backup', evs.backup_complete !== false],
+      ['notify-ev-evicted', Boolean(evs.device_evicted)]
+    ];
+    for (var i = 0; i < evMap.length; i++) {
+      var chk = byId(evMap[i][0]);
+      if (chk) chk.checked = evMap[i][1];
+    }
+
+    var digChk = byId('notify-digest-enabled');
+    if (digChk) digChk.checked = Boolean(cfg.daily_digest_enabled);
+    var digHour = byId('notify-digest-hour');
+    if (digHour) digHour.value = String(cfg.daily_digest_hour_utc !== undefined ? cfg.daily_digest_hour_utc : 0);
+
+    var resChk = byId('notify-resource-enabled');
+    if (resChk) resChk.checked = Boolean(cfg.resource_alert_enabled);
+    var diskEl = byId('notify-disk-pct');
+    if (diskEl) diskEl.value = String(cfg.disk_threshold_pct || 85);
+    var ramEl = byId('notify-ram-pct');
+    if (ramEl) ramEl.value = String(cfg.ram_threshold_pct || 90);
+
+    syncNotifyMonitorBadges();
+    renderNotifyStats(cfg.stats);
+
+    var testBtn = byId('notify-test-btn');
+    if (testBtn) {
+      var hasAnyChannel = (tgSet && Boolean(cfg.telegram_chat_id)) || whSet;
+      testBtn.disabled = !hasAnyChannel;
+    }
+  }
+
+  function loadNotifySettings() {
+    return apiFetch('/api/v1/settings/notifications')
+      .then(function (data) {
+        state.notify = data || {};
+        state.notifyDirty = {
+          clearTgToken: false,
+          clearWebhookURL: false,
+          clearWebhookSecret: false
+        };
+        syncNotifyUI();
+      })
+      .catch(function (err) {
+        showToast('Failed to load notification settings: ' + err.message, true);
+      });
+  }
+
+  function renderNotifyTestResults(results) {
+    var box = byId('notify-test-results');
+    if (!box) return;
+    clearNode(box);
+    if (!results || !results.length) {
+      box.classList.add('is-hidden');
+      return;
+    }
+    box.classList.remove('is-hidden');
+    for (var i = 0; i < results.length; i++) {
+      var r = results[i] || {};
+      var row = el('div', 'notify-test-row');
+      row.appendChild(el('span', 'notify-test-ch', r.channel || 'channel'));
+      row.appendChild(el('span', r.ok ? 'pill pill-ok' : 'pill pill-danger', r.ok ? 'Delivered' : 'Failed'));
+      if (r.status_code) {
+        row.appendChild(el('span', 'pill mono-num', 'HTTP ' + r.status_code));
+      }
+      if (r.error) {
+        row.appendChild(el('span', 'notify-test-err mono-num', r.error));
+      }
+      box.appendChild(row);
+    }
+  }
+
+  function submitNotifySettings(ev) {
+    ev.preventDefault();
+    var enabled = Boolean(byId('notify-enabled') && byId('notify-enabled').checked);
+    var cooldownSec = parseInt((byId('notify-cooldown-sec') || {}).value || '300', 10);
+    var digestHour = parseInt((byId('notify-digest-hour') || {}).value || '0', 10);
+    var diskPct = parseInt((byId('notify-disk-pct') || {}).value || '85', 10);
+    var ramPct = parseInt((byId('notify-ram-pct') || {}).value || '90', 10);
+
+    if (isNaN(cooldownSec) || cooldownSec < 0 || cooldownSec > 86400) {
+      showToast('Cooldown must be between 0 and 86400 seconds.', true);
+      return;
+    }
+    if (isNaN(diskPct) || diskPct < 50 || diskPct > 99) {
+      showToast('Disk threshold must be between 50% and 99%.', true);
+      return;
+    }
+    if (isNaN(ramPct) || ramPct < 50 || ramPct > 99) {
+      showToast('RAM threshold must be between 50% and 99%.', true);
+      return;
+    }
+
+    var tgTokenRaw = (byId('notify-tg-token') ? byId('notify-tg-token').value : '').trim();
+    var tgChatRaw = (byId('notify-tg-chat-id') ? byId('notify-tg-chat-id').value : '').trim();
+    var whUrlRaw = (byId('notify-webhook-url') ? byId('notify-webhook-url').value : '').trim();
+    var whSecRaw = (byId('notify-webhook-secret') ? byId('notify-webhook-secret').value : '').trim();
+
+    if (whUrlRaw && !NOTIFY_HTTP_URL_RE.test(whUrlRaw)) {
+      showToast('Webhook URL must start with http or https and include a host.', true);
+      return;
+    }
+
+    var payload = {
+      enabled: enabled,
+      telegram_chat_id: state.notifyDirty.clearTgToken ? '' : tgChatRaw,
+      cooldown_sec: cooldownSec,
+      events: {
+        daemon_lifecycle: Boolean(byId('notify-ev-daemon') && byId('notify-ev-daemon').checked),
+        brute_force_ban: Boolean(byId('notify-ev-ban') && byId('notify-ev-ban').checked),
+        quota_alerts: Boolean(byId('notify-ev-quota') && byId('notify-ev-quota').checked),
+        user_expired: Boolean(byId('notify-ev-expired') && byId('notify-ev-expired').checked),
+        backup_complete: Boolean(byId('notify-ev-backup') && byId('notify-ev-backup').checked),
+        device_evicted: Boolean(byId('notify-ev-evicted') && byId('notify-ev-evicted').checked)
+      },
+      daily_digest_enabled: Boolean(byId('notify-digest-enabled') && byId('notify-digest-enabled').checked),
+      daily_digest_hour_utc: isNaN(digestHour) ? 0 : digestHour,
+      resource_alert_enabled: Boolean(byId('notify-resource-enabled') && byId('notify-resource-enabled').checked),
+      disk_threshold_pct: diskPct,
+      ram_threshold_pct: ramPct
+    };
+
+    if (tgTokenRaw) {
+      payload.telegram_bot_token = tgTokenRaw;
+    } else if (state.notifyDirty.clearTgToken) {
+      payload.telegram_bot_token = '';
+    }
+
+    if (whUrlRaw) {
+      payload.webhook_url = whUrlRaw;
+    } else if (state.notifyDirty.clearWebhookURL) {
+      payload.webhook_url = '';
+    }
+
+    if (whSecRaw) {
+      payload.webhook_secret = whSecRaw;
+    } else if (state.notifyDirty.clearWebhookSecret) {
+      payload.webhook_secret = '';
+    }
+
+    var saveBtn = byId('notify-save-btn');
+    if (saveBtn) saveBtn.disabled = true;
+
+    apiFetch('/api/v1/settings/notifications', {
+      method: 'PUT',
+      body: payload
+    })
+      .then(function (data) {
+        state.notify = data || {};
+        state.notifyDirty = {
+          clearTgToken: false,
+          clearWebhookURL: false,
+          clearWebhookSecret: false
+        };
+        resetPasswordEyeToggles();
+        syncNotifyUI();
+        showToast('Alert & notification settings saved', false);
+      })
+      .catch(function (err) {
+        showToast(err.message || 'Failed to save notification settings', true);
+      })
+      .finally(function () {
+        if (saveBtn) saveBtn.disabled = false;
+      });
+  }
+
+  function triggerSendTestAlert() {
+    var btn = byId('notify-test-btn');
+    if (!btn || btn.disabled) return;
+    btn.disabled = true;
+    var origText = btn.textContent;
+    btn.textContent = 'Sending…';
+
+    apiFetch('/api/v1/notifications/test', { method: 'POST', body: {} })
+      .then(function (data) {
+        var results = (data && data.results) ? data.results : [];
+        renderNotifyTestResults(results);
+        if (data && data.stats) {
+          if (state.notify) state.notify.stats = data.stats;
+          renderNotifyStats(data.stats);
+        }
+        if (data && data.ok) {
+          showToast('Test alert delivered successfully', false);
+        } else {
+          showToast('One or more test alert channels failed', true);
+        }
+      })
+      .catch(function (err) {
+        showToast(err.message || 'Test alert failed', true);
+      })
+      .finally(function () {
+        btn.textContent = origText;
+        var cfg = state.notify || {};
+        var hasAnyChannel = (Boolean(cfg.telegram_bot_token_set) && Boolean(cfg.telegram_chat_id)) || Boolean(cfg.webhook_url_set);
+        btn.disabled = !hasAnyChannel;
+      });
+  }
+
+  function bindNotifyEvents() {
+    var form = byId('notify-settings-form');
+    if (form) form.addEventListener('submit', submitNotifySettings);
+
+    var testBtn = byId('notify-test-btn');
+    if (testBtn) testBtn.addEventListener('click', triggerSendTestAlert);
+
+    var tgTokenEl = byId('notify-tg-token');
+    if (tgTokenEl) {
+      tgTokenEl.addEventListener('input', function () {
+        if (this.value.trim()) state.notifyDirty.clearTgToken = false;
+      });
+    }
+    var tgClearBtn = byId('notify-tg-clear-btn');
+    if (tgClearBtn) {
+      tgClearBtn.addEventListener('click', function () {
+        state.notifyDirty.clearTgToken = true;
+        if (tgTokenEl) tgTokenEl.value = '';
+        var chatEl = byId('notify-tg-chat-id');
+        if (chatEl) chatEl.value = '';
+        setText('notify-tg-token-hint', 'Telegram credentials will be cleared on save');
+      });
+    }
+
+    var whUrlEl = byId('notify-webhook-url');
+    if (whUrlEl) {
+      whUrlEl.addEventListener('input', function () {
+        var val = this.value.trim();
+        if (val) {
+          state.notifyDirty.clearWebhookURL = false;
+          updateWebhookKindBadge(detectClientWebhookKind(val));
+        } else if (state.notifyDirty.clearWebhookURL) {
+          updateWebhookKindBadge('none');
+        } else {
+          var cfg = state.notify || {};
+          updateWebhookKindBadge(cfg.webhook_url_set ? (cfg.webhook_kind || 'generic') : 'none');
+        }
+      });
+    }
+    var whClearBtn = byId('notify-webhook-clear-btn');
+    if (whClearBtn) {
+      whClearBtn.addEventListener('click', function () {
+        state.notifyDirty.clearWebhookURL = true;
+        if (whUrlEl) whUrlEl.value = '';
+        updateWebhookKindBadge('none');
+        setText('notify-webhook-url-hint', 'Webhook URL will be cleared on save');
+      });
+    }
+
+    var whSecEl = byId('notify-webhook-secret');
+    if (whSecEl) {
+      whSecEl.addEventListener('input', function () {
+        if (this.value.trim()) state.notifyDirty.clearWebhookSecret = false;
+      });
+    }
+    var whSecClearBtn = byId('notify-webhook-secret-clear-btn');
+    if (whSecClearBtn) {
+      whSecClearBtn.addEventListener('click', function () {
+        state.notifyDirty.clearWebhookSecret = true;
+        if (whSecEl) whSecEl.value = '';
+        setText('notify-webhook-secret-hint', 'Webhook secret will be cleared on save');
+      });
+    }
+
+    var monitorInputs = ['notify-digest-enabled', 'notify-digest-hour', 'notify-resource-enabled', 'notify-disk-pct', 'notify-ram-pct'];
+    for (var i = 0; i < monitorInputs.length; i++) {
+      var node = byId(monitorInputs[i]);
+      if (node) {
+        node.addEventListener('change', syncNotifyMonitorBadges);
+        node.addEventListener('input', syncNotifyMonitorBadges);
+      }
     }
   }
 

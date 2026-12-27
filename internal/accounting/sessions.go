@@ -48,6 +48,7 @@ type Options struct {
 	OnQuotaExceeded     func(username string)
 	OnUserExpired       func(username string)
 	OnQuotaThreshold    func(username string, pct int, usedBytes, quotaBytes int64)
+	OnSessionEvicted    func(username, oldIP, newIP string, count int)
 }
 
 // ManagerConfig is an alias for Options supporting Wave 1+ callers.
@@ -108,6 +109,7 @@ type Manager struct {
 	onQuotaExceeded     func(username string)
 	onUserExpired       func(username string)
 	onQuotaThreshold    func(username string, pct int, usedBytes, quotaBytes int64)
+	onSessionEvicted    func(username, oldIP, newIP string, count int)
 
 	flushMu      sync.Mutex // lock ordering invariant: always acquire flushMu before mu
 	mu           sync.Mutex
@@ -166,6 +168,7 @@ func NewManager(opts Options) *Manager {
 		onQuotaExceeded:     opts.OnQuotaExceeded,
 		onUserExpired:       opts.OnUserExpired,
 		onQuotaThreshold:    opts.OnQuotaThreshold,
+		onSessionEvicted:    opts.OnSessionEvicted,
 		users:               make(map[string]*UserState),
 		sessions:            make(map[string][]*Session),
 	}
@@ -245,15 +248,22 @@ func (m *Manager) registerSession(user *store.User, addr netip.Addr, proto Sessi
 	for _, old := range evicted {
 		old.close()
 	}
-	if len(evicted) > 0 && m.logger != nil {
-		m.logger.Warn("evicted oldest device session",
-			"event", "session_evicted",
-			"policy", string(policy),
-			"username", user.Username,
-			"old_ip", formatEvictedIPs(evicted),
-			"new_ip", formatClientIP(addr),
-			"evicted_count", len(evicted),
-		)
+	if len(evicted) > 0 {
+		oldIP := formatEvictedIPs(evicted)
+		newIP := formatClientIP(addr)
+		if m.logger != nil {
+			m.logger.Warn("evicted oldest device session",
+				"event", "session_evicted",
+				"policy", string(policy),
+				"username", user.Username,
+				"old_ip", oldIP,
+				"new_ip", newIP,
+				"evicted_count", len(evicted),
+			)
+		}
+		if m.onSessionEvicted != nil {
+			m.onSessionEvicted(user.Username, oldIP, newIP, len(evicted))
+		}
 	}
 	return sess, nil
 }

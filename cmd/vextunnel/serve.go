@@ -22,6 +22,7 @@ import (
 	"github.com/VoxelVoid-0/vextunnel/internal/security"
 	"github.com/VoxelVoid-0/vextunnel/internal/sshserver"
 	"github.com/VoxelVoid-0/vextunnel/internal/store"
+	"github.com/VoxelVoid-0/vextunnel/internal/telemetry"
 	"github.com/VoxelVoid-0/vextunnel/internal/udpgw"
 	"github.com/VoxelVoid-0/vextunnel/internal/webadmin"
 )
@@ -66,13 +67,14 @@ func runServeWithContext(ctx context.Context, args []string, stderr io.Writer) i
 	defer cancelServe()
 
 	var (
-		notifier    *notify.Dispatcher
-		st          *store.Store
-		acctMgr     *accounting.Manager
-		adminSrv    *adminapi.Server
-		webAdminSrv *webadmin.Server
-		portalSrv   *portal.Server
-		srvWG       sync.WaitGroup
+		notifier      *notify.Dispatcher
+		notifyMonitor *notify.Monitor
+		st            *store.Store
+		acctMgr       *accounting.Manager
+		adminSrv      *adminapi.Server
+		webAdminSrv   *webadmin.Server
+		portalSrv     *portal.Server
+		srvWG         sync.WaitGroup
 	)
 
 	shutdownAll := func() {
@@ -83,6 +85,7 @@ func runServeWithContext(ctx context.Context, args []string, stderr io.Writer) i
 			adminSrv,
 			&srvWG,
 			acctMgr,
+			notifyMonitor,
 			notifier,
 			st,
 			logger,
@@ -90,28 +93,28 @@ func runServeWithContext(ctx context.Context, args []string, stderr io.Writer) i
 	}
 	defer shutdownAll()
 
-	if cfg.Notify.Enabled {
-		notifier = notify.New(notify.Options{
-			TelegramBotToken: cfg.Notify.TelegramBotToken,
-			TelegramChatID:   cfg.Notify.TelegramChatID,
-			TelegramAPIBase:  cfg.Notify.TelegramAPIBase,
-			WebhookURL:       cfg.Notify.WebhookURL,
-			WebhookSecret:    cfg.Notify.WebhookSecret,
-			Timeout:          time.Duration(cfg.Notify.TimeoutSec) * time.Second,
-			Cooldown:         time.Duration(cfg.Notify.CooldownSec) * time.Second,
-			QueueSize:        cfg.Notify.QueueSize,
-			Logger:           logger,
-		})
-		logger.Info("async notification dispatcher enabled")
-	}
-
-	var auth sshserver.Authenticator
 	if cfg.DBPath != "" {
 		st, _, err = store.ApplyPendingRestore(serveCtx, cfg.DBPath, cfg.WebAdmin.Enabled, logger)
 		if err != nil {
 			logger.Error("failed to open sqlite store", "db_path", cfg.DBPath, "err", err)
 			return exitFailed
 		}
+	}
+
+	initialNotifyCfg := seedNotifyRuntimeConfig(serveCtx, cfg.Notify, st, logger)
+	notifier = notify.New(notify.Options{
+		Config:     &initialNotifyCfg,
+		Timeout:    time.Duration(cfg.Notify.TimeoutSec) * time.Second,
+		QueueSize:  cfg.Notify.QueueSize,
+		HTTPClient: notifyHTTPClientFromContext(serveCtx),
+		Logger:     logger,
+	})
+	if initialNotifyCfg.Enabled {
+		logger.Info("async notification dispatcher enabled")
+	}
+
+	var auth sshserver.Authenticator
+	if st != nil {
 		multiLoginPolicy := accounting.PolicyKickOldest
 		if cfg.MultiLoginPolicy == config.MultiLoginPolicyStrictReject {
 			multiLoginPolicy = accounting.PolicyStrictReject
@@ -122,9 +125,10 @@ func runServeWithContext(ctx context.Context, args []string, stderr io.Writer) i
 			MultiLoginPolicy:  multiLoginPolicy,
 			MaxStreamsPerUser: cfg.VLESS.MaxStreamsPerUser,
 			Logger:            logger,
-			OnQuotaExceeded:   buildQuotaExceededHook(st, notifier, cfg.Notify.Events),
-			OnUserExpired:     buildUserExpiredHook(st, notifier, cfg.Notify.Events),
-			OnQuotaThreshold:  buildQuotaThresholdHook(st, notifier, cfg.Notify.Events),
+			OnQuotaExceeded:   buildQuotaExceededHook(st, notifier),
+			OnUserExpired:     buildUserExpiredHook(st, notifier),
+			OnQuotaThreshold:  buildQuotaThresholdHook(st, notifier),
+			OnSessionEvicted:  buildSessionEvictedHook(notifier),
 		})
 		acctMgr.Start(serveCtx)
 		stopAcctShutdown := context.AfterFunc(serveCtx, acctMgr.BeginShutdown)
@@ -169,7 +173,7 @@ func runServeWithContext(ctx context.Context, args []string, stderr io.Writer) i
 		UDPGWHandler:    udpgwHandler,
 		LegacySSHCompat: cfg.LegacySSHCompat,
 		Logger:          logger,
-		OnIPBanned:      buildIPBannedHook(st, notifier, cfg.Notify.Events),
+		OnIPBanned:      buildIPBannedHook(st, notifier),
 	})
 	if err != nil {
 		logger.Error("failed to initialize ssh server", "err", err)
@@ -192,6 +196,8 @@ func runServeWithContext(ctx context.Context, args []string, stderr io.Writer) i
 		}
 	}
 
+	telCollector := telemetry.NewCollector()
+
 	var (
 		webAdminHandler  http.Handler
 		webAdminBasePath string
@@ -201,7 +207,7 @@ func runServeWithContext(ctx context.Context, args []string, stderr io.Writer) i
 		cancelServe()
 	}
 	adminSrv, webAdminSrv, webAdminHandler, webAdminBasePath, err = initAdminAndWebAdmin(
-		serveCtx, cfg, version, st, acctMgr, notifier, logBuf, requestRestart, logger,
+		serveCtx, cfg, version, st, acctMgr, notifier, telCollector, logBuf, requestRestart, logger,
 	)
 	if err != nil {
 		logger.Error("failed to initialize admin services", "err", err)
@@ -210,6 +216,19 @@ func runServeWithContext(ctx context.Context, args []string, stderr io.Writer) i
 	if adminSrv != nil {
 		adminSrv.StartBackupScheduler(serveCtx)
 	}
+
+	var activeSessionsFn func() int
+	if acctMgr != nil {
+		activeSessionsFn = func() int { return len(acctMgr.ActiveSessions()) }
+	}
+	notifyMonitor = notify.NewMonitor(notify.MonitorOptions{
+		Dispatcher:     notifier,
+		Store:          st,
+		Telemetry:      telCollector.Collect,
+		ActiveSessions: activeSessionsFn,
+		Logger:         logger,
+	})
+	notifyMonitor.Start(serveCtx)
 
 	vlessHandler, err := buildVLESSHandler(cfg, st, acctMgr, rtr, rateLimiter, notifier, logger)
 	if err != nil {
@@ -302,7 +321,7 @@ func runServeWithContext(ctx context.Context, args []string, stderr io.Writer) i
 		}()
 	}
 
-	if notifier != nil && cfg.Notify.Events.DaemonLifecycle {
+	if notifier != nil && notifier.IsEventEnabled(notify.EventDaemonStart) {
 		notifier.Notify(notify.Event{
 			Type:     notify.EventDaemonStart,
 			Severity: "info",
@@ -313,7 +332,7 @@ func runServeWithContext(ctx context.Context, args []string, stderr io.Writer) i
 	}
 
 	serveErr := ingSrv.Serve(serveCtx)
-	if notifier != nil && cfg.Notify.Events.DaemonLifecycle {
+	if notifier != nil && notifier.IsEventEnabled(notify.EventDaemonStop) {
 		notifier.Notify(notify.Event{
 			Type:     notify.EventDaemonStop,
 			Severity: "info",

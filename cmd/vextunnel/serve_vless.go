@@ -65,7 +65,7 @@ func buildVLESSHandler(
 		UDPDNSTimeout:     time.Duration(cfg.UDPGWDNSTimeoutSec) * time.Second,
 		MaxStreamsPerUser: cfg.VLESS.MaxStreamsPerUser,
 		Logger:            logger,
-		OnIPBanned:        buildIPBannedHook(st, notifier, cfg.Notify.Events),
+		OnIPBanned:        buildIPBannedHook(st, notifier),
 	})
 	if err != nil {
 		return nil, err
@@ -109,6 +109,7 @@ func newAdminAPIServer(
 	st *store.Store,
 	acctMgr *accounting.Manager,
 	notifier *notify.Dispatcher,
+	telCollector *telemetry.Collector,
 	logBuf *adminapi.LogBuffer,
 	requestRestart func(reason string),
 	logger *slog.Logger,
@@ -125,6 +126,9 @@ func newAdminAPIServer(
 		authToken = cfg.AdminAPI.AuthToken
 	}
 	_ = sockMode
+	if telCollector == nil {
+		telCollector = telemetry.NewCollector()
+	}
 	parsedMode, _ := cfg.AdminAPI.ParsedSocketMode()
 	return adminapi.New(adminapi.Options{
 		SocketPath:     sockPath,
@@ -140,7 +144,7 @@ func newAdminAPIServer(
 		Portal:         cfg.Portal,
 		VLESS:          cfg.VLESS,
 		Listeners:      cfg.Listeners,
-		Telemetry:      telemetry.NewCollector(),
+		Telemetry:      telCollector,
 		RequestRestart: requestRestart,
 		Logger:         logger,
 	})
@@ -153,6 +157,7 @@ func initAdminAndWebAdmin(
 	st *store.Store,
 	acctMgr *accounting.Manager,
 	notifier *notify.Dispatcher,
+	telCollector *telemetry.Collector,
 	logBuf *adminapi.LogBuffer,
 	requestRestart func(reason string),
 	logger *slog.Logger,
@@ -167,7 +172,7 @@ func initAdminAndWebAdmin(
 		return nil, nil, nil, "", errors.New("admin_api requires db_path to be configured")
 	}
 
-	adminSrv, err := newAdminAPIServer(cfg, ver, st, acctMgr, notifier, logBuf, requestRestart, logger)
+	adminSrv, err := newAdminAPIServer(cfg, ver, st, acctMgr, notifier, telCollector, logBuf, requestRestart, logger)
 	if err != nil {
 		return nil, nil, nil, "", fmt.Errorf("initialize admin api: %w", err)
 	}
@@ -241,6 +246,7 @@ func shutdownDaemonServices(
 	adminSrv *adminapi.Server,
 	srvWG *sync.WaitGroup,
 	acctMgr *accounting.Manager,
+	notifyMonitor *notify.Monitor,
 	notifier *notify.Dispatcher,
 	st *store.Store,
 	logger *slog.Logger,
@@ -272,6 +278,9 @@ func shutdownDaemonServices(
 		if err := acctMgr.Shutdown(shutCtx); err != nil {
 			logger.Error("failed to flush accounting on shutdown", "err", err)
 		}
+	}
+	if notifyMonitor != nil {
+		notifyMonitor.Stop()
 	}
 	if notifier != nil {
 		if err := notifier.Close(shutCtx); err != nil {

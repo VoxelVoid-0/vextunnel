@@ -97,6 +97,8 @@ type Server struct {
 	restoreInFlight bool
 	restoreStaged   bool
 
+	notifyMu sync.Mutex
+
 	schedMu     sync.Mutex
 	schedCancel context.CancelFunc
 	schedWG     sync.WaitGroup
@@ -319,6 +321,9 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /v1/backups/schedule", s.handlePutBackupSchedule)
 	mux.HandleFunc("POST /v1/backups/restore", s.handleRestoreBackup)
 	mux.HandleFunc("POST /v1/backups/restore/upload", s.handleUploadRestoreBackup)
+	mux.HandleFunc("GET /v1/settings/notifications", s.handleGetNotifySettings)
+	mux.HandleFunc("PUT /v1/settings/notifications", s.handlePutNotifySettings)
+	mux.HandleFunc("POST /v1/notifications/test", s.handleTestNotification)
 }
 
 func (s *Server) jsonHeadersMiddleware(next http.Handler) http.Handler {
