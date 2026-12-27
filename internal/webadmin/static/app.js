@@ -32,6 +32,15 @@
     usersOffset: 0,
     usersRefreshing: false,
     userFilter: { q: '', group: '', status: '', protocol: '', sort: 'newest' },
+    groupsList: [],
+    plans: [],
+    plansLoaded: false,
+    activeCreatePlanId: null,
+    editingPlanId: null,
+    confirmDeletePlanId: null,
+    selectedUsers: {},
+    bulkBusy: false,
+    bulkSubpanel: '',
     infoUsername: null,
     sessions: [],
     sessionUserSpeeds: {},
@@ -351,6 +360,7 @@
     } else if (view === 'users') {
       loadGroups();
       loadUsers();
+      loadPlans();
     } else if (view === 'sessions') {
       loadLiveSessions();
     } else if (view === 'logs') {
@@ -1268,6 +1278,7 @@
         optAll.value = '';
         sel.appendChild(optAll);
         var groups = (res && res.groups) ? res.groups : [];
+        state.groupsList = groups;
         for (var i = 0; i < groups.length; i++) {
           var g = groups[i];
           var opt = el('option', '', g.name + ' (' + g.count + ')');
@@ -1275,6 +1286,7 @@
           if (g.name === current) opt.selected = true;
           sel.appendChild(opt);
         }
+        renderBulkGroupChips();
       })
       .catch(function () {});
   }
@@ -1536,12 +1548,20 @@
 
     if (!page.length) {
       wrap.appendChild(el('div', 'empty-box', 'No subscribers match the current filter.'));
+      syncBulkBarUI();
       return;
     }
 
     var tbl = el('table', 'users-table');
     var thead = el('thead');
     var hr = el('tr');
+    var thChk = el('th', 'uchk-col');
+    var selAllChk = el('input', 'users-bulk-chk');
+    selAllChk.type = 'checkbox';
+    selAllChk.id = 'users-select-all-chk';
+    selAllChk.setAttribute('aria-label', 'Select all subscribers on this page');
+    thChk.appendChild(selAllChk);
+    hr.appendChild(thChk);
     var cols = [
       { label: 'Subscriber', cls: '' },
       { label: 'Online', cls: '' },
@@ -1561,7 +1581,21 @@
     var tbody = el('tbody');
     for (var i = 0; i < page.length; i++) {
       var u = page[i];
-      var tr = el('tr', u.locked ? 'is-locked' : '');
+      var isSel = Boolean(state.selectedUsers[u.username]);
+      var rowCls = [];
+      if (u.locked) rowCls.push('is-locked');
+      if (isSel) rowCls.push('is-selected');
+      var tr = el('tr', rowCls.join(' '));
+
+      // 0. Bulk Selection Checkbox
+      var tdChk = el('td', 'uchk-col');
+      var chk = el('input', 'users-bulk-chk');
+      chk.type = 'checkbox';
+      chk.checked = isSel;
+      chk.setAttribute('data-bulk-user', u.username);
+      chk.setAttribute('aria-label', 'Select ' + u.username);
+      tdChk.appendChild(chk);
+      tr.appendChild(tdChk);
 
       // 1. Subscriber (First on the left — clickable username + optional 1-line truncated note)
       var tdSub = el('td');
@@ -1663,12 +1697,15 @@
     }
     tbl.appendChild(tbody);
     wrap.appendChild(tbl);
+    syncSelectAllCheckbox();
+    syncBulkBarUI();
   }
 
   function loadUsers() {
     return apiFetch('/api/v1/users')
       .then(function (data) {
         state.allUsers = (data && data.users) ? data.users : [];
+        pruneSelectedUsers();
         renderUsersTable();
         if (state.infoUsername) {
           var refreshed = findUserInState(state.infoUsername);
@@ -1690,7 +1727,7 @@
     if (btn) btn.setAttribute('aria-busy', 'true');
 
     var startedAt = Date.now();
-    var p = Promise.all([loadGroups(), loadUsers()]);
+    var p = Promise.all([loadGroups(), loadUsers(), loadPlans()]);
     var finish = function () {
       var elapsed = Date.now() - startedAt;
       var wait = Math.max(0, 450 - elapsed);
@@ -1727,6 +1764,8 @@
       'modal-edit-user',
       'modal-user-qr',
       'modal-user-info',
+      'modal-plans',
+      'modal-bulk-delete',
       'modal-2fa-setup',
       'modal-2fa-regen',
       'modal-restore-confirm',
@@ -1743,6 +1782,7 @@
     state.restoreTarget = null;
     state.confirmFn = null;
     state.infoUsername = null;
+    state.confirmDeletePlanId = null;
   }
 
   function openModal(boxId) {
@@ -1803,9 +1843,729 @@
     byId('cu-max-devices').value = '2';
     byId('cu-expiry-days').value = '30';
     byId('cu-first-use').checked = true;
+    state.activeCreatePlanId = null;
+    hideCreateSavePlanBox();
+    syncCreateQuotaChips('50');
+    syncCreateDaysChips('30');
     applyCreatePreset('vless');
+    renderCreatePlanChips();
+    loadPlans();
     openModal('modal-create-user');
     byId('cu-username').focus();
+  }
+
+  /* User Plans (Presets) CRUD & Create Modal Selector */
+  function bytesToGiBString(bytes) {
+    var n = Number(bytes || 0);
+    if (!n || n <= 0) return '0';
+    var gib = n / GiB;
+    return String(Number(gib.toFixed(2)));
+  }
+
+  function syncCreateQuotaChips(valStr) {
+    var qBtns = document.querySelectorAll('[data-cu-quota]');
+    for (var i = 0; i < qBtns.length; i++) {
+      qBtns[i].classList.toggle('is-active', qBtns[i].getAttribute('data-cu-quota') === String(valStr));
+    }
+  }
+
+  function syncCreateDaysChips(valStr) {
+    var dBtns = document.querySelectorAll('[data-cu-days]');
+    for (var i = 0; i < dBtns.length; i++) {
+      dBtns[i].classList.toggle('is-active', dBtns[i].getAttribute('data-cu-days') === String(valStr));
+    }
+  }
+
+  function detectProtoPreset(protos) {
+    var set = {};
+    for (var i = 0; i < protos.length; i++) set[String(protos[i]).toLowerCase()] = true;
+    var hasSSH = Boolean(set.ssh);
+    var hasTCP = Boolean(set.vless_tcp);
+    var hasWS = Boolean(set.vless_ws);
+    if (!hasSSH && hasTCP && hasWS) return 'vless';
+    if (hasSSH && !hasTCP && !hasWS) return 'ssh';
+    if (hasSSH && hasTCP && hasWS) return 'combo';
+    return '';
+  }
+
+  function formatPlanChipMeta(p) {
+    var parts = [];
+    parts.push(p.quota_bytes > 0 ? formatBytes(p.quota_bytes) : 'Unl');
+    if (p.expiry_days > 0) {
+      parts.push(p.expiry_days + 'd' + (p.start_after_first_use ? ' 1st' : ''));
+    } else {
+      parts.push('No exp');
+    }
+    parts.push((p.max_devices || 1) + 'dvc');
+    return parts.join(' · ');
+  }
+
+  function loadPlans() {
+    return apiFetch('/api/v1/plans')
+      .then(function (res) {
+        state.plans = (res && Array.isArray(res.plans)) ? res.plans : [];
+        state.plansLoaded = true;
+        renderCreatePlanChips();
+        renderPlansModalList();
+        return state.plans;
+      })
+      .catch(function () {
+        return state.plans;
+      });
+  }
+
+  function renderCreatePlanChips() {
+    var wrap = byId('cu-plan-chips');
+    if (!wrap) return;
+    clearNode(wrap);
+    if (!state.plans.length) {
+      wrap.appendChild(el('span', 'cu-plan-empty', 'No saved plans yet. Configure fields below and click "Save current as plan".'));
+      return;
+    }
+    for (var i = 0; i < state.plans.length; i++) {
+      var p = state.plans[i];
+      var cls = 'cu-plan-chip' + (state.activeCreatePlanId === p.id ? ' is-active' : '');
+      var btn = el('button', cls);
+      btn.type = 'button';
+      btn.setAttribute('data-apply-plan', String(p.id));
+      btn.appendChild(el('span', '', p.name));
+      btn.appendChild(el('span', 'cu-plan-chip-meta mono-num', formatPlanChipMeta(p)));
+      wrap.appendChild(btn);
+    }
+  }
+
+  function findPlanById(id) {
+    var target = Number(id);
+    for (var i = 0; i < state.plans.length; i++) {
+      if (Number(state.plans[i].id) === target) return state.plans[i];
+    }
+    return null;
+  }
+
+  function applyPlanToCreateForm(planId) {
+    var p = findPlanById(planId);
+    if (!p) return;
+    state.activeCreatePlanId = p.id;
+    renderCreatePlanChips();
+
+    var protos = Array.isArray(p.protocols) && p.protocols.length ? p.protocols : ['ssh'];
+    var hasSSH = protos.indexOf('ssh') !== -1;
+    var hasTCP = protos.indexOf('vless_tcp') !== -1;
+    var hasWS = protos.indexOf('vless_ws') !== -1;
+    byId('cu-proto-ssh').checked = hasSSH;
+    byId('cu-proto-vtcp').checked = hasTCP;
+    byId('cu-proto-vws').checked = hasWS;
+
+    var detected = detectProtoPreset(protos);
+    var pBtns = document.querySelectorAll('[data-create-preset]');
+    for (var i = 0; i < pBtns.length; i++) {
+      pBtns[i].classList.toggle('is-active', pBtns[i].getAttribute('data-create-preset') === detected);
+    }
+    syncCreatePasswordVisibility();
+
+    var qStr = bytesToGiBString(p.quota_bytes);
+    byId('cu-quota-gb').value = qStr;
+    syncCreateQuotaChips(qStr);
+
+    var dStr = String(p.expiry_days || 0);
+    byId('cu-expiry-days').value = dStr;
+    syncCreateDaysChips(dStr);
+
+    byId('cu-first-use').checked = Boolean(p.start_after_first_use) && Number(p.expiry_days || 0) > 0;
+    byId('cu-max-devices').value = String(p.max_devices || 1);
+    byId('cu-group').value = p.group_name || '';
+    byId('cu-note').value = p.note || '';
+    showToast('Applied plan "' + p.name + '"', false);
+  }
+
+  function hideCreateSavePlanBox() {
+    var box = byId('cu-save-plan-box');
+    var inp = byId('cu-save-plan-name');
+    if (box) box.classList.add('is-hidden');
+    if (inp) inp.value = '';
+  }
+
+  function toggleCreateSavePlanBox() {
+    var box = byId('cu-save-plan-box');
+    var inp = byId('cu-save-plan-name');
+    if (!box) return;
+    var opening = box.classList.contains('is-hidden');
+    box.classList.toggle('is-hidden', !opening);
+    if (opening && inp) {
+      inp.value = '';
+      inp.focus();
+    }
+  }
+
+  function saveCurrentCreateFormAsPlan() {
+    var nameInp = byId('cu-save-plan-name');
+    var name = nameInp ? nameInp.value.trim() : '';
+    if (!name || name.length > 64) {
+      showToast('Enter a plan name (1–64 characters).', true);
+      if (nameInp) nameInp.focus();
+      return;
+    }
+    var protos = [];
+    if (byId('cu-proto-ssh').checked) protos.push('ssh');
+    if (byId('cu-proto-vtcp').checked) protos.push('vless_tcp');
+    if (byId('cu-proto-vws').checked) protos.push('vless_ws');
+    if (!protos.length) {
+      showToast('Select at least one protocol before saving plan.', true);
+      return;
+    }
+    var quotaGB = Math.max(0, Number(byId('cu-quota-gb').value || 0));
+    var quotaBytes = Math.round(quotaGB * GiB);
+    var maxDevices = parseInt(byId('cu-max-devices').value || '1', 10);
+    if (isNaN(maxDevices) || maxDevices < 1 || maxDevices > 100) {
+      showToast('Max devices must be between 1 and 100.', true);
+      return;
+    }
+    var days = parseInt(byId('cu-expiry-days').value || '0', 10);
+    if (isNaN(days) || days < 0 || days > 3650) {
+      showToast('Validity days must be between 0 and 3650.', true);
+      return;
+    }
+    var firstUse = Boolean(byId('cu-first-use').checked) && days > 0;
+
+    var btn = byId('cu-save-plan-confirm-btn');
+    if (btn) btn.disabled = true;
+    apiFetch('/api/v1/plans', {
+      method: 'POST',
+      body: {
+        name: name,
+        quota_bytes: quotaBytes,
+        expiry_days: days,
+        start_after_first_use: firstUse,
+        max_devices: maxDevices,
+        protocols: protos,
+        group_name: byId('cu-group').value.trim(),
+        note: byId('cu-note').value.trim()
+      }
+    })
+      .then(function (created) {
+        state.activeCreatePlanId = created.id;
+        hideCreateSavePlanBox();
+        showToast('Saved plan "' + created.name + '"', false);
+        return loadPlans();
+      })
+      .catch(function (err) {
+        showToast('Save plan failed: ' + err.message, true);
+      })
+      .finally(function () {
+        if (btn) btn.disabled = false;
+      });
+  }
+
+  function syncPlanQuotaChips(valStr) {
+    var btns = document.querySelectorAll('[data-pl-quota]');
+    for (var i = 0; i < btns.length; i++) {
+      btns[i].classList.toggle('is-active', btns[i].getAttribute('data-pl-quota') === String(valStr));
+    }
+  }
+
+  function syncPlanDaysChips(valStr) {
+    var btns = document.querySelectorAll('[data-pl-days]');
+    for (var i = 0; i < btns.length; i++) {
+      btns[i].classList.toggle('is-active', btns[i].getAttribute('data-pl-days') === String(valStr));
+    }
+  }
+
+  function applyPlanFormPreset(preset) {
+    var btns = document.querySelectorAll('[data-plan-preset]');
+    for (var i = 0; i < btns.length; i++) {
+      btns[i].classList.toggle('is-active', btns[i].getAttribute('data-plan-preset') === preset);
+    }
+    var ssh = byId('pl-proto-ssh');
+    var vtcp = byId('pl-proto-vtcp');
+    var vws = byId('pl-proto-vws');
+    if (preset === 'vless') {
+      if (ssh) ssh.checked = false;
+      if (vtcp) vtcp.checked = true;
+      if (vws) vws.checked = true;
+    } else if (preset === 'ssh') {
+      if (ssh) ssh.checked = true;
+      if (vtcp) vtcp.checked = false;
+      if (vws) vws.checked = false;
+    } else if (preset === 'combo') {
+      if (ssh) ssh.checked = true;
+      if (vtcp) vtcp.checked = true;
+      if (vws) vws.checked = true;
+    }
+  }
+
+  function resetPlanEditorForm() {
+    state.editingPlanId = null;
+    clearModalAlert('plan-form-error');
+    var form = byId('plan-editor-form');
+    if (form) form.reset();
+    byId('plan-edit-id').value = '';
+    byId('pl-name').value = '';
+    byId('pl-group').value = '';
+    byId('pl-quota-gb').value = '50';
+    byId('pl-max-devices').value = '2';
+    byId('pl-expiry-days').value = '30';
+    byId('pl-first-use').checked = true;
+    byId('pl-note').value = '';
+    applyPlanFormPreset('vless');
+    syncPlanQuotaChips('50');
+    syncPlanDaysChips('30');
+    setText('plan-form-heading', 'Create New Plan');
+    setText('plan-submit-btn', 'Create Plan');
+    var cancelBtn = byId('plan-cancel-edit-btn');
+    if (cancelBtn) cancelBtn.classList.add('is-hidden');
+    renderPlansModalList();
+  }
+
+  function startEditPlan(planId) {
+    var p = findPlanById(planId);
+    if (!p) return;
+    state.editingPlanId = p.id;
+    state.confirmDeletePlanId = null;
+    clearModalAlert('plan-form-error');
+    byId('plan-edit-id').value = String(p.id);
+    byId('pl-name').value = p.name || '';
+    byId('pl-group').value = p.group_name || '';
+
+    var protos = Array.isArray(p.protocols) && p.protocols.length ? p.protocols : ['ssh'];
+    byId('pl-proto-ssh').checked = protos.indexOf('ssh') !== -1;
+    byId('pl-proto-vtcp').checked = protos.indexOf('vless_tcp') !== -1;
+    byId('pl-proto-vws').checked = protos.indexOf('vless_ws') !== -1;
+    var detected = detectProtoPreset(protos);
+    var pBtns = document.querySelectorAll('[data-plan-preset]');
+    for (var i = 0; i < pBtns.length; i++) {
+      pBtns[i].classList.toggle('is-active', pBtns[i].getAttribute('data-plan-preset') === detected);
+    }
+
+    var qStr = bytesToGiBString(p.quota_bytes);
+    byId('pl-quota-gb').value = qStr;
+    syncPlanQuotaChips(qStr);
+
+    var dStr = String(p.expiry_days || 0);
+    byId('pl-expiry-days').value = dStr;
+    syncPlanDaysChips(dStr);
+
+    byId('pl-first-use').checked = Boolean(p.start_after_first_use) && Number(p.expiry_days || 0) > 0;
+    byId('pl-max-devices').value = String(p.max_devices || 1);
+    byId('pl-note').value = p.note || '';
+
+    setText('plan-form-heading', 'Edit Plan — ' + p.name);
+    setText('plan-submit-btn', 'Save Changes');
+    var cancelBtn = byId('plan-cancel-edit-btn');
+    if (cancelBtn) cancelBtn.classList.remove('is-hidden');
+    renderPlansModalList();
+    byId('pl-name').focus();
+  }
+
+  function openPlansModal() {
+    state.confirmDeletePlanId = null;
+    resetPlanEditorForm();
+    openModal('modal-plans');
+    loadPlans();
+  }
+
+  function renderPlansModalList() {
+    setText('plans-count-pill', state.plans.length + ' / 100');
+    var wrap = byId('plans-list-wrap');
+    if (!wrap) return;
+    clearNode(wrap);
+    if (!state.plans.length) {
+      wrap.appendChild(el('div', 'empty-box', 'No plans saved yet. Create a reusable subscriber preset on the right.'));
+      return;
+    }
+
+    for (var i = 0; i < state.plans.length; i++) {
+      var p = state.plans[i];
+      var isEditing = state.editingPlanId === p.id;
+      var card = el('div', 'plan-card' + (isEditing ? ' is-editing' : ''));
+
+      var head = el('div', 'plan-card-head');
+      var nameEl = el('span', 'plan-card-name', p.name);
+      nameEl.setAttribute('title', p.name);
+      head.appendChild(nameEl);
+
+      var actions = el('div', 'plan-card-actions');
+      if (state.confirmDeletePlanId === p.id) {
+        var cDel = el('button', 'btn btn-danger btn-sm', 'Confirm');
+        cDel.type = 'button';
+        cDel.setAttribute('data-plan-del-confirm', String(p.id));
+        actions.appendChild(cDel);
+
+        var cCancel = el('button', 'btn btn-subtle btn-sm', 'Cancel');
+        cCancel.type = 'button';
+        cCancel.setAttribute('data-plan-del-cancel', '1');
+        actions.appendChild(cCancel);
+      } else {
+        var editBtn = el('button', 'btn btn-subtle btn-sm', 'Edit');
+        editBtn.type = 'button';
+        editBtn.setAttribute('data-plan-edit', String(p.id));
+        actions.appendChild(editBtn);
+
+        var delBtn = el('button', 'btn btn-danger btn-sm', 'Delete');
+        delBtn.type = 'button';
+        delBtn.setAttribute('data-plan-del', String(p.id));
+        actions.appendChild(delBtn);
+      }
+      head.appendChild(actions);
+      card.appendChild(head);
+
+      var meta = el('div', 'plan-card-meta');
+      var protos = Array.isArray(p.protocols) && p.protocols.length ? p.protocols : ['ssh'];
+      for (var k = 0; k < protos.length; k++) {
+        meta.appendChild(el('span', protoPillClass(protos[k]), String(protos[k]).toUpperCase().replace('_', '-')));
+      }
+      meta.appendChild(el('span', 'pill pill-mono', p.quota_bytes > 0 ? formatBytes(p.quota_bytes) : 'Unlimited'));
+      if (p.expiry_days > 0) {
+        meta.appendChild(el('span', 'pill pill-mono', p.expiry_days + 'd' + (p.start_after_first_use ? ' · 1st use' : '')));
+      } else {
+        meta.appendChild(el('span', 'pill pill-mono', 'No expiry'));
+      }
+      meta.appendChild(el('span', 'pill pill-mono', (p.max_devices || 1) + ' dev'));
+      if (p.group_name) {
+        meta.appendChild(el('span', 'pill pill-accent', p.group_name));
+      }
+      card.appendChild(meta);
+
+      if (p.note) {
+        var noteEl = el('div', 'plan-card-note', p.note);
+        noteEl.setAttribute('title', p.note);
+        card.appendChild(noteEl);
+      }
+      wrap.appendChild(card);
+    }
+  }
+
+  function submitPlanEditorForm(ev) {
+    ev.preventDefault();
+    clearModalAlert('plan-form-error');
+
+    var name = byId('pl-name').value.trim();
+    if (!name || name.length > 64) {
+      showModalAlert('plan-form-error', 'Plan name must be 1–64 characters.');
+      byId('pl-name').focus();
+      return;
+    }
+    var protos = [];
+    if (byId('pl-proto-ssh').checked) protos.push('ssh');
+    if (byId('pl-proto-vtcp').checked) protos.push('vless_tcp');
+    if (byId('pl-proto-vws').checked) protos.push('vless_ws');
+    if (!protos.length) {
+      showModalAlert('plan-form-error', 'Select at least one protocol.');
+      return;
+    }
+    var quotaGB = Math.max(0, Number(byId('pl-quota-gb').value || 0));
+    var quotaBytes = Math.round(quotaGB * GiB);
+    var maxDevices = parseInt(byId('pl-max-devices').value || '0', 10);
+    if (isNaN(maxDevices) || maxDevices < 1 || maxDevices > 100) {
+      showModalAlert('plan-form-error', 'Max devices must be between 1 and 100.');
+      return;
+    }
+    var days = parseInt(byId('pl-expiry-days').value || '0', 10);
+    if (isNaN(days) || days < 0 || days > 3650) {
+      showModalAlert('plan-form-error', 'Validity days must be between 0 and 3650.');
+      return;
+    }
+    var firstUse = Boolean(byId('pl-first-use').checked);
+    if (firstUse && days <= 0) {
+      showModalAlert('plan-form-error', 'Start after first use requires validity days > 0.');
+      return;
+    }
+    var groupName = byId('pl-group').value.trim();
+    if (groupName.length > 64) {
+      showModalAlert('plan-form-error', 'Group name must be at most 64 characters.');
+      return;
+    }
+    var note = byId('pl-note').value.trim();
+    if (note.length > 200) {
+      showModalAlert('plan-form-error', 'Note must be at most 200 characters.');
+      return;
+    }
+
+    var payload = {
+      name: name,
+      quota_bytes: quotaBytes,
+      expiry_days: days,
+      start_after_first_use: firstUse,
+      max_devices: maxDevices,
+      protocols: protos,
+      group_name: groupName,
+      note: note
+    };
+
+    var editId = state.editingPlanId;
+    var url = editId ? ('/api/v1/plans/' + encodeURIComponent(String(editId))) : '/api/v1/plans';
+    var method = editId ? 'PUT' : 'POST';
+    var btn = byId('plan-submit-btn');
+    if (btn) btn.disabled = true;
+
+    apiFetch(url, { method: method, body: payload })
+      .then(function (saved) {
+        showToast((editId ? 'Updated plan "' : 'Created plan "') + saved.name + '"', false);
+        return loadPlans().then(function () {
+          resetPlanEditorForm();
+        });
+      })
+      .catch(function (err) {
+        showModalAlert('plan-form-error', err.message || 'Failed to save plan.');
+      })
+      .finally(function () {
+        if (btn) btn.disabled = false;
+      });
+  }
+
+  function deletePlanById(planId) {
+    apiFetch('/api/v1/plans/' + encodeURIComponent(String(planId)), { method: 'DELETE' })
+      .then(function (res) {
+        if (state.editingPlanId === Number(planId)) {
+          resetPlanEditorForm();
+        }
+        if (state.activeCreatePlanId === Number(planId)) {
+          state.activeCreatePlanId = null;
+        }
+        state.confirmDeletePlanId = null;
+        showToast('Deleted plan "' + (res && res.name ? res.name : '#' + planId) + '"', false);
+        return loadPlans();
+      })
+      .catch(function (err) {
+        showToast('Delete plan failed: ' + err.message, true);
+      });
+  }
+
+  /* Bulk User Selection & Actions */
+  function getSelectedUsernames() {
+    var out = Object.keys(state.selectedUsers || {});
+    out.sort();
+    return out;
+  }
+
+  function pruneSelectedUsers() {
+    var existing = {};
+    for (var i = 0; i < state.allUsers.length; i++) {
+      existing[state.allUsers[i].username] = true;
+    }
+    var keys = Object.keys(state.selectedUsers || {});
+    for (var k = 0; k < keys.length; k++) {
+      if (!existing[keys[k]]) delete state.selectedUsers[keys[k]];
+    }
+  }
+
+  function syncSelectAllCheckbox() {
+    var master = byId('users-select-all-chk');
+    if (!master) return;
+    var page = state.users || [];
+    if (!page.length) {
+      master.checked = false;
+      master.indeterminate = false;
+      return;
+    }
+    var selectedOnPage = 0;
+    for (var i = 0; i < page.length; i++) {
+      if (state.selectedUsers[page[i].username]) selectedOnPage++;
+    }
+    master.checked = selectedOnPage === page.length;
+    master.indeterminate = selectedOnPage > 0 && selectedOnPage < page.length;
+  }
+
+  function renderBulkGroupChips() {
+    var wrap = byId('bulk-group-chips');
+    if (!wrap) return;
+    clearNode(wrap);
+    var groups = state.groupsList || [];
+    var limit = Math.min(groups.length, 8);
+    for (var i = 0; i < limit; i++) {
+      var g = groups[i];
+      var chip = el('button', 'pick-chip', g.name);
+      chip.type = 'button';
+      chip.setAttribute('data-bulk-grp-pick', g.name);
+      wrap.appendChild(chip);
+    }
+  }
+
+  function setBulkSubpanel(which) {
+    state.bulkSubpanel = (state.bulkSubpanel === which) ? '' : which;
+    syncBulkBarUI();
+    if (state.bulkSubpanel === 'extend') {
+      var dInp = byId('bulk-extend-days-input');
+      if (dInp) dInp.focus();
+    } else if (state.bulkSubpanel === 'group') {
+      renderBulkGroupChips();
+      var gInp = byId('bulk-group-input');
+      if (gInp) gInp.focus();
+    }
+  }
+
+  function syncBulkBarUI() {
+    var bar = byId('users-bulk-bar');
+    if (!bar) return;
+    var selected = getSelectedUsernames();
+    var count = selected.length;
+    bar.classList.toggle('is-hidden', count === 0);
+    setText('bulk-selected-count', count + ' selected');
+    if (count === 0) {
+      state.bulkSubpanel = '';
+    }
+
+    var extPanel = byId('bulk-extend-panel');
+    var grpPanel = byId('bulk-group-panel');
+    var extToggle = byId('bulk-extend-toggle-btn');
+    var grpToggle = byId('bulk-group-toggle-btn');
+    var showExt = count > 0 && state.bulkSubpanel === 'extend';
+    var showGrp = count > 0 && state.bulkSubpanel === 'group';
+    if (extPanel) extPanel.classList.toggle('is-hidden', !showExt);
+    if (grpPanel) grpPanel.classList.toggle('is-hidden', !showGrp);
+    if (extToggle) extToggle.setAttribute('aria-expanded', showExt ? 'true' : 'false');
+    if (grpToggle) grpToggle.setAttribute('aria-expanded', showGrp ? 'true' : 'false');
+
+    var btns = bar.querySelectorAll('button');
+    for (var i = 0; i < btns.length; i++) {
+      btns[i].disabled = Boolean(state.bulkBusy);
+    }
+  }
+
+  function clearBulkSelection() {
+    state.selectedUsers = {};
+    state.bulkSubpanel = '';
+    renderUsersTable();
+  }
+
+  function toggleSelectUser(username, checked) {
+    if (!username) return;
+    if (checked) {
+      if (!state.selectedUsers[username] && getSelectedUsernames().length >= 200) {
+        showToast('Bulk actions support up to 200 users at a time.', true);
+        renderUsersTable();
+        return;
+      }
+      state.selectedUsers[username] = true;
+    } else {
+      delete state.selectedUsers[username];
+    }
+    var boxes = document.querySelectorAll('[data-bulk-user]');
+    for (var i = 0; i < boxes.length; i++) {
+      if (boxes[i].getAttribute('data-bulk-user') === username) {
+        var tr = boxes[i].closest('tr');
+        if (tr) tr.classList.toggle('is-selected', Boolean(checked));
+      }
+    }
+    syncSelectAllCheckbox();
+    syncBulkBarUI();
+  }
+
+  function toggleSelectCurrentPage(checked) {
+    var page = state.users || [];
+    if (checked) {
+      var curCount = getSelectedUsernames().length;
+      var capped = false;
+      for (var i = 0; i < page.length; i++) {
+        var uname = page[i].username;
+        if (!state.selectedUsers[uname]) {
+          if (curCount >= 200) {
+            capped = true;
+            break;
+          }
+          state.selectedUsers[uname] = true;
+          curCount++;
+        }
+      }
+      if (capped) {
+        showToast('Selection capped at 200 users per bulk request.', true);
+      }
+    } else {
+      for (var j = 0; j < page.length; j++) {
+        delete state.selectedUsers[page[j].username];
+      }
+    }
+    renderUsersTable();
+  }
+
+  function openBulkDeleteModal(usernames) {
+    setText('bulk-delete-count-pill', usernames.length + (usernames.length === 1 ? ' user' : ' users'));
+    var pillsWrap = byId('bulk-delete-pills');
+    clearNode(pillsWrap);
+    for (var i = 0; i < usernames.length; i++) {
+      pillsWrap.appendChild(el('span', 'pill pill-mono pill-danger', usernames[i]));
+    }
+    var inp = byId('bulk-delete-confirm-input');
+    var subBtn = byId('bulk-delete-submit-btn');
+    if (inp) inp.value = '';
+    if (subBtn) subBtn.disabled = true;
+    openModal('modal-bulk-delete');
+    if (inp) inp.focus();
+  }
+
+  function executeBulkAction(action, extraBody) {
+    var usernames = getSelectedUsernames();
+    if (!usernames.length || state.bulkBusy) return Promise.resolve();
+
+    var payload = {
+      action: action,
+      usernames: usernames
+    };
+    if (extraBody) {
+      var ks = Object.keys(extraBody);
+      for (var i = 0; i < ks.length; i++) payload[ks[i]] = extraBody[ks[i]];
+    }
+
+    state.bulkBusy = true;
+    syncBulkBarUI();
+
+    return apiFetch('/api/v1/users/bulk', { method: 'POST', body: payload })
+      .then(function (res) {
+        var affected = Number((res && res.affected) || 0);
+        var kicked = Number((res && res.kicked_sessions) || 0);
+        var skipped = (res && typeof res.skipped_unlimited === 'number') ? res.skipped_unlimited : 0;
+        var msg = 'Bulk ' + action.replace('_', ' ') + ': ' + affected + ' user(s) updated';
+        if (action === 'delete') msg = 'Deleted ' + affected + ' subscriber(s)';
+        else if (action === 'kick') msg = 'Kicked ' + kicked + ' active session(s) across ' + affected + ' user(s)';
+        if (skipped > 0) msg += ' · ' + skipped + ' unlimited skipped';
+        if (action !== 'kick' && kicked > 0) msg += ' · ' + kicked + ' session(s) kicked';
+        showToast(msg, false);
+
+        state.bulkSubpanel = '';
+        if (action === 'delete') {
+          state.selectedUsers = {};
+          closeModals(true);
+        }
+        return Promise.all([loadGroups(), loadUsers()]);
+      })
+      .catch(function (err) {
+        showToast('Bulk ' + action + ' failed: ' + err.message, true);
+      })
+      .finally(function () {
+        state.bulkBusy = false;
+        syncBulkBarUI();
+      });
+  }
+
+  function handleBulkBarAction(action) {
+    var usernames = getSelectedUsernames();
+    if (!usernames.length) return;
+    if (action === 'delete') {
+      openBulkDeleteModal(usernames);
+      return;
+    }
+    if (action === 'reset_traffic') {
+      askConfirm(
+        'Reset Traffic (Bulk)',
+        'Zero uploaded/downloaded byte counters for ' + usernames.length + ' selected subscriber(s)?',
+        function () {
+          closeModals(true);
+          executeBulkAction('reset_traffic');
+        }
+      );
+      return;
+    }
+    if (action === 'kick') {
+      askConfirm(
+        'Kick Sessions (Bulk)',
+        'Immediately disconnect all active sessions for ' + usernames.length + ' selected subscriber(s)?',
+        function () {
+          closeModals(true);
+          executeBulkAction('kick');
+        }
+      );
+      return;
+    }
+    executeBulkAction(action);
   }
 
   function submitCreateUser(ev) {
@@ -3042,7 +3802,8 @@
     if (
       ev.indexOf('update') !== -1 || ev.indexOf('edit') !== -1 ||
       ev.indexOf('lock') !== -1 || ev.indexOf('reset') !== -1 ||
-      ev.indexOf('rotate') !== -1
+      ev.indexOf('rotate') !== -1 || ev.indexOf('disable') !== -1 ||
+      ev.indexOf('extend') !== -1 || ev.indexOf('change_group') !== -1
     ) {
       return 'pill-warn';
     }
@@ -3074,7 +3835,7 @@
     if (ev.indexOf('backup') !== -1 || ev.indexOf('restore') !== -1 || ev.indexOf('portal') !== -1 || ev.indexOf('system') !== -1 || ev.indexOf('config') !== -1) return 'system';
     if (ev.indexOf('login') !== -1 || ev.indexOf('logout') !== -1 || ev.indexOf('auth') !== -1 || ev.indexOf('password') !== -1 || ev.indexOf('revoke') !== -1) return 'auth';
     if (ev.indexOf('session') !== -1) return 'sessions';
-    if (ev.indexOf('user') !== -1) return 'users';
+    if (ev.indexOf('user') !== -1 || ev.indexOf('plan') !== -1) return 'users';
     return 'system';
   }
 
@@ -4324,9 +5085,9 @@
 
       var cuQuota = t.closest('[data-cu-quota]');
       if (cuQuota) {
-        byId('cu-quota-gb').value = cuQuota.getAttribute('data-cu-quota');
-        var qBtns = document.querySelectorAll('[data-cu-quota]');
-        for (var i = 0; i < qBtns.length; i++) qBtns[i].classList.toggle('is-active', qBtns[i] === cuQuota);
+        var qPick = cuQuota.getAttribute('data-cu-quota');
+        byId('cu-quota-gb').value = qPick;
+        syncCreateQuotaChips(qPick);
         return;
       }
 
@@ -4343,8 +5104,87 @@
         var dVal = cuDays.getAttribute('data-cu-days');
         byId('cu-expiry-days').value = dVal;
         if (dVal === '0') byId('cu-first-use').checked = false;
-        var dBtns = document.querySelectorAll('[data-cu-days]');
-        for (var d = 0; d < dBtns.length; d++) dBtns[d].classList.toggle('is-active', dBtns[d] === cuDays);
+        syncCreateDaysChips(dVal);
+        return;
+      }
+
+      var applyPlanBtn = t.closest('[data-apply-plan]');
+      if (applyPlanBtn) {
+        applyPlanToCreateForm(applyPlanBtn.getAttribute('data-apply-plan'));
+        return;
+      }
+
+      var planPresetBtn = t.closest('[data-plan-preset]');
+      if (planPresetBtn) {
+        applyPlanFormPreset(planPresetBtn.getAttribute('data-plan-preset'));
+        return;
+      }
+
+      var plQuotaBtn = t.closest('[data-pl-quota]');
+      if (plQuotaBtn) {
+        var pq = plQuotaBtn.getAttribute('data-pl-quota');
+        byId('pl-quota-gb').value = pq;
+        syncPlanQuotaChips(pq);
+        return;
+      }
+
+      var plDaysBtn = t.closest('[data-pl-days]');
+      if (plDaysBtn) {
+        var pd = plDaysBtn.getAttribute('data-pl-days');
+        byId('pl-expiry-days').value = pd;
+        if (pd === '0') byId('pl-first-use').checked = false;
+        syncPlanDaysChips(pd);
+        return;
+      }
+
+      var planEditBtn = t.closest('[data-plan-edit]');
+      if (planEditBtn) {
+        startEditPlan(planEditBtn.getAttribute('data-plan-edit'));
+        return;
+      }
+
+      var planDelBtn = t.closest('[data-plan-del]');
+      if (planDelBtn) {
+        state.confirmDeletePlanId = Number(planDelBtn.getAttribute('data-plan-del'));
+        renderPlansModalList();
+        return;
+      }
+
+      var planDelCancel = t.closest('[data-plan-del-cancel]');
+      if (planDelCancel) {
+        state.confirmDeletePlanId = null;
+        renderPlansModalList();
+        return;
+      }
+
+      var planDelConfirm = t.closest('[data-plan-del-confirm]');
+      if (planDelConfirm) {
+        deletePlanById(planDelConfirm.getAttribute('data-plan-del-confirm'));
+        return;
+      }
+
+      var bulkActBtn = t.closest('[data-bulk-act]');
+      if (bulkActBtn) {
+        handleBulkBarAction(bulkActBtn.getAttribute('data-bulk-act'));
+        return;
+      }
+
+      var bulkExtDaysBtn = t.closest('[data-bulk-ext-days]');
+      if (bulkExtDaysBtn) {
+        var bd = bulkExtDaysBtn.getAttribute('data-bulk-ext-days');
+        var bdInp = byId('bulk-extend-days-input');
+        if (bdInp && bd) bdInp.value = bd;
+        var extChips = document.querySelectorAll('[data-bulk-ext-days]');
+        for (var ec = 0; ec < extChips.length; ec++) {
+          extChips[ec].classList.toggle('is-active', extChips[ec] === bulkExtDaysBtn);
+        }
+        return;
+      }
+
+      var bulkGrpPickBtn = t.closest('[data-bulk-grp-pick]');
+      if (bulkGrpPickBtn) {
+        var bgInp = byId('bulk-group-input');
+        if (bgInp) bgInp.value = bulkGrpPickBtn.getAttribute('data-bulk-grp-pick') || '';
         return;
       }
 
@@ -4514,6 +5354,119 @@
 
     byId('users-refresh-btn').addEventListener('click', triggerUsersRefresh);
     byId('open-create-user-btn').addEventListener('click', openCreateUserModal);
+    var openPlansBtn = byId('open-plans-btn');
+    if (openPlansBtn) openPlansBtn.addEventListener('click', openPlansModal);
+
+    var cuSavePlanToggle = byId('cu-save-plan-toggle-btn');
+    if (cuSavePlanToggle) cuSavePlanToggle.addEventListener('click', toggleCreateSavePlanBox);
+    var cuManagePlansBtn = byId('cu-manage-plans-btn');
+    if (cuManagePlansBtn) cuManagePlansBtn.addEventListener('click', openPlansModal);
+    var cuSavePlanConfirm = byId('cu-save-plan-confirm-btn');
+    if (cuSavePlanConfirm) cuSavePlanConfirm.addEventListener('click', saveCurrentCreateFormAsPlan);
+    var cuSavePlanCancel = byId('cu-save-plan-cancel-btn');
+    if (cuSavePlanCancel) cuSavePlanCancel.addEventListener('click', hideCreateSavePlanBox);
+    var cuSavePlanName = byId('cu-save-plan-name');
+    if (cuSavePlanName) {
+      cuSavePlanName.addEventListener('keydown', function (ev) {
+        if (ev.key === 'Enter') {
+          ev.preventDefault();
+          saveCurrentCreateFormAsPlan();
+        }
+      });
+    }
+
+    var plansNewResetBtn = byId('plans-new-reset-btn');
+    if (plansNewResetBtn) plansNewResetBtn.addEventListener('click', resetPlanEditorForm);
+    var planCancelEditBtn = byId('plan-cancel-edit-btn');
+    if (planCancelEditBtn) planCancelEditBtn.addEventListener('click', resetPlanEditorForm);
+    var planEditorForm = byId('plan-editor-form');
+    if (planEditorForm) planEditorForm.addEventListener('submit', submitPlanEditorForm);
+    var plDaysInp = byId('pl-expiry-days');
+    if (plDaysInp) {
+      plDaysInp.addEventListener('input', function () {
+        syncPlanDaysChips(this.value.trim());
+        if (this.value.trim() === '0') byId('pl-first-use').checked = false;
+      });
+    }
+    var plQuotaInp = byId('pl-quota-gb');
+    if (plQuotaInp) {
+      plQuotaInp.addEventListener('input', function () {
+        syncPlanQuotaChips(this.value.trim());
+      });
+    }
+
+    var usersTableWrap = byId('users-table-wrap');
+    if (usersTableWrap) {
+      usersTableWrap.addEventListener('change', function (ev) {
+        var target = ev.target;
+        if (!target) return;
+        if (target.id === 'users-select-all-chk') {
+          toggleSelectCurrentPage(Boolean(target.checked));
+          return;
+        }
+        var uname = target.getAttribute('data-bulk-user');
+        if (uname) {
+          toggleSelectUser(uname, Boolean(target.checked));
+        }
+      });
+    }
+
+    var bulkClearBtn = byId('bulk-clear-btn');
+    if (bulkClearBtn) bulkClearBtn.addEventListener('click', clearBulkSelection);
+    var bulkExtToggle = byId('bulk-extend-toggle-btn');
+    if (bulkExtToggle) bulkExtToggle.addEventListener('click', function () { setBulkSubpanel('extend'); });
+    var bulkExtCancel = byId('bulk-extend-cancel-btn');
+    if (bulkExtCancel) bulkExtCancel.addEventListener('click', function () { setBulkSubpanel(''); });
+    var bulkExtApply = byId('bulk-extend-apply-btn');
+    if (bulkExtApply) {
+      bulkExtApply.addEventListener('click', function () {
+        var days = parseInt((byId('bulk-extend-days-input') || {}).value || '0', 10);
+        if (isNaN(days) || days < 1 || days > 3650) {
+          showToast('Extension days must be between 1 and 3650.', true);
+          return;
+        }
+        executeBulkAction('extend_expiry', { days: days });
+      });
+    }
+
+    var bulkGrpToggle = byId('bulk-group-toggle-btn');
+    if (bulkGrpToggle) bulkGrpToggle.addEventListener('click', function () { setBulkSubpanel('group'); });
+    var bulkGrpCancel = byId('bulk-group-cancel-btn');
+    if (bulkGrpCancel) bulkGrpCancel.addEventListener('click', function () { setBulkSubpanel(''); });
+    var bulkGrpApply = byId('bulk-group-apply-btn');
+    if (bulkGrpApply) {
+      bulkGrpApply.addEventListener('click', function () {
+        var grp = ((byId('bulk-group-input') || {}).value || '').trim();
+        if (grp.length > 64) {
+          showToast('Group name must be at most 64 characters.', true);
+          return;
+        }
+        executeBulkAction('change_group', { group_name: grp });
+      });
+    }
+    var bulkGrpClearVal = byId('bulk-group-clear-val-btn');
+    if (bulkGrpClearVal) {
+      bulkGrpClearVal.addEventListener('click', function () {
+        executeBulkAction('change_group', { group_name: '' });
+      });
+    }
+
+    var bulkDelInput = byId('bulk-delete-confirm-input');
+    if (bulkDelInput) {
+      bulkDelInput.addEventListener('input', function () {
+        var subBtn = byId('bulk-delete-submit-btn');
+        if (subBtn) subBtn.disabled = (this.value.trim() !== 'DELETE');
+      });
+    }
+    var bulkDelForm = byId('bulk-delete-form');
+    if (bulkDelForm) {
+      bulkDelForm.addEventListener('submit', function (ev) {
+        ev.preventDefault();
+        var val = (byId('bulk-delete-confirm-input') || {}).value || '';
+        if (val.trim() !== 'DELETE') return;
+        executeBulkAction('delete');
+      });
+    }
     byId('uinfo-kick-btn').addEventListener('click', function () {
       var uname = this.getAttribute('data-username');
       if (uname && !this.disabled) handleUserRowAction('kick', uname, this, true);

@@ -270,6 +270,12 @@ func (s *Server) handleStoreError(w http.ResponseWriter, op string, err error) {
 		writeError(w, http.StatusNotFound, "user not found")
 	case errors.Is(err, store.ErrUserExists):
 		writeError(w, http.StatusConflict, "user already exists")
+	case errors.Is(err, store.ErrPlanNotFound):
+		writeError(w, http.StatusNotFound, "plan not found")
+	case errors.Is(err, store.ErrPlanExists):
+		writeError(w, http.StatusConflict, "plan already exists")
+	case errors.Is(err, store.ErrPlanLimitReached):
+		writeError(w, http.StatusConflict, "maximum number of plans reached")
 	case errors.Is(err, store.ErrInvalidInput):
 		writeError(w, http.StatusBadRequest, "invalid input")
 	default:

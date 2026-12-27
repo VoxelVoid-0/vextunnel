@@ -385,6 +385,10 @@
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
           <span>New User</span>
         </button>
+        <button type="button" class="btn btn-subtle btn-sm users-plans-btn" id="open-plans-btn" title="Manage saved plan presets">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="14" width="7" height="7" rx="1"></rect><rect x="3" y="14" width="7" height="7" rx="1"></rect></svg>
+          <span>Plans</span>
+        </button>
 
         <div class="users-toolbar-filters">
           <div class="users-search-wrap">
@@ -423,6 +427,47 @@
             <button type="button" class="btn btn-subtle btn-sm" id="users-prev-btn">Previous</button>
             <button type="button" class="btn btn-subtle btn-sm" id="users-next-btn">Next</button>
           </div>
+        </div>
+      </div>
+
+      <!-- Sticky Bulk User Actions Bar -->
+      <div id="users-bulk-bar" class="users-bulk-bar is-hidden" role="region" aria-label="Bulk subscriber actions">
+        <div class="users-bulk-main">
+          <div class="users-bulk-summary">
+            <span class="pill pill-accent mono-num" id="bulk-selected-count">0 selected</span>
+            <button type="button" class="btn btn-subtle btn-sm" id="bulk-clear-btn">Clear</button>
+          </div>
+          <div class="users-bulk-actions">
+            <button type="button" class="btn btn-subtle btn-sm" data-bulk-act="enable">Enable</button>
+            <button type="button" class="btn btn-subtle btn-sm" data-bulk-act="disable">Disable</button>
+            <button type="button" class="btn btn-subtle btn-sm" id="bulk-extend-toggle-btn" aria-expanded="false">+ Extend</button>
+            <button type="button" class="btn btn-subtle btn-sm" data-bulk-act="reset_traffic">Reset Traffic</button>
+            <button type="button" class="btn btn-subtle btn-sm" id="bulk-group-toggle-btn" aria-expanded="false">Set Group</button>
+            <button type="button" class="btn btn-subtle btn-sm" data-bulk-act="kick">Kick</button>
+            <button type="button" class="btn btn-danger btn-sm" data-bulk-act="delete">Delete</button>
+          </div>
+        </div>
+
+        <div id="bulk-extend-panel" class="bulk-subpanel is-hidden">
+          <span class="bulk-subpanel-lbl">Extend validity by:</span>
+          <div class="quick-picks">
+            <button type="button" class="pick-chip" data-bulk-ext-days="7">+7d</button>
+            <button type="button" class="pick-chip" data-bulk-ext-days="14">+14d</button>
+            <button type="button" class="pick-chip is-active" data-bulk-ext-days="30">+30d</button>
+          </div>
+          <input class="input bulk-days-input" id="bulk-extend-days-input" type="number" min="1" max="3650" value="30" aria-label="Custom extension days">
+          <span class="bulk-subpanel-hint">days</span>
+          <button type="button" class="btn btn-primary btn-sm" id="bulk-extend-apply-btn">Apply</button>
+          <button type="button" class="btn btn-subtle btn-sm" id="bulk-extend-cancel-btn">Cancel</button>
+        </div>
+
+        <div id="bulk-group-panel" class="bulk-subpanel is-hidden">
+          <span class="bulk-subpanel-lbl">Assign group:</span>
+          <input class="input bulk-group-input" id="bulk-group-input" type="text" maxlength="64" placeholder="Group name (empty clears group)" autocomplete="off">
+          <div class="quick-picks" id="bulk-group-chips"></div>
+          <button type="button" class="btn btn-primary btn-sm" id="bulk-group-apply-btn">Apply</button>
+          <button type="button" class="btn btn-subtle btn-sm" id="bulk-group-clear-val-btn">Clear Group</button>
+          <button type="button" class="btn btn-subtle btn-sm" id="bulk-group-cancel-btn">Cancel</button>
         </div>
       </div>
     </section>
@@ -936,6 +981,22 @@
       <button type="button" class="icon-btn is-icon-only" data-close-modal="1" aria-label="Close">✕</button>
     </div>
     <form id="create-user-form" class="stack-form" novalidate>
+      <div class="cu-plan-bar" id="cu-plan-bar">
+        <div class="cu-plan-bar-head">
+          <span class="form-label">Plan preset</span>
+          <div class="cu-plan-bar-actions">
+            <button type="button" class="btn btn-subtle btn-sm" id="cu-save-plan-toggle-btn">Save current as plan</button>
+            <button type="button" class="btn btn-subtle btn-sm" id="cu-manage-plans-btn">Manage</button>
+          </div>
+        </div>
+        <div class="cu-plan-chips" id="cu-plan-chips"></div>
+        <div class="cu-save-plan-box is-hidden" id="cu-save-plan-box">
+          <input class="input" id="cu-save-plan-name" type="text" maxlength="64" placeholder="Plan name (e.g. Monthly 50G VLESS)" autocomplete="off">
+          <button type="button" class="btn btn-primary btn-sm" id="cu-save-plan-confirm-btn">Save</button>
+          <button type="button" class="btn btn-subtle btn-sm" id="cu-save-plan-cancel-btn">Cancel</button>
+        </div>
+      </div>
+
       <div class="form-row">
         <span class="form-label">Protocol preset</span>
         <div class="preset-grid">
@@ -1257,6 +1318,139 @@
       <div class="modal-foot" id="restore-modal-foot">
         <button type="button" class="btn btn-subtle" id="restore-cancel-btn" data-close-modal="1">Cancel</button>
         <button type="submit" class="btn btn-danger" id="restore-confirm-submit-btn" disabled>Stage Restore &amp; Restart</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- User Plans Manager Modal -->
+  <div id="modal-plans" class="modal-box modal-wide is-hidden">
+    <div class="modal-head">
+      <div class="tfa-modal-head-left">
+        <h2 class="modal-title">User Plans (Presets)</h2>
+        <span class="pill pill-mono pill-accent" id="plans-count-pill">0 / 100</span>
+      </div>
+      <button type="button" class="icon-btn is-icon-only" data-close-modal="1" aria-label="Close">✕</button>
+    </div>
+
+    <div class="plans-modal-grid">
+      <div class="plans-list-col">
+        <div class="plans-col-head">
+          <span class="form-label">Saved Plans</span>
+          <button type="button" class="btn btn-subtle btn-sm" id="plans-new-reset-btn">+ New Plan</button>
+        </div>
+        <div id="plans-list-wrap" class="plans-list-wrap"></div>
+      </div>
+
+      <div class="plans-form-col">
+        <div class="plans-col-head">
+          <span class="form-label" id="plan-form-heading">Create New Plan</span>
+        </div>
+        <div id="plan-form-error" class="modal-alert is-hidden" role="alert"></div>
+        <form id="plan-editor-form" class="stack-form" novalidate>
+          <input type="hidden" id="plan-edit-id" value="">
+
+          <div class="two-col">
+            <div class="form-row">
+              <label class="form-label" for="pl-name">Plan Name</label>
+              <input class="input" id="pl-name" type="text" maxlength="64" placeholder="e.g. Monthly 50G VLESS" required>
+            </div>
+            <div class="form-row">
+              <label class="form-label" for="pl-group">Default Group (optional)</label>
+              <input class="input" id="pl-group" type="text" maxlength="64" placeholder="e.g. vip-sg">
+            </div>
+          </div>
+
+          <div class="form-row">
+            <span class="form-label">Protocols</span>
+            <div class="preset-grid">
+              <button type="button" class="preset-btn is-active" data-plan-preset="vless">VLESS Only</button>
+              <button type="button" class="preset-btn" data-plan-preset="ssh">SSH Only</button>
+              <button type="button" class="preset-btn" data-plan-preset="combo">Combo SSH+VLESS</button>
+            </div>
+            <div class="check-row">
+              <label class="check-item"><input type="checkbox" id="pl-proto-ssh"> <span>SSH</span></label>
+              <label class="check-item"><input type="checkbox" id="pl-proto-vtcp" checked> <span>VLESS-TCP</span></label>
+              <label class="check-item"><input type="checkbox" id="pl-proto-vws" checked> <span>VLESS-WS</span></label>
+            </div>
+          </div>
+
+          <div class="two-col">
+            <div class="form-row">
+              <label class="form-label" for="pl-quota-gb">Traffic quota (GiB, 0 = Unlimited)</label>
+              <input class="input" id="pl-quota-gb" type="number" min="0" step="0.5" value="50">
+              <div class="quick-picks">
+                <button type="button" class="pick-chip" data-pl-quota="10">10 GB</button>
+                <button type="button" class="pick-chip is-active" data-pl-quota="50">50 GB</button>
+                <button type="button" class="pick-chip" data-pl-quota="100">100 GB</button>
+                <button type="button" class="pick-chip" data-pl-quota="0">Unlimited</button>
+              </div>
+            </div>
+            <div class="form-row">
+              <label class="form-label" for="pl-max-devices">Max devices (1–100)</label>
+              <input class="input" id="pl-max-devices" type="number" min="1" max="100" value="2" required>
+            </div>
+          </div>
+
+          <div class="two-col">
+            <div class="form-row">
+              <label class="form-label" for="pl-expiry-days">Validity days (0 = Never)</label>
+              <input class="input" id="pl-expiry-days" type="number" min="0" max="3650" value="30">
+              <div class="quick-picks">
+                <button type="button" class="pick-chip" data-pl-days="7">7d</button>
+                <button type="button" class="pick-chip" data-pl-days="14">14d</button>
+                <button type="button" class="pick-chip is-active" data-pl-days="30">30d</button>
+                <button type="button" class="pick-chip" data-pl-days="60">60d</button>
+                <button type="button" class="pick-chip" data-pl-days="0">Never</button>
+              </div>
+            </div>
+            <div class="form-row">
+              <span class="form-label">Activation timing</span>
+              <label class="check-item check-box-card">
+                <input type="checkbox" id="pl-first-use" checked>
+                <span>Start countdown on first connection</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="form-row">
+            <label class="form-label" for="pl-note">Default Note (optional)</label>
+            <input class="input" id="pl-note" type="text" maxlength="200" placeholder="Optional default plan note">
+          </div>
+
+          <div class="modal-foot">
+            <button type="button" class="btn btn-subtle is-hidden" id="plan-cancel-edit-btn">Cancel Edit</button>
+            <button type="submit" class="btn btn-primary" id="plan-submit-btn">Create Plan</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Strict Bulk Delete Confirmation Modal -->
+  <div id="modal-bulk-delete" class="modal-box is-hidden">
+    <div class="modal-head">
+      <div class="tfa-modal-head-left">
+        <h2 class="modal-title">Confirm Bulk Delete</h2>
+        <span class="pill pill-danger mono-num" id="bulk-delete-count-pill">0 users</span>
+      </div>
+      <button type="button" class="icon-btn is-icon-only" data-close-modal="1" aria-label="Close">✕</button>
+    </div>
+    <form id="bulk-delete-form" class="stack-form" novalidate>
+      <div class="tfa-warning-box" role="alert">
+        <strong>This action permanently deletes the selected subscribers.</strong>
+        <span>Active sessions will be disconnected immediately and daily traffic history for these users will be removed.</span>
+      </div>
+      <div class="form-row">
+        <span class="form-label">Target subscribers</span>
+        <div id="bulk-delete-pills" class="bulk-delete-pills"></div>
+      </div>
+      <div class="form-row">
+        <label class="form-label" for="bulk-delete-confirm-input">Type <code>DELETE</code> to confirm</label>
+        <input class="input mono-input" id="bulk-delete-confirm-input" type="text" placeholder="DELETE" autocomplete="off" autocapitalize="characters" spellcheck="false" required>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn btn-subtle" data-close-modal="1">Cancel</button>
+        <button type="submit" class="btn btn-danger" id="bulk-delete-submit-btn" disabled>Delete Selected Users</button>
       </div>
     </form>
   </div>

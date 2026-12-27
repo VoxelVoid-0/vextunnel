@@ -100,6 +100,24 @@ var schemaMigrations = []migration{
 			);`,
 		},
 	},
+	{
+		version: 4,
+		stmts: []string{
+			`CREATE TABLE IF NOT EXISTS user_plans (
+				id                    INTEGER PRIMARY KEY AUTOINCREMENT,
+				name                  TEXT    NOT NULL UNIQUE COLLATE NOCASE,
+				quota_bytes           INTEGER NOT NULL DEFAULT 0,
+				expiry_days           INTEGER NOT NULL DEFAULT 0,
+				start_after_first_use INTEGER NOT NULL DEFAULT 0,
+				max_devices           INTEGER NOT NULL DEFAULT 1,
+				protocols             TEXT    NOT NULL DEFAULT 'ssh',
+				group_name            TEXT    NOT NULL DEFAULT '',
+				note                  TEXT    NOT NULL DEFAULT '',
+				created_at            INTEGER NOT NULL,
+				updated_at            INTEGER NOT NULL
+			);`,
+		},
+	},
 }
 
 // LatestSchemaVersion returns the highest embedded SQLite schema migration version.

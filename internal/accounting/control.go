@@ -248,6 +248,57 @@ func (m *Manager) ResetUserQuota(ctx context.Context, username string, persistRe
 	return nil
 }
 
+// ResetUsersQuotaBatch coordinates against concurrent flushes for a batch of
+// users, holding flushMu across persistTx and in-memory UserState/Session byte
+// zeroing so the periodic flusher cannot race and re-credit stale bytes.
+func (m *Manager) ResetUsersQuotaBatch(ctx context.Context, usernames []string, persistTx func(context.Context) error) error {
+	if m == nil {
+		if persistTx != nil {
+			return persistTx(ctx)
+		}
+		return nil
+	}
+	m.flushMu.Lock()
+	defer m.flushMu.Unlock()
+
+	if persistTx != nil {
+		if err := persistTx(ctx); err != nil {
+			return err
+		}
+	}
+	if len(usernames) == 0 {
+		return nil
+	}
+
+	m.mu.Lock()
+	states := make([]*UserState, 0, len(usernames))
+	var sessions []*Session
+	for _, username := range usernames {
+		if username == "" {
+			continue
+		}
+		if uState := m.users[username]; uState != nil {
+			states = append(states, uState)
+		}
+		if list := m.sessions[username]; len(list) > 0 {
+			sessions = append(sessions, list...)
+		}
+	}
+	m.mu.Unlock()
+
+	for _, uState := range states {
+		uState.PersistedBytes.Store(0)
+		uState.PendingUp.Store(0)
+		uState.PendingDown.Store(0)
+		uState.CutTriggered.Store(false)
+	}
+	for _, sess := range sessions {
+		sess.UpBytes.Store(0)
+		sess.DownBytes.Store(0)
+	}
+	return nil
+}
+
 // ResetUserState zeroes in-memory usage counters and clears cut triggers for username.
 func (m *Manager) ResetUserState(username string) {
 	if m == nil || username == "" {
