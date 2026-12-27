@@ -139,7 +139,9 @@ vextunnel-v2/
 │   │   ├── server.go          # HTTP over /run/vextunnel/admin.sock
 │   │   └── client.go          # Client for `vextunnel cli` & `vextunnel doctor`
 │   ├── notify/
-│   │   └── telegram.go        # Async quota alert & backup dispatcher
+│   │   ├── telegram.go        # Async HTML Telegram, Discord & HMAC webhook dispatcher
+│   │   └── telegram_html.go   # Escaped HTML alert formatter & BotStatus state model
+│   ├── tgbot/                 # Opt-in private-admin outbound long-polling Telegram bot (zero inbound ports, zero os/exec)
 │   ├── sysops/                # CLI-ONLY (on-demand root); NEVER imported by serve
 │   │   ├── detect.go          # Detect vCPU, RAM, NIC, kernel, sch_cake, ufw/iptables
 │   │   ├── net_tuner.go       # BBR+FQ & BBR+CAKE profiles, sysctl drop-in, tc qdisc
@@ -312,9 +314,12 @@ vextunnel-v2/
     * Users & Plans: `/v1/users` (CRUD + query/group/status/protocol pagination), `POST /v1/users/bulk` (atomic batch `enable`, `disable`, `extend_expiry`, `reset_traffic`, `change_group`, `kick`, `delete` up to `200` users), `/v1/users/{name}/kick`, `/v1/users/{name}/reset-quota`, `/v1/users/{name}/rotate-token`, `/v1/users/{name}/rotate-uuid`, `/v1/groups`, `GET/POST /v1/plans`, `PUT/PATCH/DELETE /v1/plans/{id}`.
     * Sessions, Telemetry & Logs: `/v1/sessions`, `DELETE /v1/sessions/{id}`, `/v1/usage/daily`, `/v1/system` (host telemetry via `internal/telemetry` + DB/VLESS stats), `/v1/health`, `/v1/logs`, `/v1/audit`.
     * Backups & Restore: `POST /v1/backup`, `GET /v1/backups`, `GET /v1/backups/{name}/download`, `DELETE /v1/backups/{name}`, `PUT /v1/backups/schedule`, `POST /v1/backups/restore`, `POST /v1/backups/restore/upload`.
-    * Live-Reload Notifications: `GET/PUT /v1/settings/notifications` (masked secrets, Telegram, Discord embed auto-detection, generic HMAC webhooks, event toggles including opt-in `device_evicted`, Daily Digest & Disk/RAM monitors), `POST /v1/notifications/test` (synchronous rate-limited delivery test).
+    * Live-Reload Notifications & Admin Bot Settings: `GET/PUT /v1/settings/notifications` (masked secrets, positive private-DM `admin_chat_id`, optional `telegram_chat_id` alert override with deduplicated `effective_alert_chat_id`, opt-in `bot_enabled`, `auto_backup_telegram`, live `bot_status` `{state, bot_username, last_error, last_poll_at}`, rich HTML Telegram alerts with `400` plain-text fallback, Discord embed auto-detection, generic HMAC webhooks, event toggles including opt-in `device_evicted`, Daily Digest & Disk/RAM monitors), `POST /v1/notifications/test` (synchronous rate-limited delivery test).
   * Any TCP `listen_addr` bind (including loopback TCP) MUST require a non-empty Bearer `auth_token`.
   * Multi-field updates + audit entry run atomically in one SQLite transaction (`UpdateUserAtomic`, rejecting `start_after_first_use=true` with `expiry_days=0` when unactivated); revoking any protocol disconnects active sessions via `KickUser`; single and bulk quota resets coordinate with `acctMgr.flushMu` so SQLite persistence completes before zeroing in-memory/session counters; unlocking/expiry/quota updates recompute `expired`/`exhausted`/`active` state.
+* **Private Admin Telegram Bot (`internal/tgbot` — Outbound-Only, Schema `v4` Unchanged):**
+  * **Zero Inbound Ports & Live Reload:** Opt-in (`bot_enabled`, default `false`) outbound IPv4 `"tcp4"` long-polling (`getUpdates?timeout=25`) via `security.NewSafeDialer` (SSRF CIDR shield, `SetMultipathTCP(false)`, redirects disabled) reusing the `notify.config` SQLite setting row (**Schema `v4` unchanged**). Generation-serialized `Reconfigure(...)` waits for any prior poller goroutine to exit before starting a new generation, skips pre-boot queued updates (`offset=-1`), and backs off exponentially on `409 Conflict` while reporting live `bot_status`.
+  * **Fail-Closed Private-DM Gate & Scope:** Every `message` and `callback_query` MUST satisfy `admin_chat_id > 0`, `chat.type == "private"`, `chat.id == admin_chat_id`, and `from.id == admin_chat_id` prior to dispatch (unauthorized, group, and channel updates are silently dropped). Supports `/start`, `/menu`, `/status`, `/online` (1-tap kick), `/expiring`, paginated `/users` & `/user <name>` (toggle, `+7d`/`+30d` extend, race-safe traffic reset, kick, get config, 2-step `60s` CSPRNG nonce delete using numeric user IDs for `<= 64B` `callback_data`), `/new` saved `user_plans` wizard (CSPRNG Argon2id SSH password + VLESS/Sub config card), and `/backup` + optional `auto_backup_telegram` push (`FlushNow` + `VACUUM INTO` + `io.Pipe` streaming `sendDocument` capped at `48 MiB`). All mutations log to `audit_logs` with `client_ip = "tgbot"`. Explicitly excludes DB restore, bulk delete, WebAdmin password/2FA changes, and `os/exec` / `internal/sysops` mutations.
 
 ### 5.9 OS Tuning, Firewall & Fail2ban (`internal/sysops` — CLI-Only Root)
 

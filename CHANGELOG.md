@@ -4,6 +4,21 @@ All notable changes to VexTunnel are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.7.0] - 2026-12-27
+
+### Added & Fixed
+
+- **Private Admin Telegram Bot (`internal/tgbot`, `internal/store`, `internal/adminapi`, `cmd/vextunnel`):**
+  - Added an opt-in outbound IPv4 `SafeDialer` (`"tcp4"`, redirects disabled) long-polling admin bot requiring zero inbound ports, guarded by a strict fail-closed private-DM `Admin Chat ID` gate (`chat.type == "private"`, `chat.id == admin_chat_id`, `from.id == admin_chat_id`) that silently drops unauthorized, group, and channel updates.
+  - Added generation-serialized live reload (`Reconfigure` waiting for prior poller exit with zero goroutine leaks), pre-boot stale update skipping (`offset=-1`), `409 Conflict` exponential backoff, and live `BotStatus` tracking (`off` / `active` / `conflict` / `error`).
+  - Implemented `/start`, `/menu`, `/status`, `/online` (1-tap session/user kick), `/expiring` (`<= 3d` or `>= 80%` quota), paginated `/users` & `/user <name>` (enable/disable toggle, `+7d`/`+30d` extend, race-safe traffic reset, kick, get VLESS/Sub/SSH config, and 2-step `60s` single-use CSPRNG nonce delete using numeric user IDs via `GetUserByID` for `<= 64B` `callback_data`), `/new` Plan Wizard (saved `user_plans` picker, CSPRNG Argon2id SSH credentials, exact first-use/fixed expiry semantics, and ready-to-forward VLESS/Sub config card), and `/backup` + optional `auto_backup_telegram` push streaming `VACUUM INTO` snapshots via `io.Pipe` `sendDocument` (`<= 48 MiB` cap) with actor `"tgbot"` audit logging.
+- **Rich HTML Outbound Alerts & Deduplicated Routing (`internal/notify`, `internal/config`):**
+  - Upgraded outbound Telegram alerts and Daily Digest cards to `parse_mode: "HTML"` with strict `html.EscapeString` escaping, rune-safe pre-escape truncation, and automatic plain-text retry fallback on HTTP `400` entity-parse errors.
+  - Added positive `Admin Chat ID` (`admin_chat_id`) alongside optional `Alert Chat ID` (`telegram_chat_id`) override via `EffectiveAlertChatID()` for single-delivery deduplicated alert routing with full backwards compatibility for existing `v2.6.0` configs.
+- **WebAdmin UI Polish & Bot Settings (`internal/webadmin`, `internal/adminapi`):**
+  - Fixed responsive `Users` table right-edge `ACTIONS` column clipping (sticky right-pinned actions with theme-aware backgrounds and flex viewport containment) and `#users-bulk-bar` right-edge `Delete` button clipping across laptop/desktop viewports.
+  - Extended `GET/PUT /v1/settings/notifications` and `Settings → Alerts & Notifications` under Strict CSP with `Admin Chat ID`, optional `Alert Chat ID`, interactive bot toggle (`bot_enabled`), auto-backup Telegram push toggle (`auto_backup_telegram`), and live `Bot Status` pill.
+
 ## [2.6.0] - 2026-12-27
 
 ### Added & Fixed
