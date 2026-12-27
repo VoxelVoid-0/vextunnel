@@ -17,7 +17,9 @@ func (b *Bot) sendMenu(ctx context.Context, cl *tgClient, chatID, msgID int64) {
 	sb.WriteString("• <code>/online</code> — Live sessions &amp; 1-tap kick\n")
 	sb.WriteString("• <code>/users [query]</code> — Browse or search users\n")
 	sb.WriteString("• <code>/user &lt;name&gt;</code> — Inspect &amp; manage a user\n")
-	sb.WriteString("• <code>/expiring</code> — Users expiring &lt;= 3d or &gt;= 80% quota")
+	sb.WriteString("• <code>/expiring</code> — Users expiring &lt;= 3d or &gt;= 80% quota\n")
+	sb.WriteString("• <code>/new</code> — Create a user from a saved plan\n")
+	sb.WriteString("• <code>/backup</code> — Create &amp; send SQLite backup")
 
 	markup := &InlineKeyboardMarkup{
 		InlineKeyboard: [][]InlineKeyboardButton{
@@ -29,29 +31,23 @@ func (b *Bot) sendMenu(ctx context.Context, cl *tgClient, chatID, msgID int64) {
 				{Text: "👥 Users", CallbackData: "u:l:0"},
 				{Text: "⏳ Expiring", CallbackData: "m:ex:0"},
 			},
+			{
+				{Text: "➕ New User", CallbackData: "n:p:0"},
+				{Text: "💾 Backup DB", CallbackData: "m:bk"},
+			},
 		},
 	}
-	b.sendOrEdit(ctx, cl, chatID, msgID, sb.String(), "VexTunnel Admin Bot - use /status, /online, /users, /user <name>, /expiring", markup)
+	b.sendOrEdit(ctx, cl, chatID, msgID, sb.String(), "VexTunnel Admin Bot - use /status, /online, /users, /user <name>, /expiring, /new, /backup", markup)
 }
 
 func (b *Bot) sendMenuHint(ctx context.Context, cl *tgClient, chatID int64) {
-	text := "Use <code>/menu</code> to open the admin dashboard, or run <code>/status</code>, <code>/online</code>, <code>/expiring</code>, <code>/users</code>, or <code>/user &lt;name&gt;</code>."
+	text := "Use <code>/menu</code> to open the admin dashboard, or run <code>/status</code>, <code>/online</code>, <code>/expiring</code>, <code>/users</code>, <code>/user &lt;name&gt;</code>, <code>/new</code>, or <code>/backup</code>."
 	markup := &InlineKeyboardMarkup{
 		InlineKeyboard: [][]InlineKeyboardButton{
 			{{Text: "🏠 Open Menu", CallbackData: "m:home"}},
 		},
 	}
 	b.sendOrEdit(ctx, cl, chatID, 0, text, "Use /menu to open the admin dashboard.", markup)
-}
-
-func (b *Bot) sendComingSoon(ctx context.Context, cl *tgClient, chatID, msgID int64, feature string) {
-	text := fmt.Sprintf("ℹ️ <b>%s</b> is coming in the next step.", esc(feature, 32))
-	markup := &InlineKeyboardMarkup{
-		InlineKeyboard: [][]InlineKeyboardButton{
-			{{Text: "🏠 Menu", CallbackData: "m:home"}},
-		},
-	}
-	b.sendOrEdit(ctx, cl, chatID, msgID, text, feature+" is coming in the next step.", markup)
 }
 
 func (b *Bot) sendStatus(ctx context.Context, cl *tgClient, chatID, msgID int64) {

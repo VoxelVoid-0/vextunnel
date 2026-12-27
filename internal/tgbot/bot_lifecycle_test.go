@@ -19,10 +19,19 @@ import (
 	"github.com/VoxelVoid-0/vextunnel/internal/store"
 )
 
+type recordedDocUpload struct {
+	ChatID    string
+	Caption   string
+	ParseMode string
+	Filename  string
+	Data      []byte
+}
+
 type recordedCall struct {
 	Method string
 	Body   map[string]any
 	Raw    string
+	Doc    *recordedDocUpload
 }
 
 type mockTGServer struct {
@@ -36,6 +45,7 @@ type mockTGServer struct {
 	errorLeft       int
 	errorBody       string
 	htmlParseFails  int
+	sendDocErr      string
 	calls           []recordedCall
 	getUpdatesCount int
 	activePolls     atomic.Int32
@@ -60,6 +70,12 @@ func (m *mockTGServer) handle(w http.ResponseWriter, r *http.Request) {
 	if len(parts) >= 2 {
 		method = parts[1]
 	}
+
+	if method == "sendDocument" {
+		m.handleSendDocument(w, r)
+		return
+	}
+
 	rawBytes, _ := io.ReadAll(r.Body)
 	var body map[string]any
 	if len(rawBytes) > 0 {
@@ -179,6 +195,57 @@ func (m *mockTGServer) handle(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error_code": 404, "description": "not found"})
 	}
+}
+
+func (m *mockTGServer) handleSendDocument(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	mr, err := r.MultipartReader()
+	if err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error_code": 400, "description": "expected multipart/form-data: " + err.Error()})
+		return
+	}
+	doc := &recordedDocUpload{}
+	for {
+		p, err := mr.NextPart()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error_code": 400, "description": "multipart read error: " + err.Error()})
+			return
+		}
+		data, _ := io.ReadAll(p)
+		switch p.FormName() {
+		case "chat_id":
+			doc.ChatID = string(data)
+		case "caption":
+			doc.Caption = string(data)
+		case "parse_mode":
+			doc.ParseMode = string(data)
+		case "document":
+			doc.Filename = p.FileName()
+			doc.Data = data
+		}
+	}
+
+	m.mu.Lock()
+	m.calls = append(m.calls, recordedCall{Method: "sendDocument", Doc: doc})
+	errDesc := m.sendDocErr
+	m.mu.Unlock()
+
+	select {
+	case m.notifyCh <- "sendDocument":
+	default:
+	}
+
+	if errDesc != "" {
+		w.WriteHeader(http.StatusBadGateway)
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error_code": 502, "description": errDesc})
+		return
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "result": map[string]any{"message_id": 77}})
 }
 
 func (m *mockTGServer) enqueue(updates ...Update) {

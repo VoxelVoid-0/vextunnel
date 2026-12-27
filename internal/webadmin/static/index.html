@@ -1028,10 +1028,14 @@
               <div class="section-head">
                 <div>
                   <h2 class="section-title">Telegram Bot</h2>
-                  <div class="section-sub">Deliver real-time alerts to a private operator chat or ops channel.</div>
+                  <div class="section-sub">Deliver HTML alerts, run private DM admin commands, and push scheduled .db backups.</div>
                 </div>
-                <span class="pill" id="notify-tg-state">Not configured</span>
+                <div class="notify-tg-head-pills">
+                  <span class="pill" id="notify-bot-status-pill" title="Interactive Admin Bot status">Off</span>
+                  <span class="pill" id="notify-tg-state">Not configured</span>
+                </div>
               </div>
+              <div class="notify-bot-error-box is-hidden mono-num" id="notify-bot-error-box" role="status" aria-live="polite"></div>
               <div class="stack-form settings-form">
                 <div class="form-row">
                   <div class="form-label-row">
@@ -1048,9 +1052,30 @@
                   <div class="field-hint mono-num" id="notify-tg-token-hint">Not configured</div>
                 </div>
                 <div class="form-row">
-                  <label class="form-label" for="notify-tg-chat-id">Chat ID</label>
-                  <input class="input mono-input" id="notify-tg-chat-id" type="text" autocomplete="off" spellcheck="false" placeholder="-1001234567890 or 987654321">
-                  <div class="field-hint">Both Bot Token and Chat ID must be set together to activate Telegram.</div>
+                  <label class="form-label" for="notify-tg-admin-chat-id">Admin Chat ID</label>
+                  <input class="input mono-input" id="notify-tg-admin-chat-id" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="e.g. 987654321 (private numeric DM ID)">
+                  <div class="field-hint">Private numeric DM ID for interactive bot commands and .db backups. Group/channel IDs are rejected.</div>
+                </div>
+                <div class="form-row">
+                  <label class="form-label" for="notify-tg-chat-id">Alert Chat ID (Optional Override)</label>
+                  <input class="input mono-input" id="notify-tg-chat-id" type="text" autocomplete="off" spellcheck="false" placeholder="Blank = route alerts to Admin Chat ID, or -100... ops channel">
+                  <div class="field-hint">Leave blank to route alerts to Admin Chat ID with zero duplicates.</div>
+                </div>
+                <div class="notify-event-list notify-bot-toggles">
+                  <label class="notify-event-row" for="notify-bot-enabled">
+                    <span class="notify-event-copy">
+                      <span class="notify-event-name">Enable Interactive Admin Bot</span>
+                      <span class="notify-event-desc">Outbound long-polling for /menu, /status, /new, /users, and /backup (private Admin DM only)</span>
+                    </span>
+                    <input type="checkbox" class="notify-toggle-input" id="notify-bot-enabled">
+                  </label>
+                  <label class="notify-event-row" for="notify-auto-backup-tg">
+                    <span class="notify-event-copy">
+                      <span class="notify-event-name">Send Scheduled Auto-Backups to Admin Chat ID</span>
+                      <span class="notify-event-desc">Push auto-vextunnel-*.db snapshots (&lt;= 48 MiB) to your private Admin DM</span>
+                    </span>
+                    <input type="checkbox" class="notify-toggle-input" id="notify-auto-backup-tg">
+                  </label>
                 </div>
               </div>
             </div>

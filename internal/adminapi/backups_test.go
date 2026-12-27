@@ -9,10 +9,12 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/VoxelVoid-0/vextunnel/internal/accounting"
+	"github.com/VoxelVoid-0/vextunnel/internal/notify"
 	"github.com/VoxelVoid-0/vextunnel/internal/store"
 )
 
@@ -237,5 +239,115 @@ func TestAutoBackupSchedulerPrunesStrictlyAutoPrefixOnly(t *testing.T) {
 		if !names[protected] {
 			t.Fatalf("protected snapshot %q was pruned!", protected)
 		}
+	}
+}
+
+type mockAutoBackupBot struct {
+	mu           sync.Mutex
+	calls        int
+	lastPath     string
+	lastFilename string
+	lastSize     int64
+	lastDeadline time.Duration
+	returnErr    error
+}
+
+func (m *mockAutoBackupBot) Reconfigure(notify.RuntimeConfig) {}
+func (m *mockAutoBackupBot) Status() notify.BotStatus {
+	return notify.BotStatus{State: notify.BotStateActive}
+}
+func (m *mockAutoBackupBot) SendAutoBackup(ctx context.Context, dbPath, filename string, sizeBytes int64) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.calls++
+	m.lastPath = dbPath
+	m.lastFilename = filename
+	m.lastSize = sizeBytes
+	if dl, ok := ctx.Deadline(); ok {
+		m.lastDeadline = time.Until(dl)
+	}
+	return m.returnErr
+}
+
+func TestAutoBackupSchedulerPushesToTelegramWhenEnabled(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	tmp := t.TempDir()
+	dbPath := filepath.Join(tmp, "vextunnel.db")
+	backupDir := filepath.Join(tmp, "backups")
+
+	st, err := store.Open(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+
+	botMock := &mockAutoBackupBot{}
+	now := time.Date(2026, 12, 27, 8, 0, 0, 0, time.UTC)
+	srv, err := New(Options{
+		AuthToken: "auto-tg-tok",
+		BackupDir: backupDir,
+		Store:     st,
+		Bot:       botMock,
+	})
+	if err != nil {
+		t.Fatalf("adminapi.New: %v", err)
+	}
+	srv.now = func() time.Time { return now }
+
+	// Enable auto-backup schedule.
+	if r := doAuthedReq(t, srv.Handler(), http.MethodPut, "/v1/backups/schedule",
+		[]byte(`{"enabled":true,"interval_hours":1,"retention_count":5}`), "auto-tg-tok", nil); r.Code != http.StatusOK {
+		t.Fatalf("PUT schedule = %d %s", r.Code, r.Body.String())
+	}
+
+	// 1. auto_backup_telegram=false -> SendAutoBackup must NOT run.
+	srv.checkAndRunAutoBackup(ctx)
+	botMock.mu.Lock()
+	c0 := botMock.calls
+	botMock.mu.Unlock()
+	if c0 != 0 {
+		t.Fatalf("expected 0 SendAutoBackup calls when disabled, got %d", c0)
+	}
+
+	// 2. Enable auto_backup_telegram with positive admin_chat_id + bot token.
+	putNotify, _ := json.Marshal(map[string]any{
+		"telegram_bot_token":   "123456:AUTO_BK_TOKEN",
+		"admin_chat_id":        987654321,
+		"auto_backup_telegram": true,
+	})
+	if r := doAuthedReq(t, srv.Handler(), http.MethodPut, "/v1/settings/notifications",
+		putNotify, "auto-tg-tok", nil); r.Code != http.StatusOK {
+		t.Fatalf("PUT notifications = %d %s", r.Code, r.Body.String())
+	}
+
+	// Advance clock so next auto-backup is due; simulate upload failure to ensure local backup still succeeds.
+	now = now.Add(2 * time.Hour)
+	botMock.mu.Lock()
+	botMock.returnErr = context.DeadlineExceeded
+	botMock.mu.Unlock()
+
+	srv.checkAndRunAutoBackup(ctx)
+
+	botMock.mu.Lock()
+	calls := botMock.calls
+	lastPath := botMock.lastPath
+	lastFilename := botMock.lastFilename
+	lastSize := botMock.lastSize
+	lastDeadline := botMock.lastDeadline
+	botMock.mu.Unlock()
+
+	if calls != 1 {
+		t.Fatalf("expected 1 SendAutoBackup call when enabled, got %d", calls)
+	}
+	if !strings.HasPrefix(lastFilename, "auto-vextunnel-") || !strings.HasSuffix(lastFilename, ".db") || lastSize <= 0 {
+		t.Fatalf("unexpected auto-backup upload metadata: file=%q size=%d", lastFilename, lastSize)
+	}
+	if lastDeadline < 90*time.Second {
+		t.Fatalf("expected dedicated ~2m upload context deadline (>90s), got %v", lastDeadline)
+	}
+	if _, err := store.ValidateBackupFile(ctx, lastPath, store.MaxWebRestoreDBBytes); err != nil {
+		t.Fatalf("local auto-backup file invalid after upload error: %v", err)
 	}
 }

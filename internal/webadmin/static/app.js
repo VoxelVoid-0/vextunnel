@@ -6093,6 +6093,45 @@
     }
   }
 
+  function syncBotStatusPill(botStatus) {
+    var st = (botStatus && botStatus.state) ? String(botStatus.state).toLowerCase() : 'off';
+    var uname = (botStatus && botStatus.bot_username) ? String(botStatus.bot_username).trim() : '';
+    var lastErr = (botStatus && botStatus.last_error) ? String(botStatus.last_error).trim() : '';
+    var pill = byId('notify-bot-status-pill');
+    if (pill) {
+      if (st === 'active') {
+        pill.textContent = uname ? ('Active · @' + uname) : 'Active';
+        pill.className = 'pill pill-ok';
+      } else if (st === 'conflict') {
+        pill.textContent = 'Conflict';
+        pill.className = 'pill pill-warn';
+      } else if (st === 'error') {
+        pill.textContent = 'Error';
+        pill.className = 'pill pill-danger';
+      } else {
+        pill.textContent = 'Off';
+        pill.className = 'pill';
+      }
+    }
+    var errBox = byId('notify-bot-error-box');
+    if (errBox) {
+      if (st !== 'off' && lastErr) {
+        errBox.textContent = lastErr;
+        errBox.classList.remove('is-hidden');
+      } else {
+        errBox.textContent = '';
+        errBox.classList.add('is-hidden');
+      }
+    }
+  }
+
+  function hasTelegramChatTarget(cfg) {
+    if (!cfg) return false;
+    var adminID = Number(cfg.admin_chat_id) || 0;
+    var alertChat = String(cfg.telegram_chat_id || '').trim();
+    return adminID > 0 || Boolean(alertChat);
+  }
+
   function syncNotifyUI() {
     var cfg = state.notify || {};
     var enabled = Boolean(cfg.enabled);
@@ -6113,19 +6152,28 @@
 
     var tgTokenEl = byId('notify-tg-token');
     if (tgTokenEl) tgTokenEl.value = '';
+    var tgAdminEl = byId('notify-tg-admin-chat-id');
+    if (tgAdminEl) tgAdminEl.value = (Number(cfg.admin_chat_id) > 0) ? String(cfg.admin_chat_id) : '';
     var tgChatEl = byId('notify-tg-chat-id');
     if (tgChatEl) tgChatEl.value = cfg.telegram_chat_id || '';
+    var botEnEl = byId('notify-bot-enabled');
+    if (botEnEl) botEnEl.checked = Boolean(cfg.bot_enabled);
+    var autoBkTgEl = byId('notify-auto-backup-tg');
+    if (autoBkTgEl) autoBkTgEl.checked = Boolean(cfg.auto_backup_telegram);
+
     var tgSet = Boolean(cfg.telegram_bot_token_set);
+    var tgHasChat = hasTelegramChatTarget(cfg);
     var tgState = byId('notify-tg-state');
     if (tgState) {
-      tgState.textContent = (tgSet && cfg.telegram_chat_id) ? 'Configured ••••' : 'Not configured';
-      tgState.className = (tgSet && cfg.telegram_chat_id) ? 'pill pill-ok' : 'pill';
+      tgState.textContent = (tgSet && tgHasChat) ? 'Configured ••••' : 'Not configured';
+      tgState.className = (tgSet && tgHasChat) ? 'pill pill-ok' : 'pill';
     }
+    syncBotStatusPill(cfg.bot_status);
     setText('notify-tg-token-hint', tgSet
       ? ('Configured · ' + (cfg.telegram_bot_token_masked || '••••••••') + ' (leave blank to keep)')
       : 'Not configured');
     var tgClear = byId('notify-tg-clear-btn');
-    if (tgClear) tgClear.disabled = !tgSet && !cfg.telegram_chat_id;
+    if (tgClear) tgClear.disabled = !tgSet && !tgHasChat && !cfg.bot_enabled && !cfg.auto_backup_telegram;
 
     var whUrlEl = byId('notify-webhook-url');
     if (whUrlEl) whUrlEl.value = '';
@@ -6177,7 +6225,7 @@
 
     var testBtn = byId('notify-test-btn');
     if (testBtn) {
-      var hasAnyChannel = (tgSet && Boolean(cfg.telegram_chat_id)) || whSet;
+      var hasAnyChannel = (tgSet && tgHasChat) || whSet;
       testBtn.disabled = !hasAnyChannel;
     }
   }
@@ -6243,11 +6291,23 @@
       return;
     }
 
+    var clearTg = Boolean(state.notifyDirty.clearTgToken);
     var tgTokenRaw = (byId('notify-tg-token') ? byId('notify-tg-token').value : '').trim();
+    var tgAdminRaw = (byId('notify-tg-admin-chat-id') ? byId('notify-tg-admin-chat-id').value : '').trim();
     var tgChatRaw = (byId('notify-tg-chat-id') ? byId('notify-tg-chat-id').value : '').trim();
+    var botEnabled = !clearTg && Boolean(byId('notify-bot-enabled') && byId('notify-bot-enabled').checked);
+    var autoBackupTg = !clearTg && Boolean(byId('notify-auto-backup-tg') && byId('notify-auto-backup-tg').checked);
     var whUrlRaw = (byId('notify-webhook-url') ? byId('notify-webhook-url').value : '').trim();
     var whSecRaw = (byId('notify-webhook-secret') ? byId('notify-webhook-secret').value : '').trim();
 
+    if (!clearTg && tgAdminRaw && !/^[1-9][0-9]*$/.test(tgAdminRaw)) {
+      showToast('Admin Chat ID must be a positive private numeric user ID (negative group/channel IDs are not allowed).', true);
+      return;
+    }
+    if (!clearTg && (botEnabled || autoBackupTg) && !tgAdminRaw) {
+      showToast('Admin Chat ID is required to enable Interactive Admin Bot or Telegram Auto-Backups.', true);
+      return;
+    }
     if (whUrlRaw && !NOTIFY_HTTP_URL_RE.test(whUrlRaw)) {
       showToast('Webhook URL must start with http or https and include a host.', true);
       return;
@@ -6255,7 +6315,10 @@
 
     var payload = {
       enabled: enabled,
-      telegram_chat_id: state.notifyDirty.clearTgToken ? '' : tgChatRaw,
+      admin_chat_id: clearTg ? 0 : (tgAdminRaw || 0),
+      telegram_chat_id: clearTg ? '' : tgChatRaw,
+      bot_enabled: botEnabled,
+      auto_backup_telegram: autoBackupTg,
       cooldown_sec: cooldownSec,
       events: {
         daemon_lifecycle: Boolean(byId('notify-ev-daemon') && byId('notify-ev-daemon').checked),
@@ -6343,7 +6406,7 @@
       .finally(function () {
         btn.textContent = origText;
         var cfg = state.notify || {};
-        var hasAnyChannel = (Boolean(cfg.telegram_bot_token_set) && Boolean(cfg.telegram_chat_id)) || Boolean(cfg.webhook_url_set);
+        var hasAnyChannel = (Boolean(cfg.telegram_bot_token_set) && hasTelegramChatTarget(cfg)) || Boolean(cfg.webhook_url_set);
         btn.disabled = !hasAnyChannel;
       });
   }
@@ -6366,8 +6429,14 @@
       tgClearBtn.addEventListener('click', function () {
         state.notifyDirty.clearTgToken = true;
         if (tgTokenEl) tgTokenEl.value = '';
+        var adminEl = byId('notify-tg-admin-chat-id');
+        if (adminEl) adminEl.value = '';
         var chatEl = byId('notify-tg-chat-id');
         if (chatEl) chatEl.value = '';
+        var botEnEl = byId('notify-bot-enabled');
+        if (botEnEl) botEnEl.checked = false;
+        var autoBkTgEl = byId('notify-auto-backup-tg');
+        if (autoBkTgEl) autoBkTgEl.checked = false;
         setText('notify-tg-token-hint', 'Telegram credentials will be cleared on save');
       });
     }

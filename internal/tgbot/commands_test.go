@@ -68,6 +68,7 @@ func newCommandTestHarness(t *testing.T, nowFn func() time.Time) (*Bot, *store.S
 		Config:     cfg,
 		BaseURL:    mock.srv.URL,
 		Version:    "v2.7.0-test",
+		BackupDir:  t.TempDir(),
 		StartedAt:  nowFn().Add(-2 * time.Hour),
 		Store:      st,
 		Accounting: acct,

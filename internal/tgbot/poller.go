@@ -167,6 +167,9 @@ func (b *Bot) handleMessage(ctx context.Context, cl *tgClient, msg *Message) {
 	chatID := msg.Chat.ID
 
 	if !strings.HasPrefix(text, "/") {
+		if b.handleWizardTextInput(ctx, cl, chatID, text) {
+			return
+		}
 		b.sendMenuHint(ctx, cl, chatID)
 		return
 	}
@@ -174,7 +177,10 @@ func (b *Bot) handleMessage(ctx context.Context, cl *tgClient, msg *Message) {
 	cmd, args := parseCommand(text)
 	switch cmd {
 	case "/start", "/menu":
+		b.clearPendingWizard()
 		b.sendMenu(ctx, cl, chatID, 0)
+	case "/cancel":
+		b.handleCancelCommand(ctx, cl, chatID)
 	case "/status":
 		b.sendStatus(ctx, cl, chatID, 0)
 	case "/online":
@@ -185,8 +191,10 @@ func (b *Bot) handleMessage(ctx context.Context, cl *tgClient, msg *Message) {
 		b.sendUsersList(ctx, cl, chatID, 0, 0, args)
 	case "/user":
 		b.handleUserCommand(ctx, cl, chatID, args)
-	case "/new", "/backup":
-		b.sendComingSoon(ctx, cl, chatID, 0, cmd)
+	case "/new":
+		b.startNewUserWizard(ctx, cl, chatID, 0, 0)
+	case "/backup":
+		b.handleBackupCommand(ctx, cl, chatID)
 	default:
 		b.sendMenuHint(ctx, cl, chatID)
 	}
@@ -207,6 +215,7 @@ func (b *Bot) handleCallback(ctx context.Context, cl *tgClient, cb *CallbackQuer
 	case "m":
 		switch parts[1] {
 		case "home":
+			b.clearPendingWizard()
 			_ = cl.answerCallback(ctx, cb.ID, "", false)
 			b.sendMenu(ctx, cl, chatID, msgID)
 		case "st":
@@ -221,8 +230,8 @@ func (b *Bot) handleCallback(ctx context.Context, cl *tgClient, cb *CallbackQuer
 			_ = cl.answerCallback(ctx, cb.ID, "", false)
 			b.sendExpiring(ctx, cl, chatID, msgID, page)
 		case "bk":
-			_ = cl.answerCallback(ctx, cb.ID, "Coming in next step", false)
-			b.sendComingSoon(ctx, cl, chatID, msgID, "/backup")
+			_ = cl.answerCallback(ctx, cb.ID, "Creating backup...", false)
+			b.handleBackupCommand(ctx, cl, chatID)
 		default:
 			_ = cl.answerCallback(ctx, cb.ID, "Unsupported action", false)
 		}
@@ -231,8 +240,7 @@ func (b *Bot) handleCallback(ctx context.Context, cl *tgClient, cb *CallbackQuer
 	case "u":
 		b.handleUserCallback(ctx, cl, cb, parts)
 	case "n":
-		_ = cl.answerCallback(ctx, cb.ID, "Coming in next step", false)
-		b.sendComingSoon(ctx, cl, chatID, msgID, "/new")
+		b.handleNewWizardCallback(ctx, cl, cb, parts)
 	default:
 		_ = cl.answerCallback(ctx, cb.ID, "Unsupported action", false)
 	}

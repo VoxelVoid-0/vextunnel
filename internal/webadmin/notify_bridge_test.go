@@ -15,6 +15,26 @@ import (
 	"github.com/VoxelVoid-0/vextunnel/internal/store"
 )
 
+type stubBotController struct {
+	status notify.BotStatus
+	last   notify.RuntimeConfig
+}
+
+func (s *stubBotController) Reconfigure(cfg notify.RuntimeConfig) {
+	s.last = cfg
+	if cfg.BotEnabled && cfg.TelegramBotToken != "" && cfg.AdminChatID > 0 {
+		s.status = notify.BotStatus{State: notify.BotStateActive, BotUsername: "bridge_ops_bot"}
+	} else {
+		s.status = notify.BotStatus{State: notify.BotStateOff}
+	}
+}
+
+func (s *stubBotController) Status() notify.BotStatus { return s.status }
+
+func (s *stubBotController) SendAutoBackup(context.Context, string, string, int64) error {
+	return nil
+}
+
 func TestWebAdminNotificationsSubTabCSPAndBridgeRoundTrip(t *testing.T) {
 	t.Parallel()
 
@@ -46,10 +66,12 @@ func TestWebAdminNotificationsSubTabCSPAndBridgeRoundTrip(t *testing.T) {
 		_ = disp.Close(cctx)
 	})
 
+	stubBot := &stubBotController{status: notify.BotStatus{State: notify.BotStateOff}}
 	adminSrv, err := adminapi.New(adminapi.Options{
 		BackupDir: filepath.Join(tmp, "backups"),
 		Store:     st,
 		Notifier:  disp,
+		Bot:       stubBot,
 	})
 	if err != nil {
 		t.Fatalf("adminapi.New: %v", err)
@@ -101,6 +123,12 @@ func TestWebAdminNotificationsSubTabCSPAndBridgeRoundTrip(t *testing.T) {
 		`id="panel-settings-notifications"`,
 		`id="notify-settings-form"`,
 		`id="notify-status-pill"`,
+		`id="notify-bot-status-pill"`,
+		`id="notify-bot-error-box"`,
+		`id="notify-tg-admin-chat-id"`,
+		`id="notify-tg-chat-id"`,
+		`id="notify-bot-enabled"`,
+		`id="notify-auto-backup-tg"`,
 		`id="notify-stats-strip"`,
 		`id="notify-webhook-badge"`,
 		`id="notify-ev-backup"`,
@@ -124,15 +152,52 @@ func TestWebAdminNotificationsSubTabCSPAndBridgeRoundTrip(t *testing.T) {
 		t.Fatalf("PUT notifications without CSRF = %d, want 403", noCSRF.Code)
 	}
 
-	// Authenticated bridge PUT + POST test round-trip.
+	// Reject negative admin_chat_id (group/channel IDs are not allowed).
+	badAdminRec := doJSONReq(t, webSrv.Handler(), http.MethodPut, base+"/api/v1/settings/notifications",
+		`{"telegram_bot_token":"123456:BRIDGE_TOK","admin_chat_id":-1001234567890}`, sessCookie, loginOut.CSRFToken)
+	if badAdminRec.Code != http.StatusBadRequest {
+		t.Fatalf("PUT negative admin_chat_id = %d, want 400", badAdminRec.Code)
+	}
+
+	// Authenticated bridge PUT + GET bot settings + POST test round-trip.
 	putBody, _ := json.Marshal(map[string]any{
-		"enabled":     true,
-		"webhook_url": whSrv.URL + "/notify",
+		"enabled":              true,
+		"telegram_bot_token":   "123456:BRIDGE_TOK",
+		"admin_chat_id":        "987654321",
+		"telegram_chat_id":     "",
+		"telegram_api_base":    whSrv.URL,
+		"bot_enabled":          true,
+		"auto_backup_telegram": true,
+		"webhook_url":          whSrv.URL + "/notify",
 	})
 	putRec := doJSONReq(t, webSrv.Handler(), http.MethodPut, base+"/api/v1/settings/notifications",
 		string(putBody), sessCookie, loginOut.CSRFToken)
 	if putRec.Code != http.StatusOK {
 		t.Fatalf("bridge PUT notifications = %d %s", putRec.Code, putRec.Body.String())
+	}
+
+	getRec := doJSONReq(t, webSrv.Handler(), http.MethodGet, base+"/api/v1/settings/notifications",
+		"", sessCookie, "")
+	if getRec.Code != http.StatusOK {
+		t.Fatalf("bridge GET notifications = %d %s", getRec.Code, getRec.Body.String())
+	}
+	var got struct {
+		AdminChatID          int64            `json:"admin_chat_id"`
+		TelegramChatID       string           `json:"telegram_chat_id"`
+		EffectiveAlertChatID string           `json:"effective_alert_chat_id"`
+		BotEnabled           bool             `json:"bot_enabled"`
+		AutoBackupTelegram   bool             `json:"auto_backup_telegram"`
+		BotStatus            notify.BotStatus `json:"bot_status"`
+	}
+	if err := json.Unmarshal(getRec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("unmarshal GET notifications: %v", err)
+	}
+	if got.AdminChatID != 987654321 || got.TelegramChatID != "" || got.EffectiveAlertChatID != "987654321" ||
+		!got.BotEnabled || !got.AutoBackupTelegram || got.BotStatus.State != notify.BotStateActive || got.BotStatus.BotUsername != "bridge_ops_bot" {
+		t.Fatalf("unexpected bridge GET bot settings round-trip: %+v", got)
+	}
+	if strings.Contains(getRec.Body.String(), "123456:BRIDGE_TOK") {
+		t.Fatalf("GET notifications leaked raw telegram_bot_token")
 	}
 
 	testRec := doJSONReq(t, webSrv.Handler(), http.MethodPost, base+"/api/v1/notifications/test",

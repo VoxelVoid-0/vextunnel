@@ -1,8 +1,11 @@
 package tgbot
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"fmt"
 	"html"
+	"math/big"
 	"net"
 	"sort"
 	"strconv"
@@ -14,7 +17,31 @@ import (
 	"github.com/VoxelVoid-0/vextunnel/internal/store"
 )
 
-const listPageSize = 8
+const (
+	listPageSize        = 8
+	sshPasswordAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+)
+
+func generateSSHPassword(length int) (string, error) {
+	maxIdx := big.NewInt(int64(len(sshPasswordAlphabet)))
+	out := make([]byte, length)
+	for i := range out {
+		n, err := rand.Int(rand.Reader, maxIdx)
+		if err != nil {
+			return "", err
+		}
+		out[i] = sshPasswordAlphabet[n.Int64()]
+	}
+	return string(out), nil
+}
+
+func generateRandomHex(numBytes int) (string, error) {
+	buf := make([]byte, numBytes)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(buf), nil
+}
 
 func truncateRunes(s string, max int) string {
 	if max <= 0 || utf8.RuneCountInString(s) <= max {
@@ -125,6 +152,23 @@ func formatQuotaSummary(used, quota int64) string {
 		pct = 100
 	}
 	return fmt.Sprintf("%s / %s (%.0f%%)", formatBytes(used), formatBytes(quota), pct)
+}
+
+func formatPlanQuota(quotaBytes int64) string {
+	if quotaBytes <= 0 {
+		return "Unlimited"
+	}
+	return formatBytes(quotaBytes)
+}
+
+func formatPlanExpiry(days int, firstUse bool) string {
+	if days <= 0 {
+		return "Unlimited"
+	}
+	if firstUse {
+		return fmt.Sprintf("%dd (first use)", days)
+	}
+	return fmt.Sprintf("%dd", days)
 }
 
 func statusEmoji(status string) string {

@@ -2,11 +2,11 @@ package tgbot
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/VoxelVoid-0/vextunnel/internal/accounting"
@@ -22,11 +22,9 @@ const (
 
 	deleteConfirmTTL = 60 * time.Second
 	maxDeleteConfirm = 64
+	wizardTTL        = 5 * time.Minute
 	auditActorBot    = "tgbot"
 )
-
-// ErrAutoBackupNotImplemented is returned by SendAutoBackup prior to Part 3 wiring.
-var ErrAutoBackupNotImplemented = errors.New("tgbot: telegram auto-backup upload is not implemented yet")
 
 // Options configures a private-admin Telegram Bot instance.
 type Options struct {
@@ -77,6 +75,11 @@ type Bot struct {
 
 	deleteMu       sync.Mutex
 	deleteConfirms map[string]deleteConfirm
+
+	wizardMu   sync.Mutex
+	pendingNew *pendingWizard
+
+	backupInFlight atomic.Bool
 }
 
 // New constructs a Bot without starting any background polling goroutine yet.
@@ -190,6 +193,7 @@ func (b *Bot) Reconfigure(next notify.RuntimeConfig) {
 
 	b.stopPollerLocked()
 	b.clearDeleteConfirms()
+	b.clearPendingWizard()
 
 	if !wantRunning {
 		b.setStatus(notify.BotStatus{State: notify.BotStateOff})
@@ -227,6 +231,7 @@ func (b *Bot) Stop(ctx context.Context) error {
 		}
 	}
 	b.clearDeleteConfirms()
+	b.clearPendingWizard()
 	b.setStatus(notify.BotStatus{State: notify.BotStateOff})
 	return err
 }
@@ -247,12 +252,6 @@ func (b *Bot) Status() notify.BotStatus {
 		st.State = notify.BotStateOff
 	}
 	return st
-}
-
-// SendAutoBackup satisfies adminapi.BotController; streaming sendDocument
-// upload is implemented in Part 3.
-func (b *Bot) SendAutoBackup(_ context.Context, _, _ string, _ int64) error {
-	return ErrAutoBackupNotImplemented
 }
 
 func (b *Bot) shouldRun(cfg notify.RuntimeConfig) bool {

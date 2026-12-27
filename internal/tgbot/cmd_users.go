@@ -210,29 +210,20 @@ func (b *Bot) sendUserCard(ctx context.Context, cl *tgClient, chatID, msgID, use
 	b.sendOrEdit(ctx, cl, chatID, msgID, sb.String(), "User "+u.Username, markup)
 }
 
-func (b *Bot) sendUserConfig(ctx context.Context, cl *tgClient, chatID, userID int64) {
-	u, err := b.opts.Store.GetUserByID(ctx, userID)
-	if err != nil {
-		b.sendOrEdit(ctx, cl, chatID, 0, "❌ User not found.", "User not found.", menuOnlyMarkup())
-		return
-	}
-
+func (b *Bot) writeConfigSections(ctx context.Context, sb *strings.Builder, u *store.User, showSSH bool, oneTimeSSHPass string) {
 	title, _ := portal.ResolvePortalBranding(ctx, b.opts.Store, b.opts.Portal.Title, "")
 	vlessLinks := portal.BuildVLESSURIs(*u, b.opts.Portal.PublicHost, title, b.opts.VLESS, b.opts.Listeners)
 	subURL := b.opts.Portal.SubURL(u.SubToken)
 
-	var sb strings.Builder
-	fmt.Fprintf(&sb, "🔗 <b>Connection Config:</b> <code>%s</code>\n", esc(u.Username, 64))
-
 	if subURL != "" {
-		fmt.Fprintf(&sb, "\n<b>Subscription Portal:</b>\n<code>%s</code>\n", esc(subURL, 256))
+		fmt.Fprintf(sb, "\n<b>Subscription Portal:</b>\n<code>%s</code>\n", esc(subURL, 256))
 	}
 
 	if len(vlessLinks) > 0 {
 		sb.WriteString("\n<b>VLESS URIs:</b>\n")
 		for _, lnk := range vlessLinks {
 			entry := fmt.Sprintf("• <b>%s</b>\n<code>%s</code>\n", esc(lnk.Label, 64), esc(lnk.URI, 512))
-			if sb.Len()+len(entry) > maxTelegramRunes-300 {
+			if sb.Len()+len(entry) > maxTelegramRunes-400 {
 				sb.WriteString("<i>...additional links available in Subscription Portal</i>\n")
 				break
 			}
@@ -240,22 +231,45 @@ func (b *Bot) sendUserConfig(ctx context.Context, cl *tgClient, chatID, userID i
 		}
 	}
 
-	if u.HasProtocol(store.ProtoSSH) {
+	if showSSH {
 		host := strings.TrimSpace(b.opts.Portal.PublicHost)
 		if host == "" {
 			host = "your-server-host"
 		}
-		sb.WriteString("\n<b>SSH Credentials:</b>\n")
-		fmt.Fprintf(&sb, "• Host: <code>%s</code>\n", esc(host, 128))
+		if oneTimeSSHPass != "" {
+			sb.WriteString("\n<b>SSH Credentials (shown once):</b>\n")
+		} else {
+			sb.WriteString("\n<b>SSH Credentials:</b>\n")
+		}
+		fmt.Fprintf(sb, "• Host: <code>%s</code>\n", esc(host, 128))
 		if eps := collectSSHListenerEndpoints(b.opts.Listeners); len(eps) > 0 {
-			fmt.Fprintf(&sb, "• Ports: <code>%s</code>\n", esc(strings.Join(eps, ", "), 128))
+			fmt.Fprintf(sb, "• Ports: <code>%s</code>\n", esc(strings.Join(eps, ", "), 128))
 		}
-		fmt.Fprintf(&sb, "• Username: <code>%s</code>\n", esc(u.Username, 64))
+		fmt.Fprintf(sb, "• Username: <code>%s</code>\n", esc(u.Username, 64))
+		if oneTimeSSHPass != "" {
+			fmt.Fprintf(sb, "• Password: <code>%s</code>\n", esc(oneTimeSSHPass, 64))
+		}
 		if b.opts.UDPGWEnabled && b.opts.UDPGWPort > 0 {
-			fmt.Fprintf(&sb, "• UDPGW Port: <code>%d</code>\n", b.opts.UDPGWPort)
+			fmt.Fprintf(sb, "• UDPGW Port: <code>%d</code>\n", b.opts.UDPGWPort)
 		}
-		sb.WriteString("• <i>SSH password is stored hashed (Argon2id) and is only displayed once upon creation.</i>")
+		if oneTimeSSHPass != "" {
+			sb.WriteString("<i>Save this SSH password now — it is stored hashed (Argon2id) and will not be displayed again.</i>")
+		} else {
+			sb.WriteString("• <i>SSH password is stored hashed (Argon2id) and is only displayed once upon creation.</i>")
+		}
 	}
+}
+
+func (b *Bot) sendUserConfig(ctx context.Context, cl *tgClient, chatID, userID int64) {
+	u, err := b.opts.Store.GetUserByID(ctx, userID)
+	if err != nil {
+		b.sendOrEdit(ctx, cl, chatID, 0, "❌ User not found.", "User not found.", menuOnlyMarkup())
+		return
+	}
+
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "🔗 <b>Connection Config:</b> <code>%s</code>\n", esc(u.Username, 64))
+	b.writeConfigSections(ctx, &sb, u, u.HasProtocol(store.ProtoSSH), "")
 
 	markup := &InlineKeyboardMarkup{
 		InlineKeyboard: [][]InlineKeyboardButton{

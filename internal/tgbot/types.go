@@ -73,6 +73,12 @@ type apiResponse[T any] struct {
 	Description string `json:"description,omitempty"`
 }
 
+type pendingWizard struct {
+	PlanID    int64
+	PlanName  string
+	ExpiresAt time.Time
+}
+
 type deleteConfirm struct {
 	UserID    int64
 	Username  string

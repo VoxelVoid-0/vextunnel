@@ -263,6 +263,30 @@ func (s *Server) checkAndRunAutoBackup(ctx context.Context) {
 			Key:      name,
 		})
 	}
+	cancel()
+
+	// Derive a dedicated 2m upload context strictly AFTER the 30s VACUUM INTO finishes.
+	if s.opts.Bot != nil && ctx.Err() == nil {
+		s.pushAutoBackupToTelegram(ctx, dest, name)
+	}
+}
+
+func (s *Server) pushAutoBackupToTelegram(ctx context.Context, dest, name string) {
+	notifyCfg, err := s.loadNotifyConfig(ctx)
+	if err != nil || !notifyCfg.AutoBackupTelegram || strings.TrimSpace(notifyCfg.TelegramBotToken) == "" || notifyCfg.AdminChatID <= 0 {
+		return
+	}
+	info, err := os.Lstat(dest)
+	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+		return
+	}
+	uploadCtx, uploadCancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer uploadCancel()
+	if err := s.opts.Bot.SendAutoBackup(uploadCtx, dest, name, info.Size()); err != nil && ctx.Err() == nil {
+		s.logger.Warn("scheduled auto-backup telegram upload failed",
+			"file", name,
+			"err", notify.Redact(err.Error(), notifyCfg.TelegramBotToken))
+	}
 }
 
 // pruneAutoBackups deletes excess auto-vextunnel-*.db files beyond retentionCount.

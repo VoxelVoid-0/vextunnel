@@ -3753,6 +3753,30 @@ html[data-sidebar="expanded"] .operator-status-dot {
   font-size: 0.7rem;
 }
 
+.notify-tg-head-pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.notify-bot-error-box {
+  margin-bottom: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--status-rose-border);
+  background: var(--status-rose-soft);
+  color: var(--status-rose);
+  font-size: 0.75rem;
+  line-height: 1.35;
+  word-break: break-word;
+}
+
+.notify-bot-toggles {
+  margin-top: 4px;
+}
+
 .notify-event-list {
   display: flex;
   flex-direction: column;
