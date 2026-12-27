@@ -406,6 +406,7 @@ func TestVLESSTCPDebugLoggingOnIPv6AndDialFailure(t *testing.T) {
 func TestVLESSHandleStreamSafelyDeniesCmdMuxUntilWired(t *testing.T) {
 	t.Parallel()
 	fix := newTestFixture(t, 2, false)
+	fix.srv.udpEnabled = false
 	ctx := context.Background()
 	hash, _ := security.HashPasswordArgon2id("pw")
 	u, err := fix.st.CreateUser(ctx, store.User{Username: "mux_u", PasswordHash: hash, Protocols: "vless_tcp", MaxDevices: 2})
@@ -424,19 +425,13 @@ func TestVLESSHandleStreamSafelyDeniesCmdMuxUntilWired(t *testing.T) {
 		fix.drainPipeStream(ctx, clientIP, muxHdr)
 	}
 	if fix.limiter.IsBanned(clientIP) {
-		t.Fatal("valid UUID sending CmdMux must not trigger fail2ban IP ban")
+		t.Fatal("valid UUID sending CmdMux when udpEnabled=false must not trigger fail2ban IP ban")
 	}
 	if fix.acct.ActiveTCPConns() != 0 || fix.acct.ActiveUDPStreams() != 0 {
 		t.Fatalf("active counters leaked: tcp=%d udp=%d", fix.acct.ActiveTCPConns(), fix.acct.ActiveUDPStreams())
 	}
 	logs := fix.logs.String()
-	if !strings.Contains(logs, "event=vless_session_denied") || !strings.Contains(logs, ErrUnsupportedCommand.Error()) {
-		t.Fatalf("expected CmdMux denial log, got:\n%s", logs)
-	}
-
-	fix.srv.udpEnabled = false
-	fix.drainPipeStream(ctx, clientIP, muxHdr)
-	if !strings.Contains(fix.logs.String(), ErrUDPDisabled.Error()) {
-		t.Fatalf("expected ErrUDPDisabled when udpEnabled=false, got:\n%s", fix.logs.String())
+	if !strings.Contains(logs, "event=vless_session_denied") || !strings.Contains(logs, ErrUDPDisabled.Error()) {
+		t.Fatalf("expected ErrUDPDisabled denial log when udpEnabled=false, got:\n%s", logs)
 	}
 }

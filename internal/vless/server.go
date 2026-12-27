@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/VoxelVoid-0/vextunnel/internal/accounting"
@@ -76,8 +77,16 @@ type Server struct {
 	now               func() time.Time
 	logger            *slog.Logger
 	onIPBanned        func(ip netip.Addr, failures int)
-	validateUDPTarget func(ip netip.Addr, port uint16) error
-	dummyUUID         [16]byte
+	validateUDPTarget   func(ip netip.Addr, port uint16) error
+	dummyUUID           [16]byte
+	dnsCache            *udpDNSCache
+	xudpReg             *xudpRegistry
+	xudpNATIdleTimeout  time.Duration
+	xudpReaperInterval  time.Duration
+	maxGlobalUDPSockets int
+	maxGlobalIDsPerUser int
+	globalUDPSockets    atomic.Int64
+	xudpBufPool         sync.Pool
 
 	touchMu     sync.Mutex
 	lastDBTouch map[string]int64
@@ -138,25 +147,38 @@ func New(opts Options) (*Server, error) {
 	var dummy [16]byte
 	_, _ = rand.Read(dummy[:])
 
-	return &Server{
-		store:             opts.Store,
-		acct:              opts.Accounting,
-		router:            opts.Router,
-		resolver:          resolver,
-		rateLimiter:       opts.AuthRateLimiter,
-		preAuthTimeout:    preAuth,
-		dialTimeout:       dialTimeout,
-		udpEnabled:        opts.UDPEnabled,
-		udpIdleTimeout:    udpIdle,
-		udpDNSTimeout:     udpDNS,
-		maxUDPPerUser:     maxUDP,
-		now:               nowFn,
-		logger:            logger,
-		onIPBanned:        opts.OnIPBanned,
-		validateUDPTarget: validateUDP,
-		dummyUUID:         dummy,
-		lastDBTouch:       make(map[string]int64),
-	}, nil
+	srv := &Server{
+		store:               opts.Store,
+		acct:                opts.Accounting,
+		router:              opts.Router,
+		resolver:            resolver,
+		rateLimiter:         opts.AuthRateLimiter,
+		preAuthTimeout:      preAuth,
+		dialTimeout:         dialTimeout,
+		udpEnabled:          opts.UDPEnabled,
+		udpIdleTimeout:      udpIdle,
+		udpDNSTimeout:       udpDNS,
+		maxUDPPerUser:       maxUDP,
+		now:                 nowFn,
+		logger:              logger,
+		onIPBanned:          opts.OnIPBanned,
+		validateUDPTarget:   validateUDP,
+		dummyUUID:           dummy,
+		xudpNATIdleTimeout:  defaultXUDPNATIdleTimeout,
+		xudpReaperInterval:  defaultXUDPReaperInterval,
+		maxGlobalUDPSockets: defaultMaxGlobalUDPSockets,
+		maxGlobalIDsPerUser: defaultMaxGlobalIDsPerUser,
+		xudpBufPool: sync.Pool{
+			New: func() any {
+				b := make([]byte, MuxUDPDataHeaderLen+MaxUDPFramePayload+1)
+				return &b
+			},
+		},
+		lastDBTouch: make(map[string]int64),
+	}
+	srv.dnsCache = newUDPDNSCache(resolver, dialTimeout, nowFn)
+	srv.xudpReg = newXUDPRegistry(srv)
+	return srv, nil
 }
 
 // HandleStream parses the VLESS v0 header, authenticates the user UUID, enforces
@@ -257,6 +279,14 @@ func (s *Server) HandleStream(ctx context.Context, conn net.Conn, clientIP netip
 				"username", user.Username,
 				"ip", clientIP.String(),
 				"target", net.JoinHostPort(req.Host, strconv.Itoa(int(req.Port))),
+				"err", err,
+			)
+		}
+	case CmdMux:
+		if err := s.handleMux(streamCtx, countedConn, sess, user.Username, clientIP); err != nil {
+			s.logger.Debug("vless xudp mux stream ended",
+				"username", user.Username,
+				"ip", clientIP.String(),
 				"err", err,
 			)
 		}

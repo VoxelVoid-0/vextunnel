@@ -105,9 +105,6 @@ func (s *Server) checkPolicy(user *store.User, proto accounting.SessionProto, cm
 	if (cmd == CmdUDP || cmd == CmdMux) && !s.udpEnabled {
 		return ErrUDPDisabled.Error()
 	}
-	if cmd == CmdMux {
-		return ErrUnsupportedCommand.Error()
-	}
 	return ""
 }
 
