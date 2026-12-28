@@ -96,6 +96,40 @@ func ApplyFirewall(ctx context.Context, runner Runner, backend string, tcpPorts 
 	}
 }
 
+// PruneUFWPorts deletes explicitly requested stale TCP port allow rules on
+// ufw-active hosts. It is a strict no-op on iptables-only or firewall-less hosts,
+// never touches SSH port 22, and ignores out-of-range ports.
+func PruneUFWPorts(ctx context.Context, runner Runner, ports []int) error {
+	if runner == nil {
+		return fmt.Errorf("%w: nil runner", ErrInvalidInput)
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if DetectFirewall(ctx, runner) != FirewallUFW {
+		return nil
+	}
+	seen := make(map[int]struct{}, len(ports))
+	toDelete := make([]int, 0, len(ports))
+	for _, p := range ports {
+		if p <= 0 || p > 65535 || p == 22 {
+			continue
+		}
+		if _, dup := seen[p]; dup {
+			continue
+		}
+		seen[p] = struct{}{}
+		toDelete = append(toDelete, p)
+	}
+	sort.Ints(toDelete)
+	for _, p := range toDelete {
+		if _, err := runner.Run(ctx, "ufw", "delete", "allow", fmt.Sprintf("%d/tcp", p)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func applyIPTables(ctx context.Context, runner Runner, ports []int) error {
 	if err := ensureChain(ctx, runner, chainInput); err != nil {
 		return err

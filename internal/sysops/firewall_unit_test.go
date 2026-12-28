@@ -283,3 +283,52 @@ func TestSyncFail2banIfInstalledAndApplyUpdateVersionGuard(t *testing.T) {
 		t.Fatalf("expected Force=true reinstall, got res=%+v downloads=%d", resForced, downloads.Load())
 	}
 }
+
+func TestPruneUFWPortsHostSeparationAndPort22Guard(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	// 1. iptables-only host (ufw inactive/absent): strict no-op, never runs ufw delete.
+	iptRunner := &mockRunner{
+		fn: func(name string, args ...string) ([]byte, error) {
+			if name == "ufw" {
+				return []byte("Status: inactive\n"), nil
+			}
+			if name == "iptables" {
+				return []byte("iptables v1.8.10\n"), nil
+			}
+			return nil, nil
+		},
+	}
+	if err := PruneUFWPorts(ctx, iptRunner, []int{8443, 2053}); err != nil {
+		t.Fatalf("PruneUFWPorts(iptables-only): %v", err)
+	}
+	for _, c := range iptRunner.calls {
+		if c.name == "ufw" && len(c.args) > 0 && c.args[0] == "delete" {
+			t.Fatalf("must never invoke ufw delete on iptables-only host: %+v", iptRunner.calls)
+		}
+	}
+
+	// 2. ufw-active host: skips port 22, <=0, >65535, deduplicates, and deletes stale ports.
+	ufwRunner := &mockRunner{
+		fn: func(name string, args ...string) ([]byte, error) {
+			if name == "ufw" && len(args) > 0 && args[0] == "status" {
+				return []byte("Status: active\n"), nil
+			}
+			return nil, nil
+		},
+	}
+	if err := PruneUFWPorts(ctx, ufwRunner, []int{0, -1, 22, 8443, 2053, 8443, 70000}); err != nil {
+		t.Fatalf("PruneUFWPorts(ufw): %v", err)
+	}
+	var deleted []string
+	for _, c := range ufwRunner.calls {
+		if c.name == "ufw" && len(c.args) == 3 && c.args[0] == "delete" && c.args[1] == "allow" {
+			deleted = append(deleted, c.args[2])
+		}
+	}
+	wantDeleted := []string{"2053/tcp", "8443/tcp"}
+	if !slices.Equal(deleted, wantDeleted) {
+		t.Fatalf("deleted ufw ports = %v, want %v (calls=%+v)", deleted, wantDeleted, ufwRunner.calls)
+	}
+}

@@ -21,10 +21,11 @@ func (a *App) menuAccessSetup(ctx context.Context, sc *bufio.Scanner) error {
 	fmt.Fprintln(out, "   4. Update SSL Certificates (Let's Encrypt / Cloudflare Origin / Disk)")
 	fmt.Fprintln(out, "   5. Configure VLESS Engine (Enable / WS Path / Transports)")
 	fmt.Fprintln(out, "   6. Manage Cloudflare Tunnel (Install / Replace Token / Uninstall)")
+	fmt.Fprintln(out, "   7. Manage Named Inbounds (Add / Edit / Protocols / Toggle / Delete Multi-Port)")
 	fmt.Fprintln(out, "   0. Back")
 	fmt.Fprintln(out)
 
-	choice, err := a.promptRequired(sc, "Select action [0-6]: ")
+	choice, err := a.promptRequired(sc, "Select action [0-7]: ")
 	if err != nil {
 		return err
 	}
@@ -42,6 +43,8 @@ func (a *App) menuAccessSetup(ctx context.Context, sc *bufio.Scanner) error {
 		return a.menuAccessManageVLESS(ctx, sc)
 	case "6":
 		return a.menuAccessManageTunnel(ctx, sc)
+	case "7":
+		return a.menuManageInbounds(ctx, sc)
 	default:
 		return fmt.Errorf("invalid access setup choice %q", choice)
 	}

@@ -89,6 +89,7 @@ func (a *App) cmdUsersCreate(ctx context.Context, args []string) error {
 	username := fs.String("username", "", "VPN username")
 	password := fs.String("password", "", "VPN password (auto-generated if empty for SSH)")
 	protocols := fs.String("protocols", "", "comma-separated protocols (ssh,vless_tcp,vless_ws)")
+	inboundsFlag := fs.String("inbounds", "", "comma-separated allowed inbound IDs (empty/all = unrestricted)")
 	groupName := fs.String("group", "", "user group name")
 	quotaStr := fs.String("quota-gb", "0", "monthly/total quota in GB (0 = unlimited)")
 	days := fs.Int("days", 0, "expiry in days from now (0 = never)")
@@ -128,6 +129,14 @@ func (a *App) cmdUsersCreate(ctx context.Context, args []string) error {
 			}
 		}
 	}
+	var allowedInbounds []string
+	if strings.TrimSpace(*inboundsFlag) != "" {
+		normInb, err := store.NormalizeInbounds([]string{*inboundsFlag})
+		if err != nil {
+			return fmt.Errorf("%w: %v", ErrUsage, err)
+		}
+		allowedInbounds = store.SplitInbounds(normInb)
+	}
 	rawPass := *password
 	generated := false
 	if rawPass == "" && needSSHPass {
@@ -147,10 +156,11 @@ func (a *App) cmdUsersCreate(ctx context.Context, args []string) error {
 		return err
 	}
 	created, err := client.CreateUser(ctx, adminapi.CreateUserRequest{
-		Username:   strings.TrimSpace(*username),
-		Password:   rawPass,
-		Protocols:  protoList,
-		GroupName:  strings.TrimSpace(*groupName),
+		Username:        strings.TrimSpace(*username),
+		Password:        rawPass,
+		Protocols:       protoList,
+		AllowedInbounds: allowedInbounds,
+		GroupName:       strings.TrimSpace(*groupName),
 		MaxDevices: *maxDevices,
 		QuotaBytes: quotaBytes,
 		ExpiresAt:  exp,
@@ -174,6 +184,7 @@ func (a *App) cmdUsersUpdate(ctx context.Context, args []string) error {
 	fs := a.newFlagSet("users update")
 	password := fs.String("password", "", "new VPN password")
 	protocols := fs.String("protocols", "", "comma-separated protocols (ssh,vless_tcp,vless_ws)")
+	inboundsFlag := fs.String("inbounds", "", "comma-separated allowed inbound IDs (empty/all = unrestricted)")
 	groupName := fs.String("group", "", "user group name")
 	quotaStr := fs.String("quota-gb", "", "new quota in GB (0 = unlimited)")
 	days := fs.Int("days", -1, "set expiry N days from now (0 clears expiry)")
@@ -213,6 +224,17 @@ func (a *App) cmdUsersUpdate(ctx context.Context, args []string) error {
 		}
 		list := store.SplitProtocols(norm)
 		req.Protocols = &list
+	}
+	if setFlags["inbounds"] {
+		norm, err := store.NormalizeInbounds([]string{*inboundsFlag})
+		if err != nil {
+			return fmt.Errorf("%w: %v", ErrUsage, err)
+		}
+		list := store.SplitInbounds(norm)
+		if list == nil {
+			list = []string{}
+		}
+		req.AllowedInbounds = &list
 	}
 	if setFlags["group"] {
 		g := strings.TrimSpace(*groupName)

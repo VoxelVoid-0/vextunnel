@@ -71,6 +71,83 @@ func SuggestFreeCFHTTPSPortsForConfig(ctx context.Context, r Runner, excludePort
 	return free
 }
 
+// CheckInboundPortAvailable checks whether candidatePort can be assigned to an
+// inbound listener without colliding with sibling enabled inbounds, enabled
+// loopback control-plane servers (portal/web_admin/admin_api), or live host
+// sockets. When editingInboundID is non-empty, only that specific inbound's
+// current active port is treated as self-owned.
+func CheckInboundPortAvailable(ctx context.Context, r Runner, cfg config.Config, candidatePort int, editingInboundID string) PortConflict {
+	if candidatePort < 1 || candidatePort > 65535 {
+		return PortConflict{Port: candidatePort}
+	}
+	editID := strings.ToLower(strings.TrimSpace(editingInboundID))
+	resolvedIDs, _ := cfg.ResolveInboundIDs()
+
+	var editingOwnPorts []int
+	for i, ln := range cfg.Listeners {
+		id := ln.EffectiveID()
+		if i < len(resolvedIDs) && resolvedIDs[i] != "" {
+			id = resolvedIDs[i]
+		}
+		port := parseAddrPortInt(ln.Addr)
+		if editID != "" && id == editID {
+			if ln.Enabled && port > 0 {
+				editingOwnPorts = append(editingOwnPorts, port)
+			}
+			continue
+		}
+		if ln.Enabled && port == candidatePort {
+			return PortConflict{
+				Port:    candidatePort,
+				InUse:   true,
+				Process: fmt.Sprintf("vextunnel inbound %q", id),
+			}
+		}
+	}
+
+	if cfg.Portal.Enabled && parseAddrPortInt(cfg.Portal.ListenAddr) == candidatePort {
+		return PortConflict{Port: candidatePort, InUse: true, Process: "vextunnel portal"}
+	}
+	if cfg.WebAdmin.Enabled && parseAddrPortInt(cfg.WebAdmin.ListenAddr) == candidatePort {
+		return PortConflict{Port: candidatePort, InUse: true, Process: "vextunnel web_admin"}
+	}
+	if cfg.AdminAPI.Enabled && strings.TrimSpace(cfg.AdminAPI.ListenAddr) != "" &&
+		parseAddrPortInt(cfg.AdminAPI.ListenAddr) == candidatePort {
+		return PortConflict{Port: candidatePort, InUse: true, Process: "vextunnel admin_api"}
+	}
+
+	conflict := CheckTCP4PortAvailableForConfig(ctx, r, candidatePort, editingOwnPorts)
+	if conflict.SelfOwned && !containsInt(editingOwnPorts, candidatePort) {
+		conflict.InUse = true
+		conflict.SelfOwned = false
+	}
+	return conflict
+}
+
+// SuggestFreeCFHTTPSPortsForInbound probes Cloudflare HTTPS ports [2053, 2083, 2087, 2096, 8443]
+// and returns those available for an inbound listener (excluding excludePort).
+func SuggestFreeCFHTTPSPortsForInbound(ctx context.Context, r Runner, cfg config.Config, excludePort int, editingInboundID string) []int {
+	free := make([]int, 0, len(cfHTTPSPorts))
+	for _, p := range cfHTTPSPorts {
+		if p != excludePort && !CheckInboundPortAvailable(ctx, r, cfg, p, editingInboundID).InUse {
+			free = append(free, p)
+		}
+	}
+	return free
+}
+
+func parseAddrPortInt(addr string) int {
+	_, portStr, err := net.SplitHostPort(strings.TrimSpace(addr))
+	if err != nil {
+		return 0
+	}
+	port, err := strconv.Atoi(portStr)
+	if err != nil || port < 1 || port > 65535 {
+		return 0
+	}
+	return port
+}
+
 func parseSSPortConflict(output string, port int, ownPorts []int) (PortConflict, bool) {
 	portSuffix := fmt.Sprintf(":%d", port)
 	var selfRes PortConflict

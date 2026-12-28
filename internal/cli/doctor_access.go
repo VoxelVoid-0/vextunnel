@@ -35,30 +35,6 @@ func checkPortal(report *DoctorReport, cfg config.Config) {
 	report.add("portal", StatusPASS, detail)
 }
 
-func checkTLSHostname(report *DoctorReport, cfg config.Config) {
-	wssList := enabledWSSListeners(cfg)
-	if len(wssList) == 0 {
-		return
-	}
-	publicHost := strings.TrimSpace(cfg.Portal.PublicHost)
-	if publicHost == "" || sysops.ValidateDomain(publicHost) != nil {
-		return
-	}
-
-	for _, ln := range wssList {
-		matched, err := sysops.CertMatchesHostname(ln.TLSCertFile, publicHost)
-		if err != nil {
-			report.add("tls_hostname", StatusWARN, fmt.Sprintf("could not verify %s against %s: %v", publicHost, ln.TLSCertFile, err))
-			return
-		}
-		if !matched {
-			report.add("tls_hostname", StatusWARN, fmt.Sprintf("certificate %s SAN does not cover public_host %s", ln.TLSCertFile, publicHost))
-			return
-		}
-	}
-	report.add("tls_hostname", StatusPASS, fmt.Sprintf("WSS certificate SAN covers %s", publicHost))
-}
-
 func checkCloudflaredAccess(ctx context.Context, report *DoctorReport, cfg config.Config, runner sysops.Runner) {
 	if cfg.Portal.ExposeViaIngress || strings.TrimSpace(cfg.Portal.PublicBaseURL) == "" {
 		return

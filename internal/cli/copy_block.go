@@ -12,7 +12,8 @@ import (
 )
 
 // WriteClientCopyBlock prints a clean, copy-paste-ready client credentials block
-// suitable for Telegram or WhatsApp delivery.
+// suitable for Telegram or WhatsApp delivery, filtered strictly to the user's
+// allowed inbounds and protocols.
 func WriteClientCopyBlock(w io.Writer, cfg config.Config, u *adminapi.UserResponse, plainPassword string, now time.Time) {
 	if u == nil {
 		return
@@ -22,7 +23,9 @@ func WriteClientCopyBlock(w io.Writer, cfg config.Config, u *adminapi.UserRespon
 	if host == "" {
 		host = "<server-host>"
 	}
-	portTLS := formatCopyBlockEndpoints(cfg, host)
+	displayHost := primaryAllowedHostForUser(cfg, host, u)
+	portTLS := formatCopyBlockEndpointsForUser(cfg, host, u)
+	vlessURIs := filteredVLESSURIsForUser(cfg, u)
 	udpgw := "Disabled"
 	if cfg.UDPGWEnabled {
 		port := cfg.UDPGWPort
@@ -47,10 +50,14 @@ func WriteClientCopyBlock(w io.Writer, cfg config.Config, u *adminapi.UserRespon
 	botRule := strings.Repeat("─", width)
 
 	fmt.Fprintln(w, st.cyan(topRule))
-	fmt.Fprintf(w, "Host             : %s\n", host)
+	fmt.Fprintf(w, "Host             : %s\n", displayHost)
+	fmt.Fprintf(w, "Inbounds         : %s\n", formatAllowedInbounds(u.AllowedInbounds))
 	fmt.Fprintf(w, "Port / TLS       : %s\n", portTLS)
 	fmt.Fprintf(w, "Username         : %s\n", u.Username)
 	fmt.Fprintf(w, "Password         : %s\n", plainPassword)
+	for _, uri := range vlessURIs {
+		fmt.Fprintf(w, "VLESS URI        : %s\n", uri)
+	}
 	fmt.Fprintf(w, "UDPGW            : %s\n", udpgw)
 	fmt.Fprintf(w, "Quota            : %s\n", quota)
 	fmt.Fprintf(w, "Expiry           : %s\n", FormatExpiry(u.ExpiresAt, now))
@@ -58,19 +65,38 @@ func WriteClientCopyBlock(w io.Writer, cfg config.Config, u *adminapi.UserRespon
 	fmt.Fprintln(w, st.cyan(botRule))
 }
 
-func formatCopyBlockEndpoints(cfg config.Config, host string) string {
+func formatCopyBlockEndpointsForUser(cfg config.Config, host string, u *adminapi.UserResponse) string {
+	if !userAllowsSSH(u) {
+		return "None (VLESS-only account)"
+	}
+	resolved, _ := cfg.ResolveInboundIDs()
 	var parts []string
-	for _, ln := range cfg.Listeners {
-		if !ln.Enabled {
+	for i, ln := range cfg.Listeners {
+		if !ln.Enabled || !ln.AllowsProtocol(config.ProtoSSH) {
+			continue
+		}
+		id := ln.EffectiveID()
+		if i < len(resolved) && resolved[i] != "" {
+			id = resolved[i]
+		}
+		if !userAllowsInbound(u.AllowedInbounds, id) {
 			continue
 		}
 		_, port, err := net.SplitHostPort(strings.TrimSpace(ln.Addr))
 		if err != nil || port == "" {
 			continue
 		}
+		lnHost := ln.EffectivePublicHost(host)
+		if lnHost == "" {
+			lnHost = host
+		}
+		sni := ln.EffectiveSNI(lnHost)
+		if sni == "" {
+			sni = lnHost
+		}
 		switch ln.Mode {
 		case config.ModeWSS:
-			parts = append(parts, fmt.Sprintf("%s (WSS · TLS/SNI: %s)", port, host))
+			parts = append(parts, fmt.Sprintf("%s (WSS · TLS/SNI: %s)", port, sni))
 		case config.ModeWS:
 			parts = append(parts, fmt.Sprintf("%s (WS · HTTP)", port))
 		case config.ModeDirectSSH:
@@ -80,6 +106,9 @@ func formatCopyBlockEndpoints(cfg config.Config, host string) string {
 		}
 	}
 	if len(parts) == 0 {
+		if len(u.AllowedInbounds) > 0 {
+			return "None (no enabled allowed SSH endpoints)"
+		}
 		p := cfg.Portal.PublicPort
 		if p <= 0 {
 			p = 80
@@ -90,4 +119,24 @@ func formatCopyBlockEndpoints(cfg config.Config, host string) string {
 		return fmt.Sprintf("%d (WS · HTTP)", p)
 	}
 	return strings.Join(parts, ", ")
+}
+
+func primaryAllowedHostForUser(cfg config.Config, fallbackHost string, u *adminapi.UserResponse) string {
+	resolved, _ := cfg.ResolveInboundIDs()
+	for i, ln := range cfg.Listeners {
+		if !ln.Enabled {
+			continue
+		}
+		id := ln.EffectiveID()
+		if i < len(resolved) && resolved[i] != "" {
+			id = resolved[i]
+		}
+		if !userAllowsInbound(u.AllowedInbounds, id) {
+			continue
+		}
+		if h := ln.EffectivePublicHost(fallbackHost); h != "" {
+			return h
+		}
+	}
+	return fallbackHost
 }

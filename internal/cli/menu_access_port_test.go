@@ -146,14 +146,15 @@ func TestMenuAccessSingleDomainDefaultPort443AndValidation(t *testing.T) {
 		t.Fatalf("formatHTTPSBaseURL(8443) = %q", got)
 	}
 
-	// Verify deduplication of multiple stale WSS listeners while preserving :80 ws.
-	deduped := upsertWSSListener([]config.ListenerConfig{
+	// Verify updating the primary WSS listener preserves :80 ws and secondary named WSS inbounds.
+	preserved := upsertWSSListener([]config.ListenerConfig{
 		{Addr: ":80", Mode: config.ModeWS, Enabled: true},
 		{Addr: "0.0.0.0:443", Mode: config.ModeWSS, Enabled: true, TLSCertFile: "/a.crt", TLSKeyFile: "/a.key"},
-		{Addr: "0.0.0.0:2053", Mode: config.ModeWSS, Enabled: true, TLSCertFile: "/b.crt", TLSKeyFile: "/b.key"},
+		{ID: "cf-2053", Addr: "0.0.0.0:2053", Mode: config.ModeWSS, Enabled: true, TLSCertFile: "/b.crt", TLSKeyFile: "/b.key"},
 	}, 2083, "/c.crt", "/c.key")
-	if len(deduped) != 2 || deduped[0].Addr != ":80" || deduped[1].Addr != "0.0.0.0:2083" {
-		t.Fatalf("unexpected deduped listeners: %+v", deduped)
+	if len(preserved) != 3 || preserved[0].Addr != ":80" || preserved[1].Addr != "0.0.0.0:2083" ||
+		preserved[2].ID != "cf-2053" || preserved[2].Addr != "0.0.0.0:2053" {
+		t.Fatalf("expected primary WSS updated and secondary cf-2053 preserved, got: %+v", preserved)
 	}
 
 	// Verify invalid port aborts cleanly in menuAccessCloudflareCDN without modifying config.

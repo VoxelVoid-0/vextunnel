@@ -108,6 +108,7 @@ func RunDoctor(ctx context.Context, opts DoctorOptions) DoctorReport {
 	checkHostKeyDir(&report, cfg.HostKeyDir)
 	checkWSSListeners(&report, cfg.Listeners, now)
 	checkTLSHostname(&report, cfg)
+	checkInboundBindings(ctx, &report, cfg)
 	checkAdminAPI(ctx, &report, cfg, opts.AdminClient)
 	checkPortal(&report, cfg)
 	checkVLESSConfig(&report, cfg)
@@ -198,34 +199,45 @@ func checkWSSListenersWithPerm(
 	now time.Time,
 	permCheck func(path string, maxPerm os.FileMode) (bool, os.FileMode, bool, error),
 ) {
+	tmpCfg := config.Config{Listeners: listeners}
+	resolvedIDs, _ := tmpCfg.ResolveInboundIDs()
 	checked := 0
 	for i, ln := range listeners {
 		if !ln.Enabled || ln.Mode != config.ModeWSS {
 			continue
 		}
 		checked++
-		name := fmt.Sprintf("tls_listener_%d", i)
-		cert, err := parsePublicLeafCert(ln.TLSCertFile)
+		id := ln.EffectiveID()
+		if i < len(resolvedIDs) && resolvedIDs[i] != "" {
+			id = resolvedIDs[i]
+		}
+		name := "tls_inbound_" + id
+		certFile, keyFile, tlsErr := tmpCfg.ResolveListenerTLS(ln)
+		if tlsErr != nil {
+			report.add(name, StatusFAIL, tlsErr.Error())
+			continue
+		}
+		cert, err := parsePublicLeafCert(certFile)
 		if err != nil {
 			report.add(name, StatusFAIL, err.Error())
 			continue
 		}
 		if now.Before(cert.NotBefore) {
-			report.add(name, StatusFAIL, fmt.Sprintf("certificate %s not valid until %s", ln.TLSCertFile, cert.NotBefore.UTC().Format(time.RFC3339)))
+			report.add(name, StatusFAIL, fmt.Sprintf("certificate %s not valid until %s", certFile, cert.NotBefore.UTC().Format(time.RFC3339)))
 			continue
 		}
 		if now.After(cert.NotAfter) {
-			report.add(name, StatusFAIL, fmt.Sprintf("certificate %s expired at %s", ln.TLSCertFile, cert.NotAfter.UTC().Format(time.RFC3339)))
+			report.add(name, StatusFAIL, fmt.Sprintf("certificate %s expired at %s", certFile, cert.NotAfter.UTC().Format(time.RFC3339)))
 			continue
 		}
 		// Never read private key contents; verify existence and mode only.
-		keyOK, keyPerm, keySkipped, keyErr := permCheck(ln.TLSKeyFile, maxTLSKeyPerm)
+		keyOK, keyPerm, keySkipped, keyErr := permCheck(keyFile, maxTLSKeyPerm)
 		if keyErr != nil {
-			report.add(name, StatusFAIL, fmt.Sprintf("tls_key_file %s: %v", ln.TLSKeyFile, keyErr))
+			report.add(name, StatusFAIL, fmt.Sprintf("tls_key_file %s: %v", keyFile, keyErr))
 			continue
 		}
 		if !keySkipped && (!keyOK || !isAllowedTLSKeyPerm(keyPerm)) {
-			report.add(name, StatusWARN, fmt.Sprintf("tls_key_file %s permissions %04o exceed 0640", ln.TLSKeyFile, keyPerm))
+			report.add(name, StatusWARN, fmt.Sprintf("tls_key_file %s permissions %04o exceed 0640", keyFile, keyPerm))
 			continue
 		}
 		remaining := cert.NotAfter.Sub(now)

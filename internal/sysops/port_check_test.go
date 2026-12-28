@@ -7,6 +7,8 @@ import (
 	"net"
 	"strings"
 	"testing"
+
+	"github.com/VoxelVoid-0/vextunnel/internal/config"
 )
 
 func TestCheckTCP4PortAvailableSSParsing(t *testing.T) {
@@ -145,4 +147,77 @@ func TestSuggestFreeCFHTTPSPortsAndCertbotPort80Guard(t *testing.T) {
 		}
 	}
 	_ = errors.New
+}
+
+func TestCheckInboundPortAvailableMultiInboundAndSelfEdit(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	cfg := config.Default()
+	cfg.Portal.Enabled = true
+	cfg.Portal.ListenAddr = "127.0.0.1:8088"
+	cfg.WebAdmin.Enabled = true
+	cfg.WebAdmin.ListenAddr = "127.0.0.1:8089"
+	cfg.AdminAPI.Enabled = true
+	cfg.AdminAPI.ListenAddr = "127.0.0.1:8090"
+	cfg.Listeners = []config.ListenerConfig{
+		{ID: "wss-443", Addr: "0.0.0.0:443", Mode: config.ModeWSS, Enabled: true},
+		{ID: "game-8443", Addr: "0.0.0.0:8443", Mode: config.ModeWSS, Enabled: true},
+		{ID: "staged-2096", Addr: "0.0.0.0:2096", Mode: config.ModeWSS, Enabled: false},
+	}
+
+	runner := &mockRunner{
+		fn: func(name string, args ...string) ([]byte, error) {
+			if name == "ss" && len(args) > 0 {
+				switch args[len(args)-1] {
+				case ":443":
+					return []byte("LISTEN 0 4096 0.0.0.0:443 0.0.0.0:* users:((\"vextunnel\",pid=111,fd=8))\n"), nil
+				case ":8443":
+					return []byte("LISTEN 0 4096 0.0.0.0:8443 0.0.0.0:* users:((\"vextunnel\",pid=111,fd=9))\n"), nil
+				case ":2053":
+					return []byte("LISTEN 0 4096 0.0.0.0:2053 0.0.0.0:* users:((\"vextunnel\",pid=111,fd=10))\n"), nil
+				}
+			}
+			return nil, nil
+		},
+	}
+
+	// 1. Adding a new inbound on 443 collides with sibling wss-443.
+	if c := CheckInboundPortAvailable(ctx, runner, cfg, 443, ""); !c.InUse || c.SelfOwned || !strings.Contains(c.Process, "wss-443") {
+		t.Fatalf("new inbound on 443 = %+v, want sibling conflict with wss-443", c)
+	}
+
+	// 2. Editing wss-443 keeping port 443 is recognized as self-owned (allowed).
+	if c := CheckInboundPortAvailable(ctx, runner, cfg, 443, "wss-443"); c.InUse || !c.SelfOwned {
+		t.Fatalf("self-edit wss-443 on 443 = %+v, want InUse=false SelfOwned=true", c)
+	}
+
+	// 3. Editing wss-443 to move onto sibling game-8443's port 8443 is rejected.
+	if c := CheckInboundPortAvailable(ctx, runner, cfg, 8443, "wss-443"); !c.InUse || c.SelfOwned || !strings.Contains(c.Process, "game-8443") {
+		t.Fatalf("wss-443 moving to 8443 = %+v, want sibling conflict with game-8443", c)
+	}
+
+	// 4. Control-plane loopback ports (portal/web_admin/admin_api) are rejected.
+	for _, tc := range []struct {
+		port int
+		want string
+	}{
+		{8088, "portal"},
+		{8089, "web_admin"},
+		{8090, "admin_api"},
+	} {
+		if c := CheckInboundPortAvailable(ctx, runner, cfg, tc.port, ""); !c.InUse || !strings.Contains(c.Process, tc.want) {
+			t.Fatalf("control-plane port %d = %+v, want conflict with %s", tc.port, c, tc.want)
+		}
+	}
+
+	// 5. Live host socket bound by vextunnel on 2053 (not belonging to editingInboundID) is caught as InUse=true.
+	if c := CheckInboundPortAvailable(ctx, runner, cfg, 2053, ""); !c.InUse || c.SelfOwned || c.Process != "vextunnel" {
+		t.Fatalf("live vextunnel port 2053 when adding new inbound = %+v, want InUse=true SelfOwned=false", c)
+	}
+
+	// 6. Free port 2083 is available.
+	if c := CheckInboundPortAvailable(ctx, runner, cfg, 2083, ""); c.InUse || c.SelfOwned {
+		t.Fatalf("free port 2083 = %+v, want available", c)
+	}
 }

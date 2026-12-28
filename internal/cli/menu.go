@@ -270,6 +270,13 @@ func (a *App) menuCreateUser(ctx context.Context, sc *bufio.Scanner) error {
 	if err != nil {
 		return err
 	}
+	var allowedInbounds []string
+	if len(a.Config.Listeners) > 1 {
+		allowedInbounds, _, err = a.promptUserAllowedInbounds(sc, nil, false)
+		if err != nil {
+			return err
+		}
+	}
 
 	client, err := a.requireClient()
 	if err != nil {
@@ -278,12 +285,13 @@ func (a *App) menuCreateUser(ctx context.Context, sc *bufio.Scanner) error {
 	apiCtx, cancel := context.WithTimeout(ctx, menuAPITimeout)
 	defer cancel()
 	created, err := client.CreateUser(apiCtx, adminapi.CreateUserRequest{
-		Username:   username,
-		Password:   pass,
-		MaxDevices: maxDev,
-		QuotaBytes: quotaBytes,
-		ExpiresAt:  exp,
-		Note:       note,
+		Username:        username,
+		Password:        pass,
+		AllowedInbounds: allowedInbounds,
+		MaxDevices:      maxDev,
+		QuotaBytes:      quotaBytes,
+		ExpiresAt:       exp,
+		Note:            note,
 	})
 	if err != nil {
 		return err

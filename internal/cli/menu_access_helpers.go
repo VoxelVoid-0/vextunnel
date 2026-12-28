@@ -151,37 +151,43 @@ func formatHTTPBaseURL(host string, port int) string {
 	return fmt.Sprintf("http://%s:%d", host, port)
 }
 
+func primaryListenerIndexByMode(listeners []config.ListenerConfig, mode string) int {
+	firstAny := -1
+	for i, ln := range listeners {
+		if ln.Mode != mode {
+			continue
+		}
+		if ln.Enabled {
+			return i
+		}
+		if firstAny < 0 {
+			firstAny = i
+		}
+	}
+	return firstAny
+}
+
 func upsertWSSListener(listeners []config.ListenerConfig, port int, certPath, keyPath string) []config.ListenerConfig {
 	if port <= 0 {
 		port = 443
 	}
 	targetAddr := fmt.Sprintf("0.0.0.0:%d", port)
-	shortAddr := fmt.Sprintf(":%d", port)
-	desired := config.ListenerConfig{
+	out := append([]config.ListenerConfig(nil), listeners...)
+	if idx := primaryListenerIndexByMode(out, config.ModeWSS); idx >= 0 {
+		out[idx].Addr = targetAddr
+		out[idx].Mode = config.ModeWSS
+		out[idx].Enabled = true
+		out[idx].TLSCertFile = certPath
+		out[idx].TLSKeyFile = keyPath
+		return out
+	}
+	return append(out, config.ListenerConfig{
 		Addr:        targetAddr,
 		Mode:        config.ModeWSS,
 		Enabled:     true,
 		TLSCertFile: certPath,
 		TLSKeyFile:  keyPath,
-	}
-
-	out := make([]config.ListenerConfig, 0, len(listeners)+1)
-	replaced := false
-	for _, ln := range listeners {
-		addr := strings.TrimSpace(ln.Addr)
-		if ln.Mode == config.ModeWSS || addr == targetAddr || addr == shortAddr {
-			if !replaced {
-				out = append(out, desired)
-				replaced = true
-			}
-			continue
-		}
-		out = append(out, ln)
-	}
-	if !replaced {
-		out = append(out, desired)
-	}
-	return out
+	})
 }
 
 func upsertWSListener(listeners []config.ListenerConfig, port int) []config.ListenerConfig {
@@ -189,26 +195,18 @@ func upsertWSListener(listeners []config.ListenerConfig, port int) []config.List
 		port = 80
 	}
 	targetAddr := fmt.Sprintf(":%d", port)
-	fullAddr := fmt.Sprintf("0.0.0.0:%d", port)
-	desired := config.ListenerConfig{Addr: targetAddr, Mode: config.ModeWS, Enabled: true}
-
-	out := make([]config.ListenerConfig, 0, len(listeners)+1)
-	replaced := false
-	for _, ln := range listeners {
-		addr := strings.TrimSpace(ln.Addr)
-		if ln.Mode == config.ModeWS || addr == targetAddr || addr == fullAddr {
-			if !replaced {
-				out = append(out, desired)
-				replaced = true
-			}
-			continue
-		}
-		out = append(out, ln)
+	out := append([]config.ListenerConfig(nil), listeners...)
+	if idx := primaryListenerIndexByMode(out, config.ModeWS); idx >= 0 {
+		out[idx].Addr = targetAddr
+		out[idx].Mode = config.ModeWS
+		out[idx].Enabled = true
+		return out
 	}
-	if !replaced {
-		out = append(out, desired)
-	}
-	return out
+	return append(out, config.ListenerConfig{
+		Addr:    targetAddr,
+		Mode:    config.ModeWS,
+		Enabled: true,
+	})
 }
 
 func removeWSSListenersEnsureWS(listeners []config.ListenerConfig, stripWSS bool, wsPort int) []config.ListenerConfig {
