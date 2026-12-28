@@ -118,6 +118,13 @@ var schemaMigrations = []migration{
 			);`,
 		},
 	},
+	{
+		version: 5,
+		stmts: []string{
+			`ALTER TABLE users ADD COLUMN allowed_inbounds TEXT NOT NULL DEFAULT '';`,
+			`ALTER TABLE user_plans ADD COLUMN allowed_inbounds TEXT NOT NULL DEFAULT '';`,
+		},
+	},
 }
 
 // LatestSchemaVersion returns the highest embedded SQLite schema migration version.

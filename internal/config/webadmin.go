@@ -154,9 +154,27 @@ func (c Config) validateWebAdminIngress(basePath string) error {
 		return fmt.Errorf("%w: web_admin.base_path %q secret segment must be at least %d characters when expose_via_ingress is enabled",
 			ErrInvalidConfig, basePath, minExposedWebAdminPathLen)
 	}
-	if c.WebAdmin.Enabled && !c.hasEnabledWSSListener() {
-		return fmt.Errorf("%w: web_admin.expose_via_ingress requires at least one enabled %q listener",
-			ErrInvalidConfig, ModeWSS)
+	if c.WebAdmin.Enabled {
+		if !c.hasEnabledWSSListener() {
+			return fmt.Errorf("%w: web_admin.expose_via_ingress requires at least one enabled %q listener",
+				ErrInvalidConfig, ModeWSS)
+		}
+		exposedCount := 0
+		for i, ln := range c.Listeners {
+			if !c.resolvesExposeWebAdminAt(i) {
+				continue
+			}
+			exposedCount++
+			lnWSPath := strings.TrimRight(ln.EffectiveWSPath(c.VLESS.WSPath), "/")
+			if lnWSPath != "" && pathsOverlap(basePath, lnWSPath) {
+				return fmt.Errorf("%w: listener[%d] ws_path %q must not overlap web_admin.base_path %q",
+					ErrInvalidConfig, i, lnWSPath, basePath)
+			}
+		}
+		if exposedCount == 0 {
+			return fmt.Errorf("%w: web_admin.expose_via_ingress requires at least one enabled %q listener with expose_web_admin enabled",
+				ErrInvalidConfig, ModeWSS)
+		}
 	}
 	return nil
 }

@@ -10,7 +10,7 @@ import (
 )
 
 const userSelectColumns = `
-	id, username, password_hash, sub_token, uuid, protocols, group_name,
+	id, username, password_hash, sub_token, uuid, protocols, allowed_inbounds, group_name,
 	status, locked, max_devices, quota_bytes, used_up_bytes, used_down_bytes, used_bytes,
 	alert_flags, expires_at, start_after_first_use, expiry_days,
 	last_connected_at, last_client_ip, note, created_at, updated_at`
@@ -141,7 +141,7 @@ func scanUser(sc rowScanner) (User, error) {
 		updateUnix    int64
 	)
 	err := sc.Scan(
-		&u.ID, &u.Username, &u.PasswordHash, &u.SubToken, &u.UUID, &u.Protocols, &u.GroupName,
+		&u.ID, &u.Username, &u.PasswordHash, &u.SubToken, &u.UUID, &u.Protocols, &u.AllowedInbounds, &u.GroupName,
 		&u.Status, &lockedInt, &u.MaxDevices, &u.QuotaBytes, &u.UsedUpBytes, &u.UsedDownBytes, &u.UsedBytes,
 		&u.AlertFlags, &expUnix, &startFirstInt, &u.ExpiryDays,
 		&lastConnUnix, &u.LastClientIP, &u.Note, &createUnix, &updateUnix,

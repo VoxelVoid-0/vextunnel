@@ -51,15 +51,22 @@ var (
 	ErrNoEnabledListeners = errors.New("at least one listener must be enabled")
 )
 
-// ListenerConfig describes a single ingress TCP4 listener endpoint.
+// ListenerConfig describes a single named ingress TCP4 listener endpoint.
 type ListenerConfig struct {
-	Addr        string   `json:"addr"`
-	Mode        string   `json:"mode"`
-	Enabled     bool     `json:"enabled"`
-	Label       string   `json:"label,omitempty"`
-	Protocols   []string `json:"protocols,omitempty"`
-	TLSCertFile string   `json:"tls_cert_file,omitempty"`
-	TLSKeyFile  string   `json:"tls_key_file,omitempty"`
+	ID             string   `json:"id,omitempty"`
+	Label          string   `json:"label,omitempty"`
+	Addr           string   `json:"addr"`
+	Mode           string   `json:"mode"`
+	Enabled        bool     `json:"enabled"`
+	Protocols      []string `json:"protocols,omitempty"`
+	WSPath         string   `json:"ws_path,omitempty"`
+	PublicHost     string   `json:"public_host,omitempty"`
+	SNI            string   `json:"sni,omitempty"`
+	TLSCertFile    string   `json:"tls_cert_file,omitempty"`
+	TLSKeyFile     string   `json:"tls_key_file,omitempty"`
+	ExposePortal   *bool    `json:"expose_portal,omitempty"`
+	ExposeWebAdmin *bool    `json:"expose_web_admin,omitempty"`
+	Egress         string   `json:"egress,omitempty"`
 }
 
 // Config holds the runtime configuration for VexTunnel v2.
@@ -162,29 +169,10 @@ func Load(path string) (Config, error) {
 	return cfg, nil
 }
 
-// Validate checks that the configuration satisfies all Phase 1 invariants.
+// Validate checks that the configuration satisfies all invariants.
 func (c Config) Validate() error {
-	enabledCount := 0
-	for i, ln := range c.Listeners {
-		if !ln.Enabled {
-			continue
-		}
-		enabledCount++
-		if strings.TrimSpace(ln.Addr) == "" {
-			return fmt.Errorf("%w: listener[%d] addr must not be empty", ErrInvalidConfig, i)
-		}
-		switch ln.Mode {
-		case ModeWS, ModeDirectSSH:
-		case ModeWSS:
-			if strings.TrimSpace(ln.TLSCertFile) == "" || strings.TrimSpace(ln.TLSKeyFile) == "" {
-				return fmt.Errorf("%w: listener[%d] mode %q requires tls_cert_file and tls_key_file", ErrInvalidConfig, i, ln.Mode)
-			}
-		default:
-			return fmt.Errorf("%w: listener[%d] unsupported mode %q", ErrInvalidConfig, i, ln.Mode)
-		}
-	}
-	if enabledCount == 0 {
-		return fmt.Errorf("%w: %w", ErrInvalidConfig, ErrNoEnabledListeners)
+	if err := c.validateInbounds(); err != nil {
+		return err
 	}
 	if strings.TrimSpace(c.HostKeyDir) == "" {
 		return fmt.Errorf("%w: hostkey_dir must not be empty", ErrInvalidConfig)

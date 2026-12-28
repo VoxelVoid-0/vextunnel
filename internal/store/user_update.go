@@ -19,6 +19,7 @@ type UserUpdate struct {
 	Locked             *bool
 	Note               *string
 	Protocols          *string
+	AllowedInbounds    *string
 	GroupName          *string
 	StartAfterFirstUse *bool
 	ExpiryDays         *int
@@ -27,8 +28,8 @@ type UserUpdate struct {
 func (u UserUpdate) isEmpty() bool {
 	return u.PasswordHash == nil && u.MaxDevices == nil && u.QuotaBytes == nil &&
 		u.ExpiresAt == nil && !u.ClearExpiry && u.Locked == nil && u.Note == nil &&
-		u.Protocols == nil && u.GroupName == nil && u.StartAfterFirstUse == nil &&
-		u.ExpiryDays == nil
+		u.Protocols == nil && u.AllowedInbounds == nil && u.GroupName == nil &&
+		u.StartAfterFirstUse == nil && u.ExpiryDays == nil
 }
 
 // UpdateUserAtomic applies all requested user field changes and optionally inserts
@@ -59,6 +60,14 @@ func (s *Store) UpdateUserAtomic(ctx context.Context, username string, upd UserU
 			return nil, err
 		}
 		normalizedProtos = norm
+	}
+	var normalizedInbounds string
+	if upd.AllowedInbounds != nil {
+		norm, err := NormalizeInbounds([]string{*upd.AllowedInbounds})
+		if err != nil {
+			return nil, err
+		}
+		normalizedInbounds = norm
 	}
 
 	tx, err := s.writeDB.BeginTx(ctx, nil)
@@ -106,6 +115,9 @@ func (s *Store) UpdateUserAtomic(ctx context.Context, username string, upd UserU
 	if upd.Protocols != nil {
 		u.Protocols = normalizedProtos
 	}
+	if upd.AllowedInbounds != nil {
+		u.AllowedInbounds = normalizedInbounds
+	}
 	if upd.GroupName != nil {
 		u.GroupName = strings.TrimSpace(*upd.GroupName)
 	}
@@ -133,11 +145,11 @@ func (s *Store) UpdateUserAtomic(ctx context.Context, username string, upd UserU
 	}
 	res, err := tx.ExecContext(ctx, `
 		UPDATE users
-		SET password_hash = ?, protocols = ?, group_name = ?, status = ?, locked = ?,
+		SET password_hash = ?, protocols = ?, allowed_inbounds = ?, group_name = ?, status = ?, locked = ?,
 		    max_devices = ?, quota_bytes = ?, expires_at = ?, start_after_first_use = ?,
 		    expiry_days = ?, note = ?, updated_at = ?
 		WHERE username = ?`,
-		u.PasswordHash, u.Protocols, u.GroupName, u.Status, boolToInt(u.Locked),
+		u.PasswordHash, u.Protocols, u.AllowedInbounds, u.GroupName, u.Status, boolToInt(u.Locked),
 		u.MaxDevices, u.QuotaBytes, expUnix, boolToInt(u.StartAfterFirstUse),
 		u.ExpiryDays, u.Note, u.UpdatedAt.Unix(), username,
 	)

@@ -62,6 +62,29 @@ func (l ListenerConfig) AllowsProtocol(proto string) bool {
 	return false
 }
 
+// AllowsVLESSWS reports whether listener l serves vless_ws under vless settings.
+// On ModeWS, legacy listeners with empty Protocols require vless.AllowWSPlain;
+// listeners that explicitly list "vless_ws" in Protocols opt in without leaking
+// plain VLESS WS onto legacy :80 listeners.
+func (l ListenerConfig) AllowsVLESSWS(vless VLESSConfig) bool {
+	if !vless.Enabled {
+		return false
+	}
+	switch l.Mode {
+	case ModeWSS:
+		return vless.AllowWSTLS && l.AllowsProtocol(ProtoVLESSWS)
+	case ModeWS:
+		return (vless.AllowWSPlain && l.AllowsProtocol(ProtoVLESSWS)) || l.HasExplicitProtocol(ProtoVLESSWS)
+	default:
+		return false
+	}
+}
+
+// AllowsVLESSTCP reports whether listener l serves vless_tcp under vless settings.
+func (l ListenerConfig) AllowsVLESSTCP(vless VLESSConfig) bool {
+	return vless.Enabled && vless.AllowTCPTLS && l.Mode == ModeWSS && l.AllowsProtocol(ProtoVLESSTCP)
+}
+
 func modeSupportsProtocol(mode, proto string) bool {
 	switch proto {
 	case ProtoSSH:
@@ -128,7 +151,7 @@ func (c Config) validateVLESS() error {
 	if !c.VLESS.Enabled {
 		return nil
 	}
-	if !c.VLESS.AllowWSTLS && !c.VLESS.AllowTCPTLS && !c.VLESS.AllowWSPlain {
+	if !c.VLESS.AllowWSTLS && !c.VLESS.AllowTCPTLS && !c.VLESS.AllowWSPlain && !c.hasExplicitPlainVLESSWSListener() {
 		return fmt.Errorf("%w: vless requires at least one transport enabled (allow_ws_tls, allow_tcp_tls, or allow_ws_plain)", ErrInvalidConfig)
 	}
 	if !c.hasCapableVLESSListener() {
@@ -137,18 +160,21 @@ func (c Config) validateVLESS() error {
 	return nil
 }
 
+func (c Config) hasExplicitPlainVLESSWSListener() bool {
+	for _, ln := range c.Listeners {
+		if ln.Enabled && ln.Mode == ModeWS && ln.HasExplicitProtocol(ProtoVLESSWS) {
+			return true
+		}
+	}
+	return false
+}
+
 func (c Config) hasCapableVLESSListener() bool {
 	for _, ln := range c.Listeners {
 		if !ln.Enabled {
 			continue
 		}
-		if c.VLESS.AllowWSTLS && ln.Mode == ModeWSS && ln.AllowsProtocol(ProtoVLESSWS) {
-			return true
-		}
-		if c.VLESS.AllowTCPTLS && ln.Mode == ModeWSS && ln.AllowsProtocol(ProtoVLESSTCP) {
-			return true
-		}
-		if c.VLESS.AllowWSPlain && ln.Mode == ModeWS && ln.AllowsProtocol(ProtoVLESSWS) {
+		if ln.AllowsVLESSWS(c.VLESS) || ln.AllowsVLESSTCP(c.VLESS) {
 			return true
 		}
 	}

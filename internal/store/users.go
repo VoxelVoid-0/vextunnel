@@ -38,6 +38,7 @@ type User struct {
 	SubToken           string
 	UUID               string
 	Protocols          string
+	AllowedInbounds    string
 	GroupName          string
 	Status             string
 	Locked             bool
@@ -166,6 +167,11 @@ func (s *Store) CreateUser(ctx context.Context, u User) (*User, error) {
 		}
 		u.Protocols = norm
 	}
+	normInbounds, err := NormalizeInbounds([]string{u.AllowedInbounds})
+	if err != nil {
+		return nil, err
+	}
+	u.AllowedInbounds = normInbounds
 	u.GroupName = strings.TrimSpace(u.GroupName)
 	u.LastClientIP = strings.TrimSpace(u.LastClientIP)
 
@@ -192,12 +198,12 @@ func (s *Store) CreateUser(ctx context.Context, u User) (*User, error) {
 
 	res, err := s.writeDB.ExecContext(ctx, `
 		INSERT INTO users (
-			username, password_hash, sub_token, uuid, protocols, group_name,
+			username, password_hash, sub_token, uuid, protocols, allowed_inbounds, group_name,
 			status, locked, max_devices, quota_bytes, used_up_bytes, used_down_bytes, used_bytes,
 			alert_flags, expires_at, start_after_first_use, expiry_days,
 			last_connected_at, last_client_ip, note, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		u.Username, u.PasswordHash, u.SubToken, u.UUID, u.Protocols, u.GroupName,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		u.Username, u.PasswordHash, u.SubToken, u.UUID, u.Protocols, u.AllowedInbounds, u.GroupName,
 		u.Status, boolToInt(u.Locked), u.MaxDevices, u.QuotaBytes, u.UsedUpBytes, u.UsedDownBytes, u.UsedBytes,
 		u.AlertFlags, expUnix, boolToInt(u.StartAfterFirstUse), u.ExpiryDays,
 		lastConnUnix, u.LastClientIP, u.Note, u.CreatedAt.Unix(), u.UpdatedAt.Unix(),

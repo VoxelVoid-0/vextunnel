@@ -43,6 +43,7 @@ type UserPlan struct {
 	StartAfterFirstUse bool
 	MaxDevices         int
 	Protocols          string
+	AllowedInbounds    string
 	GroupName          string
 	Note               string
 	CreatedAt          time.Time
@@ -51,7 +52,7 @@ type UserPlan struct {
 
 const planSelectColumns = `
 	id, name, quota_bytes, expiry_days, start_after_first_use,
-	max_devices, protocols, group_name, note, created_at, updated_at`
+	max_devices, protocols, allowed_inbounds, group_name, note, created_at, updated_at`
 
 // ValidateAndNormalizePlan validates and normalizes all fields of a UserPlan.
 func ValidateAndNormalizePlan(p UserPlan) (UserPlan, error) {
@@ -77,6 +78,12 @@ func ValidateAndNormalizePlan(p UserPlan) (UserPlan, error) {
 		return UserPlan{}, err
 	}
 	p.Protocols = normProtos
+
+	normInbounds, err := NormalizeInbounds([]string{p.AllowedInbounds})
+	if err != nil {
+		return UserPlan{}, err
+	}
+	p.AllowedInbounds = normInbounds
 
 	p.GroupName = strings.TrimSpace(p.GroupName)
 	if utf8.RuneCountInString(p.GroupName) > MaxPlanGroupRunes {
@@ -167,10 +174,10 @@ func (s *Store) CreatePlan(ctx context.Context, p UserPlan) (*UserPlan, error) {
 	res, err := tx.ExecContext(ctx, `
 		INSERT INTO user_plans (
 			name, quota_bytes, expiry_days, start_after_first_use,
-			max_devices, protocols, group_name, note, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			max_devices, protocols, allowed_inbounds, group_name, note, created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		norm.Name, norm.QuotaBytes, norm.ExpiryDays, boolToInt(norm.StartAfterFirstUse),
-		norm.MaxDevices, norm.Protocols, norm.GroupName, norm.Note,
+		norm.MaxDevices, norm.Protocols, norm.AllowedInbounds, norm.GroupName, norm.Note,
 		norm.CreatedAt.Unix(), norm.UpdatedAt.Unix(),
 	)
 	if err != nil {
@@ -227,10 +234,10 @@ func (s *Store) UpdatePlan(ctx context.Context, id int64, p UserPlan) (*UserPlan
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE user_plans
 		SET name = ?, quota_bytes = ?, expiry_days = ?, start_after_first_use = ?,
-		    max_devices = ?, protocols = ?, group_name = ?, note = ?, updated_at = ?
+		    max_devices = ?, protocols = ?, allowed_inbounds = ?, group_name = ?, note = ?, updated_at = ?
 		WHERE id = ?`,
 		norm.Name, norm.QuotaBytes, norm.ExpiryDays, boolToInt(norm.StartAfterFirstUse),
-		norm.MaxDevices, norm.Protocols, norm.GroupName, norm.Note,
+		norm.MaxDevices, norm.Protocols, norm.AllowedInbounds, norm.GroupName, norm.Note,
 		norm.UpdatedAt.Unix(), id,
 	); err != nil {
 		if isSQLiteUniqueErr(err) {
@@ -288,7 +295,7 @@ func scanPlan(sc rowScanner) (UserPlan, error) {
 	)
 	err := sc.Scan(
 		&p.ID, &p.Name, &p.QuotaBytes, &p.ExpiryDays, &startFirstInt,
-		&p.MaxDevices, &p.Protocols, &p.GroupName, &p.Note,
+		&p.MaxDevices, &p.Protocols, &p.AllowedInbounds, &p.GroupName, &p.Note,
 		&createUnix, &updateUnix,
 	)
 	if err != nil {

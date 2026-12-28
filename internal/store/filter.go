@@ -13,13 +13,14 @@ const (
 	StatusDepleting        = "depleting"
 )
 
-// UserFilter specifies optional search, group, status, protocol, and pagination
-// criteria for seller/admin user listings.
+// UserFilter specifies optional search, group, status, protocol, inbound, and
+// pagination criteria for seller/admin user listings.
 type UserFilter struct {
 	Query    string
 	Group    string
 	Status   string
 	Protocol string
+	Inbound  string
 	Limit    int
 	Offset   int
 }
@@ -169,6 +170,17 @@ func buildUserFilterWhere(f UserFilter, nowUnix int64) (string, []any, error) {
 			args = append(args, "%,"+ProtoVLESSTCP+",%", "%,"+ProtoVLESSWS+",%")
 		default:
 			return "", nil, fmt.Errorf("%w: unsupported protocol filter %q", ErrInvalidInput, f.Protocol)
+		}
+	}
+
+	if inb := strings.ToLower(strings.TrimSpace(f.Inbound)); inb != "" {
+		if inb == "*" {
+			clauses = append(clauses, `allowed_inbounds = ''`)
+		} else if isValidInboundSlug(inb) {
+			clauses = append(clauses, `(allowed_inbounds = '' OR (',' || allowed_inbounds || ',') LIKE ? ESCAPE '\')`)
+			args = append(args, "%,"+escapeSQLiteLike(inb)+",%")
+		} else {
+			return "", nil, fmt.Errorf("%w: unsupported inbound filter %q", ErrInvalidInput, f.Inbound)
 		}
 	}
 

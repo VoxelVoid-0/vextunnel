@@ -54,8 +54,8 @@ func TestMigrationV3ToV4CreatesUserPlans(t *testing.T) {
 	if err := st.readDB.QueryRowContext(ctx, `SELECT MAX(version) FROM schema_migrations`).Scan(&maxVer); err != nil {
 		t.Fatalf("query max migration version: %v", err)
 	}
-	if maxVer != 4 || LatestSchemaVersion() != 4 {
-		t.Fatalf("schema version = %d (latest=%d), want 4", maxVer, LatestSchemaVersion())
+	if maxVer != LatestSchemaVersion() || LatestSchemaVersion() < 4 {
+		t.Fatalf("schema version = %d (latest=%d), want >= 4 and matching latest", maxVer, LatestSchemaVersion())
 	}
 
 	p, err := st.CreatePlan(ctx, UserPlan{
