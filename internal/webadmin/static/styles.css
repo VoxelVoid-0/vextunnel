@@ -5106,3 +5106,175 @@ html[data-sidebar="expanded"] .operator-status-dot {
     grid-template-columns: 1fr;
   }
 }
+
+/* Named Inbounds Inventory & Per-User/Plan Inbound Bindings (v2.9.0) */
+.ov-inbounds-card {
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.ov-inbounds-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.ov-inbounds-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ov-inbounds-hint {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.mono-code {
+  font-family: var(--mono);
+  font-size: 0.74rem;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--surface-well);
+  border: 1px solid var(--border);
+  color: var(--ink-secondary);
+}
+.ov-inbounds-table-wrap {
+  overflow-x: auto;
+}
+.inbounds-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.78rem;
+}
+.inbounds-table th,
+.inbounds-table td {
+  padding: 8px 10px;
+  text-align: left;
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+.inbounds-table th {
+  font-size: 0.71rem;
+  font-weight: 600;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.inbounds-table tbody tr:last-child td {
+  border-bottom: none;
+}
+.inbounds-table tbody tr.is-disabled {
+  opacity: 0.62;
+}
+.inb-id-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.inb-id-slug {
+  font-family: var(--mono);
+  font-weight: 600;
+  color: var(--ink);
+}
+.inb-label-sub {
+  font-size: 0.72rem;
+  color: var(--muted);
+}
+.inb-pills-inline {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+}
+.pill-inbound {
+  background: rgba(6, 182, 212, 0.10);
+  color: var(--accent-bright);
+  border-color: rgba(34, 211, 238, 0.24);
+}
+.user-inbounds-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+}
+.inbound-selector-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.inbound-mode-toggle {
+  display: inline-flex;
+}
+.inbound-checks-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 8px;
+  margin-top: 8px;
+  padding: 10px;
+  border-radius: 10px;
+  background: var(--surface-well);
+  border: 1px solid var(--border);
+  max-height: 180px;
+  overflow-y: auto;
+}
+.inbound-check-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  cursor: pointer;
+  font-size: 0.78rem;
+}
+.inbound-check-card:hover {
+  border-color: var(--border-strong);
+}
+.inbound-check-card.is-orphaned {
+  border-color: var(--warn-border);
+  background: var(--warn-soft);
+}
+.inbound-check-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.inbound-check-title {
+  font-weight: 600;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.inbound-check-sub {
+  font-family: var(--mono);
+  font-size: 0.7rem;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bulk-inbounds-subpanel {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+.bulk-inbounds-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.bulk-inbounds-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}

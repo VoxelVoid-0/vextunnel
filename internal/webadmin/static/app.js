@@ -31,8 +31,11 @@
     usersTotal: 0,
     usersOffset: 0,
     usersRefreshing: false,
-    userFilter: { q: '', group: '', status: '', protocol: '', sort: 'newest' },
+    userFilter: { q: '', group: '', status: '', protocol: '', inbound: '', sort: 'newest' },
     groupsList: [],
+    inbounds: [],
+    inboundsLoaded: false,
+    inboundModes: { cu: 'all', eu: 'all', pl: 'all', bulk: 'all' },
     plans: [],
     plansLoaded: false,
     activeCreatePlanId: null,
@@ -364,10 +367,12 @@
     if (view === 'overview') {
       loadOverview();
     } else if (view === 'users') {
+      loadInbounds();
       loadGroups();
       loadUsers();
       loadPlans();
     } else if (view === 'sessions') {
+      loadInbounds();
       loadLiveSessions();
     } else if (view === 'logs') {
       loadActiveLogsTab();
@@ -1061,8 +1066,237 @@
     }
   }
 
+  function formatInboundLabel(inb) {
+    if (!inb) return '';
+    var title = inb.label ? String(inb.label).trim() : '';
+    return title || String(inb.id || '');
+  }
+
+  function renderOverviewInbounds() {
+    var wrap = byId('ov-inbounds-wrap');
+    if (!wrap) return;
+    clearNode(wrap);
+    var list = state.inbounds || [];
+    var enabledCount = 0;
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].enabled) enabledCount++;
+    }
+    setText('ov-inbounds-count', enabledCount + ' active / ' + list.length);
+
+    if (!list.length) {
+      wrap.appendChild(el('div', 'empty-box', 'No ingress inbounds configured.'));
+      return;
+    }
+
+    var masked = state.privacyMasked;
+    var tbl = el('table', 'inbounds-table');
+    var thead = el('thead');
+    var hr = el('tr');
+    var cols = ['Inbound', 'Port / Mode', 'Protocols', 'WS Path', 'Host / SNI', 'Exposure', 'Live Traffic', 'Bound Users', 'Status'];
+    for (var c = 0; c < cols.length; c++) hr.appendChild(el('th', '', cols[c]));
+    thead.appendChild(hr);
+    tbl.appendChild(thead);
+
+    var tbody = el('tbody');
+    for (var j = 0; j < list.length; j++) {
+      var inb = list[j];
+      var tr = el('tr', inb.enabled ? '' : 'is-disabled');
+
+      var tdId = el('td');
+      var idCell = el('div', 'inb-id-cell');
+      idCell.appendChild(el('span', 'inb-id-slug', inb.id || '—'));
+      if (inb.label) idCell.appendChild(el('span', 'inb-label-sub', inb.label));
+      tdId.appendChild(idCell);
+      tr.appendChild(tdId);
+
+      var tdPort = el('td');
+      var pmWrap = el('div', 'inb-pills-inline');
+      pmWrap.appendChild(el('span', 'pill pill-mono', ':' + (inb.port || 0)));
+      pmWrap.appendChild(el('span', 'pill pill-mono ' + (inb.mode === 'wss' ? 'pill-accent' : ''), String(inb.mode || '').toUpperCase()));
+      tdPort.appendChild(pmWrap);
+      tr.appendChild(tdPort);
+
+      var tdProtos = el('td');
+      var prWrap = el('div', 'inb-pills-inline');
+      var protos = Array.isArray(inb.protocols) ? inb.protocols : [];
+      if (protos.length) {
+        for (var p = 0; p < protos.length; p++) {
+          prWrap.appendChild(el('span', protoPillClass(protos[p]), String(protos[p]).toUpperCase().replace('_', '-')));
+        }
+      } else {
+        prWrap.appendChild(el('span', 'cell-muted', '—'));
+      }
+      tdProtos.appendChild(prWrap);
+      tr.appendChild(tdProtos);
+
+      tr.appendChild(el('td', 'mono-num', inb.ws_path || '—'));
+
+      var hostVal = inb.public_host ? (masked ? '•••••' : inb.public_host) : '—';
+      var sniVal = (inb.sni && inb.sni !== inb.public_host) ? (masked ? '•••••' : inb.sni) : '';
+      tr.appendChild(el('td', 'mono-num', sniVal ? (hostVal + ' · SNI ' + sniVal) : hostVal));
+
+      var tdExp = el('td');
+      var expWrap = el('div', 'inb-pills-inline');
+      if (inb.expose_portal) expWrap.appendChild(el('span', 'pill pill-ok', 'Portal'));
+      if (inb.expose_web_admin) expWrap.appendChild(el('span', 'pill pill-violet', 'Admin'));
+      if (!inb.expose_portal && !inb.expose_web_admin) expWrap.appendChild(el('span', 'cell-muted', 'Traffic only'));
+      tdExp.appendChild(expWrap);
+      tr.appendChild(tdExp);
+
+      var tdLive = el('td');
+      var actSess = Number(inb.active_sessions || 0);
+      var onUsers = Number(inb.online_users || 0);
+      if (actSess > 0 || onUsers > 0) {
+        tdLive.appendChild(el('span', 'pill pill-mono pill-ok', actSess + ' str · ' + onUsers + ' usr'));
+      } else {
+        tdLive.appendChild(el('span', 'cell-muted', 'Idle'));
+      }
+      tr.appendChild(tdLive);
+
+      var tdBound = el('td');
+      var bCount = Number(inb.bound_users_count || 0);
+      tdBound.appendChild(el('span', 'pill pill-mono' + (bCount > 0 ? ' pill-accent' : ''), String(bCount)));
+      tr.appendChild(tdBound);
+
+      var tdSt = el('td');
+      tdSt.appendChild(el('span', 'pill ' + (inb.enabled ? 'pill-ok' : 'pill-muted'), inb.enabled ? 'Enabled' : 'Disabled'));
+      tr.appendChild(tdSt);
+
+      tbody.appendChild(tr);
+    }
+    tbl.appendChild(tbody);
+    wrap.appendChild(tbl);
+  }
+
+  function renderUsersInboundFilterSelect() {
+    var sel = byId('users-inbound-select');
+    if (!sel) return;
+    var prev = state.userFilter.inbound || '';
+    clearNode(sel);
+    var optAll = el('option', '', 'All inbounds');
+    optAll.value = '';
+    sel.appendChild(optAll);
+    var optUnr = el('option', '', 'Unrestricted only');
+    optUnr.value = '*';
+    sel.appendChild(optUnr);
+
+    var list = state.inbounds || [];
+    for (var i = 0; i < list.length; i++) {
+      var inb = list[i];
+      var lbl = formatInboundLabel(inb) + ' (:' + (inb.port || 0) + ')' + (inb.enabled ? '' : ' [disabled]');
+      var o = el('option', '', lbl);
+      o.value = inb.id;
+      sel.appendChild(o);
+    }
+    sel.value = prev;
+    if (sel.value !== prev) {
+      state.userFilter.inbound = '';
+      sel.value = '';
+    }
+  }
+
+  function setInboundMode(prefix, mode) {
+    var next = mode === 'restrict' ? 'restrict' : 'all';
+    state.inboundModes[prefix] = next;
+    var btns = document.querySelectorAll('[data-inb-mode="' + prefix + '"]');
+    for (var i = 0; i < btns.length; i++) {
+      btns[i].classList.toggle('is-active', btns[i].getAttribute('data-inb-val') === next);
+    }
+    var listEl = byId(prefix + '-inbounds-list');
+    if (listEl) listEl.classList.toggle('is-hidden', next !== 'restrict');
+  }
+
+  function renderInboundCheckboxes(prefix, selectedList) {
+    var wrap = byId(prefix + '-inbounds-list');
+    if (!wrap) return;
+    clearNode(wrap);
+    var selSet = {};
+    if (Array.isArray(selectedList)) {
+      for (var s = 0; s < selectedList.length; s++) {
+        selSet[String(selectedList[s]).toLowerCase()] = true;
+      }
+    }
+
+    var list = state.inbounds || [];
+    var knownSet = {};
+    for (var i = 0; i < list.length; i++) {
+      var inb = list[i];
+      knownSet[inb.id] = true;
+      var card = el('label', 'inbound-check-card' + (inb.enabled ? '' : ' is-orphaned'));
+      var chk = el('input');
+      chk.type = 'checkbox';
+      chk.value = inb.id;
+      chk.checked = Boolean(selSet[inb.id]);
+      chk.setAttribute('data-inb-chk', prefix);
+      card.appendChild(chk);
+
+      var meta = el('span', 'inbound-check-meta');
+      var titleText = formatInboundLabel(inb) + (inb.enabled ? '' : ' (disabled)');
+      meta.appendChild(el('span', 'inbound-check-title', titleText));
+      var protosTxt = (Array.isArray(inb.protocols) && inb.protocols.length) ? inb.protocols.join(',') : 'none';
+      meta.appendChild(el('span', 'inbound-check-sub', ':' + (inb.port || 0) + ' · ' + inb.mode + ' · ' + protosTxt));
+      card.appendChild(meta);
+      wrap.appendChild(card);
+    }
+
+    var selKeys = Object.keys(selSet);
+    for (var k = 0; k < selKeys.length; k++) {
+      if (knownSet[selKeys[k]]) continue;
+      var oCard = el('label', 'inbound-check-card is-orphaned');
+      var oChk = el('input');
+      oChk.type = 'checkbox';
+      oChk.value = selKeys[k];
+      oChk.checked = true;
+      oChk.setAttribute('data-inb-chk', prefix);
+      oCard.appendChild(oChk);
+
+      var oMeta = el('span', 'inbound-check-meta');
+      oMeta.appendChild(el('span', 'inbound-check-title', selKeys[k] + ' (missing)'));
+      oMeta.appendChild(el('span', 'inbound-check-sub', 'Removed from config.json'));
+      oCard.appendChild(oMeta);
+      wrap.appendChild(oCard);
+    }
+
+    if (!wrap.childNodes.length) {
+      wrap.appendChild(el('span', 'field-hint', 'No configured inbounds found.'));
+    }
+  }
+
+  function readInboundSelection(prefix) {
+    if (state.inboundModes[prefix] !== 'restrict') {
+      return { restricted: false, ids: [] };
+    }
+    var boxes = document.querySelectorAll('[data-inb-chk="' + prefix + '"]');
+    var out = [];
+    for (var i = 0; i < boxes.length; i++) {
+      if (boxes[i].checked && boxes[i].value) out.push(boxes[i].value);
+    }
+    return { restricted: true, ids: out };
+  }
+
+  function applyInboundSelectionToForm(prefix, allowedList) {
+    var list = Array.isArray(allowedList) ? allowedList : [];
+    renderInboundCheckboxes(prefix, list);
+    setInboundMode(prefix, list.length > 0 ? 'restrict' : 'all');
+  }
+
+  function loadInbounds() {
+    return apiFetch('/api/inbounds')
+      .then(function (res) {
+        state.inbounds = (res && Array.isArray(res.inbounds)) ? res.inbounds : [];
+        state.inboundsLoaded = true;
+        renderOverviewInbounds();
+        renderUsersInboundFilterSelect();
+        return state.inbounds;
+      })
+      .catch(function () {
+        return state.inbounds;
+      });
+  }
+
   function loadOverview() {
     var dot = byId('poll-dot');
+    loadInbounds();
     return apiFetch('/api/v1/system')
       .then(function (sys) {
         if (dot) dot.classList.remove('is-err');
@@ -1459,6 +1693,7 @@
     var grp = state.userFilter.group || '';
     var stFilter = normalizeUserStatusFilter(state.userFilter.status);
     var protoFilter = (state.userFilter.protocol || '').toLowerCase();
+    var inbFilter = (state.userFilter.inbound || '').toLowerCase();
     var out = [];
 
     for (var i = 0; i < all.length; i++) {
@@ -1481,6 +1716,21 @@
           }
         }
         if (!matchedProto) continue;
+      }
+      if (inbFilter) {
+        var uInbs = Array.isArray(u.allowed_inbounds) ? u.allowed_inbounds : [];
+        if (inbFilter === '*') {
+          if (uInbs.length > 0) continue;
+        } else if (uInbs.length > 0) {
+          var matchedInb = false;
+          for (var ib = 0; ib < uInbs.length; ib++) {
+            if (String(uInbs[ib]).toLowerCase() === inbFilter) {
+              matchedInb = true;
+              break;
+            }
+          }
+          if (!matchedInb) continue;
+        }
       }
       if (q) {
         var hay = (
@@ -1650,7 +1900,7 @@
       }
       tr.appendChild(tdGrp);
 
-      // 5. Protocols
+      // 5. Protocols & Inbound Restrictions
       var tdProtos = el('td');
       var pWrap = el('div', 'proto-inline');
       var protos = u.protocols || ['ssh'];
@@ -1658,6 +1908,26 @@
         pWrap.appendChild(el('span', protoPillClass(protos[p]), String(protos[p]).toUpperCase().replace('_', '-')));
       }
       tdProtos.appendChild(pWrap);
+      var uInbList = Array.isArray(u.allowed_inbounds) ? u.allowed_inbounds : [];
+      var uOrphanList = Array.isArray(u.orphaned_inbounds) ? u.orphaned_inbounds : [];
+      if (uInbList.length > 0 || uOrphanList.length > 0) {
+        var inbRow = el('div', 'user-inbounds-row');
+        var maxShow = Math.min(2, uInbList.length);
+        for (var ibIdx = 0; ibIdx < maxShow; ibIdx++) {
+          inbRow.appendChild(el('span', 'pill pill-mono pill-inbound', uInbList[ibIdx]));
+        }
+        if (uInbList.length > maxShow) {
+          var morePill = el('span', 'pill pill-mono', '+' + (uInbList.length - maxShow));
+          morePill.setAttribute('title', uInbList.join(', '));
+          inbRow.appendChild(morePill);
+        }
+        if (uOrphanList.length > 0) {
+          var warnPill = el('span', 'pill pill-warn', '⚠ Orphaned');
+          warnPill.setAttribute('title', 'Missing or disabled inbounds: ' + uOrphanList.join(', '));
+          inbRow.appendChild(warnPill);
+        }
+        tdProtos.appendChild(inbRow);
+      }
       tr.appendChild(tdProtos);
 
       // 6. Traffic (Single-line inline bar with pure SVG)
@@ -1855,8 +2125,12 @@
     syncCreateQuotaChips('50');
     syncCreateDaysChips('30');
     applyCreatePreset('vless');
+    applyInboundSelectionToForm('cu', []);
     renderCreatePlanChips();
     loadPlans();
+    loadInbounds().then(function () {
+      if (state.inboundModes.cu === 'all') renderInboundCheckboxes('cu', []);
+    });
     openModal('modal-create-user');
     byId('cu-username').focus();
   }
@@ -1904,6 +2178,9 @@
       parts.push('No exp');
     }
     parts.push((p.max_devices || 1) + 'dvc');
+    if (Array.isArray(p.allowed_inbounds) && p.allowed_inbounds.length > 0) {
+      parts.push(p.allowed_inbounds.length + ' inb');
+    }
     return parts.join(' · ');
   }
 
@@ -1982,6 +2259,7 @@
     byId('cu-max-devices').value = String(p.max_devices || 1);
     byId('cu-group').value = p.group_name || '';
     byId('cu-note').value = p.note || '';
+    applyInboundSelectionToForm('cu', p.allowed_inbounds || []);
     showToast('Applied plan "' + p.name + '"', false);
   }
 
@@ -2033,6 +2311,11 @@
       return;
     }
     var firstUse = Boolean(byId('cu-first-use').checked) && days > 0;
+    var cuInb = readInboundSelection('cu');
+    if (cuInb.restricted && !cuInb.ids.length) {
+      showToast('Select at least one inbound or switch to All Active Inbounds.', true);
+      return;
+    }
 
     var btn = byId('cu-save-plan-confirm-btn');
     if (btn) btn.disabled = true;
@@ -2045,6 +2328,7 @@
         start_after_first_use: firstUse,
         max_devices: maxDevices,
         protocols: protos,
+        allowed_inbounds: cuInb.ids,
         group_name: byId('cu-group').value.trim(),
         note: byId('cu-note').value.trim()
       }
@@ -2114,6 +2398,7 @@
     byId('pl-first-use').checked = true;
     byId('pl-note').value = '';
     applyPlanFormPreset('vless');
+    applyInboundSelectionToForm('pl', []);
     syncPlanQuotaChips('50');
     syncPlanDaysChips('30');
     setText('plan-form-heading', 'Create New Plan');
@@ -2154,6 +2439,7 @@
     byId('pl-first-use').checked = Boolean(p.start_after_first_use) && Number(p.expiry_days || 0) > 0;
     byId('pl-max-devices').value = String(p.max_devices || 1);
     byId('pl-note').value = p.note || '';
+    applyInboundSelectionToForm('pl', p.allowed_inbounds || []);
 
     setText('plan-form-heading', 'Edit Plan — ' + p.name);
     setText('plan-submit-btn', 'Save Changes');
@@ -2168,6 +2454,11 @@
     resetPlanEditorForm();
     openModal('modal-plans');
     loadPlans();
+    loadInbounds().then(function () {
+      if (!state.editingPlanId && state.inboundModes.pl === 'all') {
+        renderInboundCheckboxes('pl', []);
+      }
+    });
   }
 
   function renderPlansModalList() {
@@ -2230,6 +2521,13 @@
       if (p.group_name) {
         meta.appendChild(el('span', 'pill pill-accent', p.group_name));
       }
+      if (Array.isArray(p.allowed_inbounds) && p.allowed_inbounds.length > 0) {
+        for (var pi = 0; pi < p.allowed_inbounds.length; pi++) {
+          meta.appendChild(el('span', 'pill pill-mono pill-inbound', p.allowed_inbounds[pi]));
+        }
+      } else {
+        meta.appendChild(el('span', 'pill pill-mono', 'All inbounds'));
+      }
       card.appendChild(meta);
 
       if (p.note) {
@@ -2287,6 +2585,12 @@
       return;
     }
 
+    var plInb = readInboundSelection('pl');
+    if (plInb.restricted && !plInb.ids.length) {
+      showModalAlert('plan-form-error', 'Select at least one inbound or choose All Active.');
+      return;
+    }
+
     var payload = {
       name: name,
       quota_bytes: quotaBytes,
@@ -2294,6 +2598,7 @@
       start_after_first_use: firstUse,
       max_devices: maxDevices,
       protocols: protos,
+      allowed_inbounds: plInb.ids,
       group_name: groupName,
       note: note
     };
@@ -2397,6 +2702,13 @@
       renderBulkGroupChips();
       var gInp = byId('bulk-group-input');
       if (gInp) gInp.focus();
+    } else if (state.bulkSubpanel === 'inbounds') {
+      applyInboundSelectionToForm('bulk', []);
+      if (!state.inboundsLoaded) {
+        loadInbounds().then(function () {
+          renderInboundCheckboxes('bulk', []);
+        });
+      }
     }
   }
 
@@ -2413,14 +2725,19 @@
 
     var extPanel = byId('bulk-extend-panel');
     var grpPanel = byId('bulk-group-panel');
+    var inbPanel = byId('bulk-inbounds-panel');
     var extToggle = byId('bulk-extend-toggle-btn');
     var grpToggle = byId('bulk-group-toggle-btn');
+    var inbToggle = byId('bulk-inbounds-toggle-btn');
     var showExt = count > 0 && state.bulkSubpanel === 'extend';
     var showGrp = count > 0 && state.bulkSubpanel === 'group';
+    var showInb = count > 0 && state.bulkSubpanel === 'inbounds';
     if (extPanel) extPanel.classList.toggle('is-hidden', !showExt);
     if (grpPanel) grpPanel.classList.toggle('is-hidden', !showGrp);
+    if (inbPanel) inbPanel.classList.toggle('is-hidden', !showInb);
     if (extToggle) extToggle.setAttribute('aria-expanded', showExt ? 'true' : 'false');
     if (grpToggle) grpToggle.setAttribute('aria-expanded', showGrp ? 'true' : 'false');
+    if (inbToggle) inbToggle.setAttribute('aria-expanded', showInb ? 'true' : 'false');
 
     var btns = bar.querySelectorAll('button');
     for (var i = 0; i < btns.length; i++) {
@@ -2602,11 +2919,17 @@
     var maxDevices = Math.max(1, parseInt(byId('cu-max-devices').value || '1', 10));
     var days = Math.max(0, parseInt(byId('cu-expiry-days').value || '0', 10));
     var firstUse = Boolean(byId('cu-first-use').checked) && days > 0;
+    var cuInb = readInboundSelection('cu');
+    if (cuInb.restricted && !cuInb.ids.length) {
+      showToast('Select at least one inbound or switch to All Active Inbounds.', true);
+      return;
+    }
 
     var payload = {
       username: username,
       password: hasSSH ? rawPass : '',
       protocols: protos,
+      allowed_inbounds: cuInb.ids,
       group_name: byId('cu-group').value.trim(),
       max_devices: maxDevices,
       quota_bytes: quotaBytes,
@@ -2902,6 +3225,19 @@
     var maxDevText = Number(u.max_devices || 0) > 0 ? String(u.max_devices) : 'Unlimited';
     trafficGrid.appendChild(makeInfoItem('Max Concurrent Devices', el('div', 'uinfo-val mono-num', maxDevText)));
 
+    var inbVal = el('div', 'uinfo-val');
+    var uInbs = Array.isArray(u.allowed_inbounds) ? u.allowed_inbounds : [];
+    var uOrphans = Array.isArray(u.orphaned_inbounds) ? u.orphaned_inbounds : [];
+    if (!uInbs.length) {
+      inbVal.appendChild(el('span', 'pill pill-ok', 'All Active Inbounds'));
+    } else {
+      for (var ii = 0; ii < uInbs.length; ii++) {
+        var isOrph = uOrphans.indexOf(uInbs[ii]) !== -1;
+        inbVal.appendChild(el('span', 'pill pill-mono ' + (isOrph ? 'pill-warn' : 'pill-inbound'), isOrph ? (uInbs[ii] + ' (orphaned)') : uInbs[ii]));
+      }
+    }
+    trafficGrid.appendChild(makeInfoItem('Allowed Inbounds', inbVal, true));
+
     var used = userEffectiveUsed(u);
     var quota = Number(u.quota_bytes || 0);
     var upTotal = Number(u.used_up_bytes || 0) + Number(u.pending_up_bytes || 0);
@@ -3020,6 +3356,13 @@
     byId('eu-clear-expiry').checked = false;
     byId('eu-locked').checked = Boolean(u.locked);
     byId('eu-note').value = u.note || '';
+    var curAllowed = Array.isArray(u.allowed_inbounds) ? u.allowed_inbounds : [];
+    applyInboundSelectionToForm('eu', curAllowed);
+    if (!state.inboundsLoaded) {
+      loadInbounds().then(function () {
+        applyInboundSelectionToForm('eu', curAllowed);
+      });
+    }
     openModal('modal-edit-user');
   }
 
@@ -3048,8 +3391,15 @@
       }
     }
 
+    var euInb = readInboundSelection('eu');
+    if (euInb.restricted && !euInb.ids.length) {
+      showToast('Select at least one inbound or switch to All Active Inbounds.', true);
+      return;
+    }
+
     var patch = {
       protocols: protos,
+      allowed_inbounds: euInb.ids,
       group_name: byId('eu-group').value.trim(),
       quota_bytes: Math.round(quotaGB * GiB),
       max_devices: maxDev,
@@ -3285,6 +3635,7 @@
       var uname = String(s.username || 'unknown');
       var ip = String(s.client_ip || '—');
       var proto = String(s.proto || 'ssh').toLowerCase();
+      var inbId = String(s.inbound_id || '').trim();
       var up = Number(s.up_bytes || 0);
       var down = Number(s.down_bytes || 0);
       var connMs = new Date(s.connected_at).getTime();
@@ -3295,6 +3646,7 @@
         g = {
           username: uname,
           protos: {},
+          inbounds: {},
           devicesMap: {},
           streams: 0,
           upBytes: 0,
@@ -3304,6 +3656,7 @@
         groupsMap[uname] = g;
       }
       g.protos[proto] = true;
+      if (inbId) g.inbounds[inbId] = true;
       g.streams++;
       g.upBytes += up;
       g.downBytes += down;
@@ -3314,6 +3667,7 @@
         d = {
           client_ip: ip,
           protos: {},
+          inbounds: {},
           streams: 0,
           upBytes: 0,
           downBytes: 0,
@@ -3322,6 +3676,7 @@
         g.devicesMap[ip] = d;
       }
       d.protos[proto] = true;
+      if (inbId) d.inbounds[inbId] = true;
       d.streams++;
       d.upBytes += up;
       d.downBytes += down;
@@ -3335,7 +3690,7 @@
     var tbl = el('table', 'sessions-table');
     var thead = el('thead');
     var hr = el('tr');
-    var cols = ['Subscriber', 'Protocols', 'Devices / Client IPs', 'Streams', 'Live Speed', 'Longest Session', 'Action'];
+    var cols = ['Subscriber', 'Protocols', 'Inbound', 'Devices / Client IPs', 'Streams', 'Live Speed', 'Longest Session', 'Action'];
     for (var c = 0; c < cols.length; c++) hr.appendChild(el('th', '', cols[c]));
     thead.appendChild(hr);
     tbl.appendChild(thead);
@@ -3366,6 +3721,20 @@
       var tdProtos = el('td');
       tdProtos.appendChild(buildProtoPillsWrap(sortedProtoList(grp.protos)));
       tr.appendChild(tdProtos);
+
+      // 2b. Inbound pills
+      var tdInb = el('td');
+      var gInbs = Object.keys(grp.inbounds).sort();
+      if (gInbs.length) {
+        var inbWrap = el('div', 'inb-pills-inline');
+        for (var gi = 0; gi < gInbs.length; gi++) {
+          inbWrap.appendChild(el('span', 'pill pill-mono pill-inbound', gInbs[gi]));
+        }
+        tdInb.appendChild(inbWrap);
+      } else {
+        tdInb.appendChild(el('span', 'cell-muted', '—'));
+      }
+      tr.appendChild(tdInb);
 
       // 3. Devices / Client IPs
       var tdIPs = el('td');
@@ -3419,7 +3788,7 @@
         var subTbl = el('table', 'sess-subtable');
         var subHead = el('thead');
         var subHr = el('tr');
-        var subCols = ['Device', 'Protocols', 'Client IP', 'Streams', 'Stream Traffic', 'Duration'];
+        var subCols = ['Device', 'Protocols', 'Inbound', 'Client IP', 'Streams', 'Stream Traffic', 'Duration'];
         for (var sc = 0; sc < subCols.length; sc++) subHr.appendChild(el('th', '', subCols[sc]));
         subHead.appendChild(subHr);
         subTbl.appendChild(subHead);
@@ -3439,6 +3808,19 @@
           var subTd2 = el('td');
           subTd2.appendChild(buildProtoPillsWrap(sortedProtoList(dev.protos)));
           subTr.appendChild(subTd2);
+
+          var subTdInb = el('td');
+          var dInbs = Object.keys(dev.inbounds).sort();
+          if (dInbs.length) {
+            var dInbWrap = el('div', 'inb-pills-inline');
+            for (var dni = 0; dni < dInbs.length; dni++) {
+              dInbWrap.appendChild(el('span', 'pill pill-mono pill-inbound', dInbs[dni]));
+            }
+            subTdInb.appendChild(dInbWrap);
+          } else {
+            subTdInb.appendChild(el('span', 'cell-muted', '—'));
+          }
+          subTr.appendChild(subTdInb);
 
           subTr.appendChild(el('td', 'mono-num sess-ip', dev.client_ip));
 
@@ -3470,7 +3852,7 @@
     var tbl = el('table', 'sessions-table');
     var thead = el('thead');
     var hr = el('tr');
-    var cols = ['Session ID', 'Username', 'Client IP', 'Protocol', 'Session Traffic', 'Duration', 'Action'];
+    var cols = ['Session ID', 'Username', 'Client IP', 'Protocol', 'Inbound', 'Session Traffic', 'Duration', 'Action'];
     for (var c = 0; c < cols.length; c++) hr.appendChild(el('th', '', cols[c]));
     thead.appendChild(hr);
     tbl.appendChild(thead);
@@ -3485,6 +3867,13 @@
       var tdP = el('td');
       tdP.appendChild(el('span', protoPillClass(row.proto), String(row.proto || 'ssh').toUpperCase().replace('_', '-')));
       tr.appendChild(tdP);
+      var tdInb = el('td');
+      if (row.inbound_id) {
+        tdInb.appendChild(el('span', 'pill pill-mono pill-inbound', row.inbound_id));
+      } else {
+        tdInb.appendChild(el('span', 'cell-muted', '—'));
+      }
+      tr.appendChild(tdInb);
       var tdT = el('td');
       tdT.appendChild(makeTrafficInline(row.up_bytes, row.down_bytes));
       tr.appendChild(tdT);
@@ -3528,7 +3917,7 @@
       var proto = String(s.proto || 'ssh').toLowerCase();
       if (pf && proto !== pf) continue;
       if (q) {
-        var hay = (String(s.username || '') + ' ' + String(s.client_ip || '') + ' ' + String(s.id || '') + ' ' + proto).toLowerCase();
+        var hay = (String(s.username || '') + ' ' + String(s.client_ip || '') + ' ' + String(s.id || '') + ' ' + String(s.inbound_id || '') + ' ' + proto).toLowerCase();
         if (hay.indexOf(q) === -1) continue;
       }
       filtered.push(s);
@@ -3810,7 +4199,8 @@
       ev.indexOf('update') !== -1 || ev.indexOf('edit') !== -1 ||
       ev.indexOf('lock') !== -1 || ev.indexOf('reset') !== -1 ||
       ev.indexOf('rotate') !== -1 || ev.indexOf('disable') !== -1 ||
-      ev.indexOf('extend') !== -1 || ev.indexOf('change_group') !== -1
+      ev.indexOf('extend') !== -1 || ev.indexOf('change_group') !== -1 ||
+      ev.indexOf('change_inbounds') !== -1
     ) {
       return 'pill-warn';
     }
@@ -5041,7 +5431,15 @@
       state.privacyMasked = !state.privacyMasked;
       try { localStorage.setItem('vt-privacy-mask', state.privacyMasked ? '1' : '0'); } catch (e) {}
       renderEndpointsCard();
+      renderOverviewInbounds();
     });
+
+    var ovCopyInbBtn = byId('ov-copy-inbounds-cmd-btn');
+    if (ovCopyInbBtn) {
+      ovCopyInbBtn.addEventListener('click', function () {
+        copyText('sudo vextunnel cli inbounds list', 'Copied CLI command');
+      });
+    }
 
     byId('ov-act-new-user').addEventListener('click', openCreateUserModal);
     byId('ov-act-backup').addEventListener('click', function () { createSQLiteBackup(this); });
@@ -5203,6 +5601,12 @@
       if (bulkGrpPickBtn) {
         var bgInp = byId('bulk-group-input');
         if (bgInp) bgInp.value = bulkGrpPickBtn.getAttribute('data-bulk-grp-pick') || '';
+        return;
+      }
+
+      var inbModeBtn = t.closest('[data-inb-mode]');
+      if (inbModeBtn) {
+        setInboundMode(inbModeBtn.getAttribute('data-inb-mode'), inbModeBtn.getAttribute('data-inb-val'));
         return;
       }
 
@@ -5469,6 +5873,28 @@
       });
     }
 
+    var bulkInbToggle = byId('bulk-inbounds-toggle-btn');
+    if (bulkInbToggle) bulkInbToggle.addEventListener('click', function () { setBulkSubpanel('inbounds'); });
+    var bulkInbCancel = byId('bulk-inbounds-cancel-btn');
+    if (bulkInbCancel) bulkInbCancel.addEventListener('click', function () { setBulkSubpanel(''); });
+    var bulkInbApply = byId('bulk-inbounds-apply-btn');
+    if (bulkInbApply) {
+      bulkInbApply.addEventListener('click', function () {
+        var sel = readInboundSelection('bulk');
+        if (sel.restricted && !sel.ids.length) {
+          showToast('Select at least one inbound or click Reset to All.', true);
+          return;
+        }
+        executeBulkAction('change_inbounds', { allowed_inbounds: sel.ids });
+      });
+    }
+    var bulkInbReset = byId('bulk-inbounds-reset-btn');
+    if (bulkInbReset) {
+      bulkInbReset.addEventListener('click', function () {
+        executeBulkAction('change_inbounds', { allowed_inbounds: [] });
+      });
+    }
+
     var bulkDelInput = byId('bulk-delete-confirm-input');
     if (bulkDelInput) {
       bulkDelInput.addEventListener('input', function () {
@@ -5535,6 +5961,15 @@
       state.usersOffset = 0;
       renderUsersTable();
     });
+
+    var usersInbSel = byId('users-inbound-select');
+    if (usersInbSel) {
+      usersInbSel.addEventListener('change', function () {
+        state.userFilter.inbound = this.value;
+        state.usersOffset = 0;
+        renderUsersTable();
+      });
+    }
 
     byId('users-sort-select').addEventListener('change', function () {
       state.userFilter.sort = this.value || 'newest';

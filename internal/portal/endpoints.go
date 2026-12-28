@@ -13,33 +13,45 @@ import (
 )
 
 type endpointView struct {
-	ID       string `json:"id"`
-	Mode     string `json:"mode"`
-	Port     int    `json:"port"`
-	TLS      bool   `json:"tls"`
-	SNI      string `json:"sni,omitempty"`
-	Label    string `json:"label"`
-	Protocol string `json:"protocol"`
-	Payload  string `json:"payload,omitempty"`
+	ID        string `json:"id"`
+	InboundID string `json:"inbound_id,omitempty"`
+	Host      string `json:"host,omitempty"`
+	Mode      string `json:"mode"`
+	Port      int    `json:"port"`
+	TLS       bool   `json:"tls"`
+	SNI       string `json:"sni,omitempty"`
+	Label     string `json:"label"`
+	Protocol  string `json:"protocol"`
+	Payload   string `json:"payload,omitempty"`
 }
 
-func resolvePortalEndpoints(opts Options) []endpointView {
-	host := strings.TrimSpace(opts.PublicHost)
-	if host == "" {
-		host = "your-server-host"
+func resolvePortalEndpointsForUser(opts Options, u store.User) []endpointView {
+	defaultHost := strings.TrimSpace(opts.PublicHost)
+	if defaultHost == "" {
+		defaultHost = "your-server-host"
 	}
 
+	resolvedIDs, _ := (config.Config{Listeners: opts.Listeners}).ResolveInboundIDs()
 	seen := make(map[string]struct{})
 	var out []endpointView
-	for _, ln := range opts.Listeners {
-		if !ln.Enabled {
+	for i, ln := range opts.Listeners {
+		if !ln.Enabled || !ln.AllowsProtocol(config.ProtoSSH) {
+			continue
+		}
+		inboundID := ln.EffectiveID()
+		if i < len(resolvedIDs) && resolvedIDs[i] != "" {
+			inboundID = resolvedIDs[i]
+		}
+		if !u.AllowsInbound(inboundID) {
 			continue
 		}
 		port, ok := parseListenerPort(ln.Addr)
 		if !ok {
 			continue
 		}
-		ep, valid := makeEndpointView(ln.Mode, port, host)
+		lnHost := ln.EffectivePublicHost(defaultHost)
+		lnSNI := ln.EffectiveSNI(lnHost)
+		ep, valid := makeEndpointView(inboundID, ln.Mode, port, lnHost, lnSNI, strings.TrimSpace(ln.Label))
 		if !valid {
 			continue
 		}
@@ -50,7 +62,7 @@ func resolvePortalEndpoints(opts Options) []endpointView {
 		out = append(out, ep)
 	}
 
-	if len(out) == 0 {
+	if len(out) == 0 && strings.TrimSpace(u.AllowedInbounds) == "" && len(opts.Listeners) == 0 {
 		port := opts.PublicPort
 		if port <= 0 {
 			port = 80
@@ -59,7 +71,7 @@ func resolvePortalEndpoints(opts Options) []endpointView {
 		if isLikelyTLSPort(port) {
 			mode = config.ModeWSS
 		}
-		ep, _ := makeEndpointView(mode, port, host)
+		ep, _ := makeEndpointView("", mode, port, defaultHost, defaultHost, "")
 		return []endpointView{ep}
 	}
 
@@ -68,42 +80,66 @@ func resolvePortalEndpoints(opts Options) []endpointView {
 		if ri != rj {
 			return ri < rj
 		}
-		return out[i].Port < out[j].Port
+		if out[i].Port != out[j].Port {
+			return out[i].Port < out[j].Port
+		}
+		return out[i].InboundID < out[j].InboundID
 	})
 	return out
 }
 
-func makeEndpointView(rawMode string, port int, host string) (endpointView, bool) {
+func makeEndpointView(inboundID, rawMode string, port int, host, sni, customLabel string) (endpointView, bool) {
+	if sni == "" {
+		sni = host
+	}
+	idPrefix := func(mode string) string {
+		if inboundID != "" {
+			return inboundID
+		}
+		return fmt.Sprintf("%s:%d", mode, port)
+	}
+	formatLabel := func(base string) string {
+		if customLabel != "" {
+			return customLabel + " · " + base
+		}
+		return base
+	}
 	switch strings.ToLower(strings.TrimSpace(rawMode)) {
 	case config.ModeWSS:
 		return endpointView{
-			ID:       fmt.Sprintf("wss:%d", port),
-			Mode:     "wss",
-			Port:     port,
-			TLS:      true,
-			SNI:      host,
-			Label:    fmt.Sprintf("WSS :%d · TLS/SNI", port),
-			Protocol: "SSH-2 over WebSocket (TLS/WSS)",
-			Payload:  buildWSPayload(host),
+			ID:        idPrefix("wss"),
+			InboundID: inboundID,
+			Host:      host,
+			Mode:      "wss",
+			Port:      port,
+			TLS:       true,
+			SNI:       sni,
+			Label:     formatLabel(fmt.Sprintf("WSS :%d · TLS/SNI", port)),
+			Protocol:  "SSH-2 over WebSocket (TLS/WSS)",
+			Payload:   buildWSPayload(sni),
 		}, true
 	case config.ModeWS:
 		return endpointView{
-			ID:       fmt.Sprintf("ws:%d", port),
-			Mode:     "ws",
-			Port:     port,
-			TLS:      false,
-			Label:    fmt.Sprintf("WS :%d · HTTP", port),
-			Protocol: "SSH-2 over WebSocket (HTTP)",
-			Payload:  buildWSPayload(host),
+			ID:        idPrefix("ws"),
+			InboundID: inboundID,
+			Host:      host,
+			Mode:      "ws",
+			Port:      port,
+			TLS:       false,
+			Label:     formatLabel(fmt.Sprintf("WS :%d · HTTP", port)),
+			Protocol:  "SSH-2 over WebSocket (HTTP)",
+			Payload:   buildWSPayload(sni),
 		}, true
 	case config.ModeDirectSSH, "ssh":
 		return endpointView{
-			ID:       fmt.Sprintf("ssh:%d", port),
-			Mode:     "ssh",
-			Port:     port,
-			TLS:      false,
-			Label:    fmt.Sprintf("SSH :%d · Direct", port),
-			Protocol: "Direct SSH-2",
+			ID:        idPrefix("ssh"),
+			InboundID: inboundID,
+			Host:      host,
+			Mode:      "ssh",
+			Port:      port,
+			TLS:       false,
+			Label:     formatLabel(fmt.Sprintf("SSH :%d · Direct", port)),
+			Protocol:  "Direct SSH-2",
 		}, true
 	default:
 		return endpointView{}, false

@@ -20,6 +20,7 @@ type PlanResponse struct {
 	StartAfterFirstUse bool      `json:"start_after_first_use"`
 	MaxDevices         int       `json:"max_devices"`
 	Protocols          []string  `json:"protocols"`
+	AllowedInbounds    []string  `json:"allowed_inbounds"`
 	GroupName          string    `json:"group_name,omitempty"`
 	Note               string    `json:"note,omitempty"`
 	CreatedAt          time.Time `json:"created_at"`
@@ -34,6 +35,7 @@ type CreatePlanRequest struct {
 	StartAfterFirstUse bool     `json:"start_after_first_use"`
 	MaxDevices         int      `json:"max_devices"`
 	Protocols          []string `json:"protocols"`
+	AllowedInbounds    []string `json:"allowed_inbounds,omitempty"`
 	GroupName          string   `json:"group_name"`
 	Note               string   `json:"note"`
 }
@@ -46,6 +48,7 @@ type PatchPlanRequest struct {
 	StartAfterFirstUse *bool     `json:"start_after_first_use"`
 	MaxDevices         *int      `json:"max_devices"`
 	Protocols          *[]string `json:"protocols"`
+	AllowedInbounds    *[]string `json:"allowed_inbounds"`
 	GroupName          *string   `json:"group_name"`
 	Note               *string   `json:"note"`
 }
@@ -55,6 +58,10 @@ func toPlanResponse(p *store.UserPlan) PlanResponse {
 	if len(protos) == 0 {
 		protos = []string{store.ProtoSSH}
 	}
+	allowedInbounds := store.SplitInbounds(p.AllowedInbounds)
+	if allowedInbounds == nil {
+		allowedInbounds = []string{}
+	}
 	return PlanResponse{
 		ID:                 p.ID,
 		Name:               p.Name,
@@ -63,6 +70,7 @@ func toPlanResponse(p *store.UserPlan) PlanResponse {
 		StartAfterFirstUse: p.StartAfterFirstUse,
 		MaxDevices:         p.MaxDevices,
 		Protocols:          protos,
+		AllowedInbounds:    allowedInbounds,
 		GroupName:          p.GroupName,
 		Note:               p.Note,
 		CreatedAt:          p.CreatedAt,
@@ -80,8 +88,12 @@ func parsePlanIDParam(w http.ResponseWriter, r *http.Request) (int64, bool) {
 	return id, true
 }
 
-func planFromCreateRequest(req CreatePlanRequest) (store.UserPlan, error) {
+func (s *Server) planFromCreateRequest(req CreatePlanRequest) (store.UserPlan, error) {
 	normProtos, err := store.NormalizeProtocols(req.Protocols)
+	if err != nil {
+		return store.UserPlan{}, err
+	}
+	normInbounds, err := s.validateAllowedInbounds(req.AllowedInbounds)
 	if err != nil {
 		return store.UserPlan{}, err
 	}
@@ -92,6 +104,7 @@ func planFromCreateRequest(req CreatePlanRequest) (store.UserPlan, error) {
 		StartAfterFirstUse: req.StartAfterFirstUse,
 		MaxDevices:         req.MaxDevices,
 		Protocols:          normProtos,
+		AllowedInbounds:    normInbounds,
 		GroupName:          req.GroupName,
 		Note:               req.Note,
 	})
@@ -115,7 +128,7 @@ func (s *Server) handleCreatePlan(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSONBody(w, r, &req) {
 		return
 	}
-	planInput, err := planFromCreateRequest(req)
+	planInput, err := s.planFromCreateRequest(req)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, trimStoreInputErr(err))
 		return
@@ -140,7 +153,7 @@ func (s *Server) handleReplacePlan(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSONBody(w, r, &req) {
 		return
 	}
-	planInput, err := planFromCreateRequest(req)
+	planInput, err := s.planFromCreateRequest(req)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, trimStoreInputErr(err))
 		return
@@ -167,7 +180,7 @@ func (s *Server) handlePatchPlan(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Name == nil && req.QuotaBytes == nil && req.ExpiryDays == nil &&
 		req.StartAfterFirstUse == nil && req.MaxDevices == nil &&
-		req.Protocols == nil && req.GroupName == nil && req.Note == nil {
+		req.Protocols == nil && req.AllowedInbounds == nil && req.GroupName == nil && req.Note == nil {
 		writeError(w, http.StatusBadRequest, "no updatable fields provided")
 		return
 	}
@@ -200,6 +213,14 @@ func (s *Server) handlePatchPlan(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		merged.Protocols = normProtos
+	}
+	if req.AllowedInbounds != nil {
+		normInbounds, err := s.validateAllowedInbounds(*req.AllowedInbounds)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		merged.AllowedInbounds = normInbounds
 	}
 	if req.GroupName != nil {
 		merged.GroupName = *req.GroupName
@@ -253,6 +274,9 @@ func trimStoreInputErr(err error) string {
 		if msg != "" {
 			return msg
 		}
+	}
+	if msg := strings.TrimSpace(err.Error()); strings.HasPrefix(msg, "unknown inbound id ") {
+		return msg
 	}
 	return "invalid input"
 }

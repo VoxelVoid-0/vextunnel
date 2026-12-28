@@ -278,5 +278,6 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.Handle("POST /api/settings/2fa/recovery-codes", s.requireSession(http.HandlerFunc(s.handle2FARecoveryCodes)))
 	mux.Handle("GET /api/users/{name}/qr", s.requireSession(http.HandlerFunc(s.handleUserQR)))
 	mux.Handle("GET /api/metrics/history", s.requireSession(http.HandlerFunc(s.handleMetricsHistory)))
+	mux.Handle("GET /api/inbounds", s.requireSession(s.handleInboundsBridge()))
 	mux.Handle("/api/v1/", s.requireSession(s.handleAdminBridge()))
 }

@@ -50,6 +50,7 @@ func (s *Server) handleListSessions(w http.ResponseWriter, _ *http.Request) {
 		Username    string    `json:"username"`
 		ClientIP    string    `json:"client_ip"`
 		Proto       string    `json:"proto,omitempty"`
+		InboundID   string    `json:"inbound_id,omitempty"`
 		ConnectedAt time.Time `json:"connected_at"`
 		UpBytes     int64     `json:"up_bytes"`
 		DownBytes   int64     `json:"down_bytes"`
@@ -72,6 +73,7 @@ func (s *Server) handleListSessions(w http.ResponseWriter, _ *http.Request) {
 			Username:    sess.Username,
 			ClientIP:    sess.ClientIP.String(),
 			Proto:       string(sess.Proto),
+			InboundID:   sess.InboundID,
 			ConnectedAt: sess.ConnectedAt,
 			UpBytes:     sess.UpBytes,
 			DownBytes:   sess.DownBytes,

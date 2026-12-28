@@ -34,6 +34,7 @@ type SessionResponse struct {
 	Username    string    `json:"username"`
 	ClientIP    string    `json:"client_ip"`
 	Proto       string    `json:"proto,omitempty"`
+	InboundID   string    `json:"inbound_id,omitempty"`
 	ConnectedAt time.Time `json:"connected_at"`
 	UpBytes     int64     `json:"up_bytes"`
 	DownBytes   int64     `json:"down_bytes"`

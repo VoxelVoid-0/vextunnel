@@ -1390,6 +1390,9 @@ body {
             <button type="button" class="endpoint-pill{{if eq $i 0}} is-active{{end}}"
               data-ep-mode="{{$ep.Mode}}"
               data-ep-port="{{$ep.Port}}"
+              data-ep-host="{{$ep.Host}}"
+              data-ep-sni="{{$ep.SNI}}"
+              data-ep-payload="{{$ep.Payload}}"
               data-ep-tls="{{if $ep.TLS}}1{{else}}0{{end}}"
               data-ep-label="{{$ep.Label}}"
               data-ep-protocol="{{$ep.Protocol}}">{{$ep.Label}}</button>
@@ -1468,7 +1471,7 @@ body {
 
       {{if and (not .HasSSH) (not .HasVLESS)}}
       <div class="empty-state">
-        VLESS transport is currently disabled on this server. Please contact your administrator.
+        No active connection endpoints are currently available for your account. Please contact your administrator.
       </div>
       {{end}}
     </div>
@@ -1575,7 +1578,7 @@ body {
 
       {{if and (not .HasSSH) (not .HasVLESS)}}
       <div class="empty-state">
-        VLESS transport is currently disabled on this server. Please contact your administrator.
+        No active connection endpoints are currently available for your account. Please contact your administrator.
       </div>
       {{end}}
     </div>
@@ -1889,21 +1892,25 @@ body {
     if (!panel || !btn) {
       return;
     }
-    var host = getText('cfg-host');
+    var host = btn.getAttribute('data-ep-host') || getText('cfg-host');
     var mode = btn.getAttribute('data-ep-mode') || 'ws';
     var port = btn.getAttribute('data-ep-port') || '80';
     var isTLS = btn.getAttribute('data-ep-tls') === '1';
-    var sni = isTLS ? host : '';
+    var sni = isTLS ? (btn.getAttribute('data-ep-sni') || host) : '';
     var label = btn.getAttribute('data-ep-label') || '';
     var protocol = btn.getAttribute('data-ep-protocol') || '';
-    var payload = (mode === 'ssh')
-      ? ''
-      : ('GET / HTTP/1.1[crlf]Host: ' + host + '[crlf]Upgrade: websocket[crlf]Connection: Upgrade[crlf][crlf]');
+    var payload = btn.getAttribute('data-ep-payload');
+    if (payload === null) {
+      payload = (mode === 'ssh')
+        ? ''
+        : ('GET / HTTP/1.1[crlf]Host: ' + (sni || host) + '[crlf]Upgrade: websocket[crlf]Connection: Upgrade[crlf][crlf]');
+    }
 
     panel.setAttribute('data-active-mode', mode);
     panel.setAttribute('data-active-port', port);
     panel.setAttribute('data-active-tls', isTLS ? '1' : '0');
 
+    setText('cfg-host', host);
     setText('cfg-port', port);
     setText('cfg-proto', protocol);
     var tlsBadge = document.getElementById('cfg-tls-badge');

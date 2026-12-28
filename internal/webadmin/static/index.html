@@ -321,6 +321,22 @@
         </div>
       </div>
 
+      <!-- ROW 3.5: Read-Only Named Inbounds Inventory Panel -->
+      <div class="card ov-inbounds-card" id="ov-inbounds-card">
+        <div class="ov-inbounds-head">
+          <div class="ov-inbounds-title-wrap">
+            <h2 class="card-title">Named Inbounds</h2>
+            <span class="pill pill-mono pill-accent" id="ov-inbounds-count">0 active</span>
+          </div>
+          <div class="ov-inbounds-hint">
+            <span class="field-hint">Port topology is managed via root CLI:</span>
+            <code class="mono-code">sudo vextunnel cli inbounds ...</code>
+            <button type="button" class="btn btn-subtle btn-sm" id="ov-copy-inbounds-cmd-btn" title="Copy CLI command">Copy CLI</button>
+          </div>
+        </div>
+        <div id="ov-inbounds-wrap" class="table-wrap ov-inbounds-table-wrap"></div>
+      </div>
+
       <!-- ROW 4: Ultra-Compact Footer Status Bar -->
       <div class="ov-bar ov-footer-bar">
         <div class="ov-footer-services">
@@ -404,6 +420,10 @@
             <option value="vless_tcp">VLESS-TCP</option>
             <option value="vless_ws">VLESS-WS</option>
           </select>
+          <select id="users-inbound-select" class="input users-filter-select" aria-label="Filter by inbound">
+            <option value="">All inbounds</option>
+            <option value="*">Unrestricted only</option>
+          </select>
           <select id="users-sort-select" class="input users-filter-select" aria-label="Sort subscribers">
             <option value="newest">Newest first</option>
             <option value="oldest">Oldest first</option>
@@ -443,6 +463,7 @@
             <button type="button" class="btn btn-subtle btn-sm" id="bulk-extend-toggle-btn" aria-expanded="false">+ Extend</button>
             <button type="button" class="btn btn-subtle btn-sm" data-bulk-act="reset_traffic">Reset Traffic</button>
             <button type="button" class="btn btn-subtle btn-sm" id="bulk-group-toggle-btn" aria-expanded="false">Set Group</button>
+            <button type="button" class="btn btn-subtle btn-sm" id="bulk-inbounds-toggle-btn" aria-expanded="false">Change Inbounds</button>
             <button type="button" class="btn btn-subtle btn-sm" data-bulk-act="kick">Kick</button>
             <button type="button" class="btn btn-danger btn-sm" data-bulk-act="delete">Delete</button>
           </div>
@@ -468,6 +489,22 @@
           <button type="button" class="btn btn-primary btn-sm" id="bulk-group-apply-btn">Apply</button>
           <button type="button" class="btn btn-subtle btn-sm" id="bulk-group-clear-val-btn">Clear Group</button>
           <button type="button" class="btn btn-subtle btn-sm" id="bulk-group-cancel-btn">Cancel</button>
+        </div>
+
+        <div id="bulk-inbounds-panel" class="bulk-subpanel bulk-inbounds-subpanel is-hidden">
+          <div class="bulk-inbounds-head">
+            <span class="bulk-subpanel-lbl">Allowed inbounds:</span>
+            <div class="seg-toggle inbound-mode-toggle" role="group" aria-label="Bulk inbound scope">
+              <button type="button" class="seg-btn is-active" data-inb-mode="bulk" data-inb-val="all">All Inbounds</button>
+              <button type="button" class="seg-btn" data-inb-mode="bulk" data-inb-val="restrict">Restrict</button>
+            </div>
+            <div class="bulk-inbounds-actions">
+              <button type="button" class="btn btn-primary btn-sm" id="bulk-inbounds-apply-btn">Apply</button>
+              <button type="button" class="btn btn-subtle btn-sm" id="bulk-inbounds-reset-btn">Reset to All</button>
+              <button type="button" class="btn btn-subtle btn-sm" id="bulk-inbounds-cancel-btn">Cancel</button>
+            </div>
+          </div>
+          <div id="bulk-inbounds-list" class="inbound-checks-grid is-hidden"></div>
         </div>
       </div>
     </section>
@@ -1292,6 +1329,17 @@
         </div>
       </div>
 
+      <div class="form-row">
+        <div class="inbound-selector-head">
+          <span class="form-label">Allowed inbounds</span>
+          <div class="seg-toggle inbound-mode-toggle" role="group" aria-label="Create user allowed inbounds scope">
+            <button type="button" class="seg-btn is-active" data-inb-mode="cu" data-inb-val="all">All Active Inbounds</button>
+            <button type="button" class="seg-btn" data-inb-mode="cu" data-inb-val="restrict">Restrict to Specific</button>
+          </div>
+        </div>
+        <div id="cu-inbounds-list" class="inbound-checks-grid is-hidden"></div>
+      </div>
+
       <div class="two-col">
         <div class="form-row">
           <label class="form-label" for="cu-username">Username</label>
@@ -1376,6 +1424,17 @@
           <label class="check-item"><input type="checkbox" id="eu-proto-vtcp"> <span>VLESS-TCP</span></label>
           <label class="check-item"><input type="checkbox" id="eu-proto-vws"> <span>VLESS-WS</span></label>
         </div>
+      </div>
+
+      <div class="form-row">
+        <div class="inbound-selector-head">
+          <span class="form-label">Allowed inbounds</span>
+          <div class="seg-toggle inbound-mode-toggle" role="group" aria-label="Edit user allowed inbounds scope">
+            <button type="button" class="seg-btn is-active" data-inb-mode="eu" data-inb-val="all">All Active Inbounds</button>
+            <button type="button" class="seg-btn" data-inb-mode="eu" data-inb-val="restrict">Restrict to Specific</button>
+          </div>
+        </div>
+        <div id="eu-inbounds-list" class="inbound-checks-grid is-hidden"></div>
       </div>
 
       <div class="two-col">
@@ -1653,6 +1712,17 @@
               <label class="check-item"><input type="checkbox" id="pl-proto-vtcp" checked> <span>VLESS-TCP</span></label>
               <label class="check-item"><input type="checkbox" id="pl-proto-vws" checked> <span>VLESS-WS</span></label>
             </div>
+          </div>
+
+          <div class="form-row">
+            <div class="inbound-selector-head">
+              <span class="form-label">Default allowed inbounds</span>
+              <div class="seg-toggle inbound-mode-toggle" role="group" aria-label="Plan allowed inbounds scope">
+                <button type="button" class="seg-btn is-active" data-inb-mode="pl" data-inb-val="all">All Active</button>
+                <button type="button" class="seg-btn" data-inb-mode="pl" data-inb-val="restrict">Restrict</button>
+              </div>
+            </div>
+            <div id="pl-inbounds-list" class="inbound-checks-grid is-hidden"></div>
           </div>
 
           <div class="two-col">

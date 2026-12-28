@@ -33,6 +33,7 @@ type portalSettingsResponse struct {
 
 type vlessQRItem struct {
 	ID        string `json:"id"`
+	InboundID string `json:"inbound_id,omitempty"`
 	Label     string `json:"label"`
 	Transport string `json:"transport"`
 	URI       string `json:"uri"`
@@ -174,6 +175,7 @@ func (s *Server) handleUserQR(w http.ResponseWriter, r *http.Request) {
 		}
 		vlessQRs = append(vlessQRs, vlessQRItem{
 			ID:        link.ID,
+			InboundID: link.InboundID,
 			Label:     link.Label,
 			Transport: link.Transport,
 			URI:       link.URI,

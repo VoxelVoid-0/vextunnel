@@ -254,6 +254,23 @@ func (s *Server) handleAdminBridge() http.Handler {
 	})
 }
 
+func (s *Server) handleInboundsBridge() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.opts.AdminCoreHandler == nil {
+			writeError(w, http.StatusServiceUnavailable, "admin api bridge unavailable")
+			return
+		}
+		ipStr := ""
+		if clientIP := s.resolveClientIP(r); clientIP.IsValid() {
+			ipStr = clientIP.String()
+		}
+		req := r.Clone(adminapi.WithAuditClientIP(r.Context(), ipStr))
+		req.URL.Path = "/v1/inbounds"
+		req.URL.RawPath = ""
+		s.opts.AdminCoreHandler.ServeHTTP(w, req)
+	})
+}
+
 func (s *Server) basePathMiddleware(next http.Handler) http.Handler {
 	if s.basePath == "/" {
 		return next

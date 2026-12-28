@@ -150,8 +150,11 @@ func (s *Server) handleSub(w http.ResponseWriter, r *http.Request) {
 	effectiveStatus := u.EffectiveStatus(now, pendUp+pendDown)
 	statusKey, statusLabel := formatStatusLabel(effectiveStatus)
 	expText, daysLeftText := formatExpiryForUser(u, now)
-	endpoints := resolvePortalEndpoints(s.opts)
-	activeEp := endpoints[0]
+	endpoints := resolvePortalEndpointsForUser(s.opts, *u)
+	var activeEp endpointView
+	if len(endpoints) > 0 {
+		activeEp = endpoints[0]
+	}
 
 	dailyRows, err := s.opts.Store.ListDailyUsage(r.Context(), u.Username, 14)
 	if err != nil {
@@ -216,17 +219,37 @@ func (s *Server) handleSub(w http.ResponseWriter, r *http.Request) {
 	if udpgwPort <= 0 {
 		udpgwPort = 7300
 	}
-	hasSSH := u.HasProtocol(store.ProtoSSH)
+	hasSSH := u.HasProtocol(store.ProtoSSH) && len(endpoints) > 0
 	hasVLESSProto := u.HasProtocol(store.ProtoVLESSTCP) || u.HasProtocol(store.ProtoVLESSWS)
 	hasVLESS := hasVLESSProto && len(vlessLinks) > 0
 	wsPath := strings.TrimSpace(s.opts.VLESS.WSPath)
 	if wsPath == "" {
 		wsPath = "/vless"
 	}
-	isIP := isIPv4Literal(s.opts.PublicHost)
 	vlessSNI := s.opts.PublicHost
-	if isIP {
+	isIP := isIPv4Literal(vlessSNI)
+	if len(vlessLinks) > 0 {
+		for _, l := range vlessLinks {
+			if l.Path != "" {
+				wsPath = l.Path
+				break
+			}
+		}
 		vlessSNI = ""
+		isIP = true
+		for _, l := range vlessLinks {
+			if l.SNI != "" {
+				vlessSNI = l.SNI
+				isIP = false
+				break
+			}
+		}
+	} else if isIP {
+		vlessSNI = ""
+	}
+	displayHost := s.opts.PublicHost
+	if activeEp.Host != "" {
+		displayHost = activeEp.Host
 	}
 	subPath := "/sub/" + token
 	if base := strings.TrimRight(strings.TrimSpace(s.opts.PublicBaseURL), "/"); base != "" {
@@ -258,7 +281,7 @@ func (s *Server) handleSub(w http.ResponseWriter, r *http.Request) {
 		ExpiresText:          expText,
 		DaysLeftText:         daysLeftText,
 		Note:                 u.Note,
-		PublicHost:           s.opts.PublicHost,
+		PublicHost:           displayHost,
 		PublicPort:           activeEp.Port,
 		Endpoints:            endpoints,
 		ActiveEndpoint:       activeEp,

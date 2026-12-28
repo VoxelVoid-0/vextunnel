@@ -93,12 +93,13 @@ func (b *Bot) startNewUserWizard(ctx context.Context, cl *tgClient, chatID, msgI
 	rows := make([][]InlineKeyboardButton, 0, (end-start)/2+3)
 	var btnRow []InlineKeyboardButton
 	for _, p := range plans[start:end] {
-		fmt.Fprintf(&sb, "• <b>%s</b> — <code>%s</code> · <code>%s</code> · <code>%d dev</code> · <code>%s</code>\n",
+		fmt.Fprintf(&sb, "• <b>%s</b> — <code>%s</code> · <code>%s</code> · <code>%d dev</code> · <code>%s</code> · Inbounds: <code>%s</code>\n",
 			esc(p.Name, 64),
 			esc(formatPlanQuota(p.QuotaBytes), 24),
 			esc(formatPlanExpiry(p.ExpiryDays, p.StartAfterFirstUse), 32),
 			p.MaxDevices,
 			esc(formatProtocols(p.Protocols), 48),
+			esc(formatInbounds(p.AllowedInbounds), 48),
 		)
 		btnRow = append(btnRow, InlineKeyboardButton{
 			Text:         "📦 " + shortLabel(p.Name, 20),
@@ -156,6 +157,7 @@ func (b *Bot) handleNewWizardCallback(ctx context.Context, cl *tgClient, cb *Cal
 		)
 		fmt.Fprintf(&sb, "• <b>Devices:</b> <code>%d</code> · <b>Protocols:</b> <code>%s</code>\n",
 			plan.MaxDevices, esc(formatProtocols(plan.Protocols), 48))
+		fmt.Fprintf(&sb, "• <b>Inbounds:</b> <code>%s</code>\n", esc(formatInbounds(plan.AllowedInbounds), 64))
 		if plan.GroupName != "" {
 			fmt.Fprintf(&sb, "• <b>Group:</b> <code>%s</code>\n", esc(plan.GroupName, 64))
 		}
@@ -274,6 +276,7 @@ func (b *Bot) handleWizardTextInput(ctx context.Context, cl *tgClient, chatID in
 		Username:           username,
 		PasswordHash:       hash,
 		Protocols:          normProtos,
+		AllowedInbounds:    plan.AllowedInbounds,
 		GroupName:          plan.GroupName,
 		MaxDevices:         plan.MaxDevices,
 		QuotaBytes:         plan.QuotaBytes,
@@ -312,6 +315,7 @@ func (b *Bot) sendNewUserConfigCard(ctx context.Context, cl *tgClient, chatID in
 	fmt.Fprintf(&sb, "<b>Plan:</b> <code>%s</code> · <b>Quota:</b> <code>%s</code> · <b>Expiry:</b> <code>%s</code>\n",
 		esc(planName, 64), esc(formatPlanQuota(u.QuotaBytes), 24), esc(formatExpirySummary(u, now), 48))
 	fmt.Fprintf(&sb, "<b>Devices:</b> <code>%d</code> · <b>Protocols:</b> <code>%s</code>\n", u.MaxDevices, esc(formatProtocols(u.Protocols), 48))
+	fmt.Fprintf(&sb, "<b>Inbounds:</b> <code>%s</code>\n", esc(formatInbounds(u.AllowedInbounds), 64))
 	if u.GroupName != "" {
 		fmt.Fprintf(&sb, "<b>Group:</b> <code>%s</code>\n", esc(u.GroupName, 64))
 	}

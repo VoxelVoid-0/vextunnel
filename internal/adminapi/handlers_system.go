@@ -25,11 +25,20 @@ type VLESSRuntimeSummary struct {
 
 // ListenerRuntimeSummary describes a configured ingress listener reported by GET /v1/system.
 type ListenerRuntimeSummary struct {
-	Addr      string   `json:"addr"`
-	Mode      string   `json:"mode"`
-	Enabled   bool     `json:"enabled"`
-	Label     string   `json:"label,omitempty"`
-	Protocols []string `json:"protocols,omitempty"`
+	ID             string   `json:"id"`
+	Addr           string   `json:"addr"`
+	Port           int      `json:"port"`
+	Mode           string   `json:"mode"`
+	Enabled        bool     `json:"enabled"`
+	Label          string   `json:"label,omitempty"`
+	Protocols      []string `json:"protocols,omitempty"`
+	WSPath         string   `json:"ws_path,omitempty"`
+	PublicHost     string   `json:"public_host,omitempty"`
+	SNI            string   `json:"sni,omitempty"`
+	ExposePortal   bool     `json:"expose_portal"`
+	ExposeWebAdmin bool     `json:"expose_web_admin"`
+	Egress         string   `json:"egress,omitempty"`
+	ActiveSessions int      `json:"active_sessions"`
 }
 
 // SystemResponse represents the typed payload returned by GET /v1/system.
@@ -98,20 +107,7 @@ func (s *Server) handleSystem(w http.ResponseWriter, r *http.Request) {
 		wsPath = "/vless"
 	}
 
-	listeners := make([]ListenerRuntimeSummary, 0, len(s.opts.Listeners))
-	for _, ln := range s.opts.Listeners {
-		var protos []string
-		if len(ln.Protocols) > 0 {
-			protos = append([]string(nil), ln.Protocols...)
-		}
-		listeners = append(listeners, ListenerRuntimeSummary{
-			Addr:      ln.Addr,
-			Mode:      ln.Mode,
-			Enabled:   ln.Enabled,
-			Label:     ln.Label,
-			Protocols: protos,
-		})
-	}
+	listeners := s.buildListenerSummaries()
 
 	publicHost, portalURL := resolveSystemPortalMeta(s.opts.Portal)
 	if s.publicIP != nil {

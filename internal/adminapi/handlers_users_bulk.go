@@ -11,10 +11,11 @@ import (
 
 // BulkUsersRequest defines the payload for POST /v1/users/bulk.
 type BulkUsersRequest struct {
-	Action    string   `json:"action"`
-	Usernames []string `json:"usernames"`
-	Days      int      `json:"days,omitempty"`
-	GroupName string   `json:"group_name,omitempty"`
+	Action          string   `json:"action"`
+	Usernames       []string `json:"usernames"`
+	Days            int      `json:"days,omitempty"`
+	GroupName       string   `json:"group_name,omitempty"`
+	AllowedInbounds []string `json:"allowed_inbounds,omitempty"`
 }
 
 // BulkUsersResponse summarizes the committed result of a bulk user action.
@@ -39,6 +40,7 @@ func (s *Server) handleBulkUsers(w http.ResponseWriter, r *http.Request) {
 		store.BulkActionExtendExpiry,
 		store.BulkActionResetTraffic,
 		store.BulkActionChangeGroup,
+		store.BulkActionChangeInbounds,
 		store.BulkActionKick,
 		store.BulkActionDelete:
 	default:
@@ -139,6 +141,26 @@ func (s *Server) handleBulkUsers(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			s.handleStoreError(w, "bulk change group", err)
 			return
+		}
+
+	case store.BulkActionChangeInbounds:
+		normInb, valErr := s.validateAllowedInbounds(req.AllowedInbounds)
+		if valErr != nil {
+			writeError(w, http.StatusBadRequest, valErr.Error())
+			return
+		}
+		res, err = s.opts.Store.BulkChangeInbounds(ctx, names, normInb, now, clientIP)
+		if err != nil {
+			s.handleStoreError(w, "bulk change inbounds", err)
+			return
+		}
+		// Strictly post-commit accounting sync & selective inbound session revocation.
+		if s.opts.Accounting != nil {
+			for i := range res.MatchedUsers {
+				u := &res.MatchedUsers[i]
+				s.opts.Accounting.SyncUser(u)
+				kicked += s.opts.Accounting.KickDisallowedInbounds(u.Username, u)
+			}
 		}
 
 	case store.BulkActionKick:

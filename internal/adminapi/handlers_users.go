@@ -26,6 +26,8 @@ type UserResponse struct {
 	Username           string     `json:"username"`
 	UUID               string     `json:"uuid"`
 	Protocols          []string   `json:"protocols"`
+	AllowedInbounds    []string   `json:"allowed_inbounds"`
+	OrphanedInbounds   []string   `json:"orphaned_inbounds,omitempty"`
 	SubToken           string     `json:"sub_token"`
 	SubURL             string     `json:"sub_url,omitempty"`
 	GroupName          string     `json:"group_name,omitempty"`
@@ -61,6 +63,7 @@ type CreateUserRequest struct {
 	Username           string     `json:"username"`
 	Password           string     `json:"password"`
 	Protocols          []string   `json:"protocols,omitempty"`
+	AllowedInbounds    []string   `json:"allowed_inbounds,omitempty"`
 	GroupName          string     `json:"group_name,omitempty"`
 	MaxDevices         int        `json:"max_devices"`
 	QuotaBytes         int64      `json:"quota_bytes"`
@@ -99,6 +102,11 @@ func (s *Server) toUserResponseWithMetrics(u *store.User, m accounting.UserLiveM
 	if len(protos) == 0 {
 		protos = []string{store.ProtoSSH}
 	}
+	allowedInbounds := store.SplitInbounds(u.AllowedInbounds)
+	if allowedInbounds == nil {
+		allowedInbounds = []string{}
+	}
+	orphanedInbounds := s.orphanedInboundsFor(allowedInbounds)
 	var vlessURIs []string
 	for _, link := range portal.BuildVLESSURIs(*u, s.opts.Portal.PublicHost, portalTitle, s.opts.VLESS, s.opts.Listeners) {
 		vlessURIs = append(vlessURIs, link.URI)
@@ -110,6 +118,8 @@ func (s *Server) toUserResponseWithMetrics(u *store.User, m accounting.UserLiveM
 		Username:           u.Username,
 		UUID:               u.UUID,
 		Protocols:          protos,
+		AllowedInbounds:    allowedInbounds,
+		OrphanedInbounds:   orphanedInbounds,
 		SubToken:           u.SubToken,
 		SubURL:             s.opts.Portal.SubURL(u.SubToken),
 		GroupName:          u.GroupName,
@@ -159,10 +169,11 @@ func (s *Server) handleListUsers(w http.ResponseWriter, r *http.Request) {
 	rawGroup := strings.TrimSpace(q.Get("group"))
 	rawStatus := strings.TrimSpace(q.Get("status"))
 	rawProto := strings.TrimSpace(q.Get("protocol"))
+	rawInbound := strings.TrimSpace(q.Get("inbound"))
 	rawLimit := strings.TrimSpace(q.Get("limit"))
 	rawOffset := strings.TrimSpace(q.Get("offset"))
 
-	hasFilter := rawQ != "" || rawGroup != "" || rawStatus != "" || rawProto != "" || rawLimit != "" || rawOffset != ""
+	hasFilter := rawQ != "" || rawGroup != "" || rawStatus != "" || rawProto != "" || rawInbound != "" || rawLimit != "" || rawOffset != ""
 	portalTitle := s.activePortalTitle(r.Context())
 
 	var metrics map[string]accounting.UserLiveMetrics
@@ -193,6 +204,7 @@ func (s *Server) handleListUsers(w http.ResponseWriter, r *http.Request) {
 			Group:    rawGroup,
 			Status:   rawStatus,
 			Protocol: rawProto,
+			Inbound:  rawInbound,
 			Limit:    limit,
 			Offset:   offset,
 		})
@@ -261,6 +273,11 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	normInbounds, err := s.validateAllowedInbounds(req.AllowedInbounds)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	hasSSH := slices.Contains(store.SplitProtocols(normProtos), store.ProtoSSH)
 
 	rawPass := req.Password
@@ -291,6 +308,7 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 		Username:           username,
 		PasswordHash:       hash,
 		Protocols:          normProtos,
+		AllowedInbounds:    normInbounds,
 		GroupName:          req.GroupName,
 		MaxDevices:         req.MaxDevices,
 		QuotaBytes:         req.QuotaBytes,

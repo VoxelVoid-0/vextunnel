@@ -146,6 +146,7 @@ func newAdminAPIServer(
 		LogBuffer:      logBuf,
 		Portal:         cfg.Portal,
 		VLESS:          cfg.VLESS,
+		WebAdmin:       cfg.WebAdmin,
 		Listeners:      cfg.Listeners,
 		Telemetry:      telCollector,
 		RequestRestart: requestRestart,

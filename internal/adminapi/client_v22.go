@@ -14,6 +14,7 @@ type UserListOptions struct {
 	Group    string
 	Status   string
 	Protocol string
+	Inbound  string
 	Limit    int
 	Offset   int
 }
@@ -38,6 +39,9 @@ func (c *Client) ListUsersFiltered(ctx context.Context, opts UserListOptions) (*
 	}
 	if v := strings.TrimSpace(opts.Protocol); v != "" {
 		q.Set("protocol", v)
+	}
+	if v := strings.TrimSpace(opts.Inbound); v != "" {
+		q.Set("inbound", v)
 	}
 	if opts.Limit > 0 {
 		q.Set("limit", strconv.Itoa(opts.Limit))
@@ -86,4 +90,24 @@ func (c *Client) RotateUUID(ctx context.Context, username string) (*UserResponse
 // KickSession disconnects a single active session or VLESS stream via DELETE /v1/sessions/{id}.
 func (c *Client) KickSession(ctx context.Context, sessionID string) error {
 	return c.doJSON(ctx, http.MethodDelete, "/v1/sessions/"+url.PathEscape(strings.TrimSpace(sessionID)), nil, nil)
+}
+
+// ListInbounds fetches configured named inbounds enriched with live telemetry via GET /v1/inbounds.
+func (c *Client) ListInbounds(ctx context.Context) ([]InboundSummary, error) {
+	var resp struct {
+		Inbounds []InboundSummary `json:"inbounds"`
+	}
+	if err := c.doJSON(ctx, http.MethodGet, "/v1/inbounds", nil, &resp); err != nil {
+		return nil, err
+	}
+	return resp.Inbounds, nil
+}
+
+// BulkUsers executes a transactional bulk user action via POST /v1/users/bulk.
+func (c *Client) BulkUsers(ctx context.Context, req BulkUsersRequest) (*BulkUsersResponse, error) {
+	var out BulkUsersResponse
+	if err := c.doJSON(ctx, http.MethodPost, "/v1/users/bulk", req, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
 }

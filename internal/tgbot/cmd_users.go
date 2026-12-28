@@ -163,6 +163,7 @@ func (b *Bot) sendUserCard(ctx context.Context, cl *tgClient, chatID, msgID, use
 	fmt.Fprintf(&sb, "%s <b>User:</b> <code>%s</code>\n\n", statusEmoji(effStatus), esc(u.Username, 64))
 	fmt.Fprintf(&sb, "<b>Status:</b> <code>%s</code>\n", esc(effStatus, 24))
 	fmt.Fprintf(&sb, "<b>Protocols:</b> <code>%s</code>\n", esc(formatProtocols(u.Protocols), 48))
+	fmt.Fprintf(&sb, "<b>Inbounds:</b> <code>%s</code>\n", esc(formatInbounds(u.AllowedInbounds), 64))
 	if u.GroupName != "" {
 		fmt.Fprintf(&sb, "<b>Group:</b> <code>%s</code>\n", esc(u.GroupName, 64))
 	}
@@ -242,8 +243,10 @@ func (b *Bot) writeConfigSections(ctx context.Context, sb *strings.Builder, u *s
 			sb.WriteString("\n<b>SSH Credentials:</b>\n")
 		}
 		fmt.Fprintf(sb, "• Host: <code>%s</code>\n", esc(host, 128))
-		if eps := collectSSHListenerEndpoints(b.opts.Listeners); len(eps) > 0 {
+		if eps := collectSSHListenerEndpointsForUser(b.opts.Listeners, *u); len(eps) > 0 {
 			fmt.Fprintf(sb, "• Ports: <code>%s</code>\n", esc(strings.Join(eps, ", "), 128))
+		} else if strings.TrimSpace(u.AllowedInbounds) != "" {
+			sb.WriteString("• Ports: <i>None (no active allowed SSH inbounds)</i>\n")
 		}
 		fmt.Fprintf(sb, "• Username: <code>%s</code>\n", esc(u.Username, 64))
 		if oneTimeSSHPass != "" {

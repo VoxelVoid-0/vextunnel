@@ -14,6 +14,7 @@ import (
 type UpdateUserRequest struct {
 	Password           *string    `json:"password"`
 	Protocols          *[]string  `json:"protocols"`
+	AllowedInbounds    *[]string  `json:"allowed_inbounds"`
 	GroupName          *string    `json:"group_name"`
 	MaxDevices         *int       `json:"max_devices"`
 	QuotaBytes         *int64     `json:"quota_bytes"`
@@ -34,7 +35,7 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSONBody(w, r, &req) {
 		return
 	}
-	if req.Password == nil && req.Protocols == nil && req.GroupName == nil &&
+	if req.Password == nil && req.Protocols == nil && req.AllowedInbounds == nil && req.GroupName == nil &&
 		req.MaxDevices == nil && req.QuotaBytes == nil && req.StartAfterFirstUse == nil &&
 		req.ExpiryDays == nil && req.ExpiresAt == nil && !req.ClearExpiry && req.Locked == nil && req.Note == nil {
 		writeError(w, http.StatusBadRequest, "no updatable fields provided")
@@ -80,6 +81,19 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 		upd.Protocols = &norm
 		changed = append(changed, "protocols="+norm)
 	}
+	if req.AllowedInbounds != nil {
+		normInb, err := s.validateAllowedInbounds(*req.AllowedInbounds)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		upd.AllowedInbounds = &normInb
+		tag := normInb
+		if tag == "" {
+			tag = "all"
+		}
+		changed = append(changed, "inbounds="+tag)
+	}
 	if req.GroupName != nil {
 		g := strings.TrimSpace(*req.GroupName)
 		upd.GroupName = &g
@@ -118,13 +132,6 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 		changed = append(changed, "note")
 	}
 
-	var prevProtos string
-	if req.Protocols != nil {
-		if prev, prevErr := s.opts.Store.GetUser(ctx, name); prevErr == nil {
-			prevProtos = prev.Protocols
-		}
-	}
-
 	updated, err := s.opts.Store.UpdateUserAtomic(ctx, name, upd, "admin_user_update", auditClientIP(ctx), strings.Join(changed, ","))
 	if err != nil {
 		s.handleStoreError(w, "update user", err)
@@ -132,22 +139,11 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.opts.Accounting != nil {
 		s.opts.Accounting.SyncUser(updated)
-		shouldKick := req.MaxDevices != nil && s.opts.Accounting.UserLiveMetrics(name).ActiveDevices > updated.MaxDevices
-		if !shouldKick && req.Protocols != nil && (prevProtos == "" || protocolsRemoved(prevProtos, updated)) {
-			shouldKick = true
-		}
-		if shouldKick {
+		if req.MaxDevices != nil && s.opts.Accounting.UserLiveMetrics(name).ActiveDevices > updated.MaxDevices {
 			s.opts.Accounting.KickUser(name)
+		} else if req.AllowedInbounds != nil || req.Protocols != nil {
+			s.opts.Accounting.KickDisallowedInbounds(name, updated)
 		}
 	}
 	writeJSON(w, http.StatusOK, s.toUserResponse(ctx, updated))
-}
-
-func protocolsRemoved(prevProtos string, updated *store.User) bool {
-	for _, p := range store.SplitProtocols(prevProtos) {
-		if !updated.HasProtocol(p) {
-			return true
-		}
-	}
-	return false
 }

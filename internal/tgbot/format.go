@@ -218,11 +218,27 @@ func statusEmoji(status string) string {
 	}
 }
 
-func collectSSHListenerEndpoints(listeners []config.ListenerConfig) []string {
+func formatInbounds(csv string) string {
+	parts := store.SplitInbounds(csv)
+	if len(parts) == 0 {
+		return "All"
+	}
+	return strings.Join(parts, ", ")
+}
+
+func collectSSHListenerEndpointsForUser(listeners []config.ListenerConfig, u store.User) []string {
+	resolvedIDs, _ := (config.Config{Listeners: listeners}).ResolveInboundIDs()
 	seen := make(map[string]struct{})
 	var out []string
-	for _, ln := range listeners {
+	for i, ln := range listeners {
 		if !ln.Enabled || !ln.AllowsProtocol(config.ProtoSSH) {
+			continue
+		}
+		id := ln.EffectiveID()
+		if i < len(resolvedIDs) && resolvedIDs[i] != "" {
+			id = resolvedIDs[i]
+		}
+		if !u.AllowsInbound(id) {
 			continue
 		}
 		_, portStr, err := net.SplitHostPort(strings.TrimSpace(ln.Addr))
@@ -238,6 +254,9 @@ func collectSSHListenerEndpoints(listeners []config.ListenerConfig) []string {
 			mode = "SSH"
 		}
 		label := fmt.Sprintf("%s :%d", mode, port)
+		if custom := strings.TrimSpace(ln.Label); custom != "" {
+			label = fmt.Sprintf("%s (%s :%d)", custom, mode, port)
+		}
 		if _, dup := seen[label]; dup {
 			continue
 		}

@@ -68,6 +68,7 @@ type Options struct {
 	LogBuffer  *LogBuffer
 	Portal     config.PortalConfig
 	VLESS      config.VLESSConfig
+	WebAdmin   config.WebAdminConfig
 	Listeners  []config.ListenerConfig
 	Telemetry      *telemetry.Collector
 	PublicIP       *telemetry.PublicIPResolver
@@ -288,43 +289,6 @@ func (s *Server) Shutdown(ctx context.Context) error {
 		_ = os.Remove(sockPath)
 	}
 	return err
-}
-
-func (s *Server) registerRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /v1/health", s.handleHealth)
-	mux.HandleFunc("GET /v1/system", s.handleSystem)
-	mux.HandleFunc("GET /v1/groups", s.handleListGroups)
-	mux.HandleFunc("GET /v1/users", s.handleListUsers)
-	mux.HandleFunc("POST /v1/users", s.handleCreateUser)
-	mux.HandleFunc("POST /v1/users/bulk", s.handleBulkUsers)
-	mux.HandleFunc("GET /v1/users/{name}", s.handleGetUser)
-	mux.HandleFunc("PATCH /v1/users/{name}", s.handleUpdateUser)
-	mux.HandleFunc("PUT /v1/users/{name}", s.handleUpdateUser)
-	mux.HandleFunc("DELETE /v1/users/{name}", s.handleDeleteUser)
-	mux.HandleFunc("POST /v1/users/{name}/kick", s.handleKickUser)
-	mux.HandleFunc("POST /v1/users/{name}/reset-quota", s.handleResetQuota)
-	mux.HandleFunc("POST /v1/users/{name}/rotate-token", s.handleRotateToken)
-	mux.HandleFunc("POST /v1/users/{name}/rotate-uuid", s.handleRotateUUID)
-	mux.HandleFunc("GET /v1/plans", s.handleListPlans)
-	mux.HandleFunc("POST /v1/plans", s.handleCreatePlan)
-	mux.HandleFunc("PUT /v1/plans/{id}", s.handleReplacePlan)
-	mux.HandleFunc("PATCH /v1/plans/{id}", s.handlePatchPlan)
-	mux.HandleFunc("DELETE /v1/plans/{id}", s.handleDeletePlan)
-	mux.HandleFunc("GET /v1/sessions", s.handleListSessions)
-	mux.HandleFunc("DELETE /v1/sessions/{id}", s.handleKickSession)
-	mux.HandleFunc("GET /v1/usage/daily", s.handleDailyUsage)
-	mux.HandleFunc("GET /v1/audit", s.handleListAudit)
-	mux.HandleFunc("GET /v1/logs", s.handleListLogs)
-	mux.HandleFunc("POST /v1/backup", s.handleBackup)
-	mux.HandleFunc("GET /v1/backups", s.handleListBackups)
-	mux.HandleFunc("GET /v1/backups/{name}/download", s.handleDownloadBackup)
-	mux.HandleFunc("DELETE /v1/backups/{name}", s.handleDeleteBackup)
-	mux.HandleFunc("PUT /v1/backups/schedule", s.handlePutBackupSchedule)
-	mux.HandleFunc("POST /v1/backups/restore", s.handleRestoreBackup)
-	mux.HandleFunc("POST /v1/backups/restore/upload", s.handleUploadRestoreBackup)
-	mux.HandleFunc("GET /v1/settings/notifications", s.handleGetNotifySettings)
-	mux.HandleFunc("PUT /v1/settings/notifications", s.handlePutNotifySettings)
-	mux.HandleFunc("POST /v1/notifications/test", s.handleTestNotification)
 }
 
 func (s *Server) jsonHeadersMiddleware(next http.Handler) http.Handler {

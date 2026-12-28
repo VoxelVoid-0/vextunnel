@@ -18,6 +18,7 @@ type onlineUserGroup struct {
 	VLESSCount  int
 	FirstSessID uint64
 	IPs         []string
+	Inbounds    []string
 	SessionByte int64
 }
 
@@ -71,8 +72,12 @@ func (b *Bot) sendOnline(ctx context.Context, cl *tgClient, chatID, msgID int64,
 		}
 		fmt.Fprintf(&sb, "• <b>%s</b> — SSH:<code>%d</code> VLESS:<code>%d</code> · IP: <code>%s</code>\n",
 			esc(g.Username, 64), g.SSHCount, g.VLESSCount, esc(ipStr, 64))
-		fmt.Fprintf(&sb, "  ↑ <code>%s</code> / ↓ <code>%s</code> · Session: <code>%s</code>\n",
-			esc(formatSpeed(live.LiveUpBPS), 24), esc(formatSpeed(live.LiveDownBPS), 24), esc(formatBytes(g.SessionByte), 24))
+		inbSuffix := ""
+		if len(g.Inbounds) > 0 {
+			inbSuffix = fmt.Sprintf(" · Inbounds: <code>%s</code>", esc(strings.Join(g.Inbounds, ", "), 48))
+		}
+		fmt.Fprintf(&sb, "  ↑ <code>%s</code> / ↓ <code>%s</code> · Session: <code>%s</code>%s\n",
+			esc(formatSpeed(live.LiveUpBPS), 24), esc(formatSpeed(live.LiveDownBPS), 24), esc(formatBytes(g.SessionByte), 24), inbSuffix)
 
 		cbData := fmt.Sprintf("o:s:%d:%d", g.FirstSessID, page)
 		if u, err := b.opts.Store.GetUser(ctx, g.Username); err == nil && u != nil && u.ID > 0 {
@@ -105,12 +110,14 @@ func (b *Bot) sendOnline(ctx context.Context, cl *tgClient, chatID, msgID int64,
 func groupOnlineSessions(sessions []accounting.SessionInfo) []onlineUserGroup {
 	byUser := make(map[string]*onlineUserGroup)
 	ipSets := make(map[string]map[string]struct{})
+	inbSets := make(map[string]map[string]struct{})
 	for _, s := range sessions {
 		g, ok := byUser[s.Username]
 		if !ok {
 			g = &onlineUserGroup{Username: s.Username, FirstSessID: s.ID}
 			byUser[s.Username] = g
 			ipSets[s.Username] = make(map[string]struct{})
+			inbSets[s.Username] = make(map[string]struct{})
 		}
 		if s.Proto.IsVLESS() {
 			g.VLESSCount++
@@ -121,6 +128,9 @@ func groupOnlineSessions(sessions []accounting.SessionInfo) []onlineUserGroup {
 		if s.ClientIP.IsValid() {
 			ipSets[s.Username][s.ClientIP.String()] = struct{}{}
 		}
+		if id := strings.TrimSpace(s.InboundID); id != "" {
+			inbSets[s.Username][id] = struct{}{}
+		}
 	}
 	out := make([]onlineUserGroup, 0, len(byUser))
 	for name, g := range byUser {
@@ -128,6 +138,10 @@ func groupOnlineSessions(sessions []accounting.SessionInfo) []onlineUserGroup {
 			g.IPs = append(g.IPs, ip)
 		}
 		sort.Strings(g.IPs)
+		for id := range inbSets[name] {
+			g.Inbounds = append(g.Inbounds, id)
+		}
+		sort.Strings(g.Inbounds)
 		out = append(out, *g)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Username < out[j].Username })
