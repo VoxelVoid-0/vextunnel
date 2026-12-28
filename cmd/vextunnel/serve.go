@@ -244,11 +244,12 @@ func runServeWithContext(ctx context.Context, args []string, stderr io.Writer) i
 		VLESSWSTLS:         cfg.VLESS.AllowWSTLS,
 		VLESSWSPlain:       cfg.VLESS.AllowWSPlain,
 		PortalHandler:      portalHandler,
+		PortalPublicPort:   cfg.Portal.PublicPort,
 		WebAdminHandler:    webAdminHandler,
 		WebAdminBasePath:   webAdminBasePath,
 		Logger:             logger,
 		Handler: func(connCtx context.Context, conn net.Conn, meta ingress.ConnMeta) {
-			sshSrv.HandleConn(connCtx, conn, meta.ClientIP)
+			sshSrv.HandleConnWithInbound(connCtx, conn, meta.ClientIP, meta.InboundID)
 		},
 	})
 	if err != nil {

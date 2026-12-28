@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"net/netip"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -60,6 +61,7 @@ type Session struct {
 	Username    string
 	ClientIP    netip.Addr
 	Proto       SessionProto
+	InboundID   string
 	ConnectedAt time.Time
 	UpBytes     atomic.Int64
 	DownBytes   atomic.Int64
@@ -77,6 +79,7 @@ type SessionInfo struct {
 	Username    string
 	ClientIP    netip.Addr
 	Proto       SessionProto
+	InboundID   string
 	ConnectedAt time.Time
 	UpBytes     int64
 	DownBytes   int64
@@ -176,19 +179,16 @@ func NewManager(opts Options) *Manager {
 
 // RegisterSession registers a ProtoSSH session, preserving 100% backward compatibility.
 func (m *Manager) RegisterSession(user *store.User, clientIP netip.Addr, cancel context.CancelFunc, closeFn func()) (*Session, error) {
-	return m.registerSession(user, clientIP.Unmap(), ProtoSSH, cancel, closeFn)
+	return m.RegisterSessionWithInbound(user, clientIP, "", cancel, closeFn)
 }
 
 // RegisterSessionWithProto enforces account status, expiry, quota, logical device
 // slots, and per-user VLESS stream caps before registering a tracked Session.
 func (m *Manager) RegisterSessionWithProto(user *store.User, clientIP string, proto SessionProto, cancel context.CancelFunc, closeFn func()) (*Session, error) {
-	if proto == "" {
-		proto = ProtoSSH
-	}
-	return m.registerSession(user, parseClientIP(clientIP), proto, cancel, closeFn)
+	return m.RegisterSessionWithProtoAndInbound(user, clientIP, proto, "", cancel, closeFn)
 }
 
-func (m *Manager) registerSession(user *store.User, addr netip.Addr, proto SessionProto, cancel context.CancelFunc, closeFn func()) (*Session, error) {
+func (m *Manager) registerSession(user *store.User, addr netip.Addr, proto SessionProto, inboundID string, cancel context.CancelFunc, closeFn func()) (*Session, error) {
 	if m == nil || user == nil {
 		return nil, ErrUserLocked
 	}
@@ -233,6 +233,7 @@ func (m *Manager) registerSession(user *store.User, addr netip.Addr, proto Sessi
 		Username:    user.Username,
 		ClientIP:    addr,
 		Proto:       proto,
+		InboundID:   strings.ToLower(strings.TrimSpace(inboundID)),
 		ConnectedAt: now,
 		cancel:      cancel,
 		closeFn:     closeFn,

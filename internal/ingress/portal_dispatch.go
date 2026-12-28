@@ -60,7 +60,7 @@ func (s *Server) dispatchHTTPOrUpgrade(ctx context.Context, al activeListener, b
 	}
 
 	if pre.isHTTP && !pre.hasUpgrade && !pre.hasExpect100 && strings.HasPrefix(pre.target, "/sub/") {
-		if s.opts.PortalHandler != nil && (pre.method == http.MethodGet || pre.method == http.MethodHead) && isPortalSubTarget(pre.target) {
+		if al.exposePortal && s.opts.PortalHandler != nil && (pre.method == http.MethodGet || pre.method == http.MethodHead) && isPortalSubTarget(pre.target) {
 			if cfPeer {
 				realIP, _ := s.opts.CFMatcher.ExtractClientIP(meta.RemoteAddr, pre.cfConnectingIP)
 				releaseIP, ok := s.acquireRealIPSlot(realIP, meta.RemoteAddr)
@@ -77,12 +77,12 @@ func (s *Server) dispatchHTTPOrUpgrade(ctx context.Context, al activeListener, b
 		return
 	}
 
-	if pre.isHTTP && pre.method == http.MethodGet && pre.hasUpgradeWS && matchesVLESSWSPath(pre.target, s.opts.VLESSWSPath) && s.canServeVLESSWS(al, isTLS) {
+	if pre.isHTTP && pre.method == http.MethodGet && pre.hasUpgradeWS && matchesVLESSWSPath(pre.target, al.vlessWSPath) && s.canServeVLESSWS(al, isTLS) {
 		s.handleVLESSWSUpgrade(ctx, bc, pre, meta, cfPeer)
 		return
 	}
 
-	if isTLS && s.opts.WebAdminHandler != nil && s.opts.WebAdminBasePath != "" &&
+	if isTLS && al.exposeWebAdmin && s.opts.WebAdminHandler != nil && s.opts.WebAdminBasePath != "" &&
 		pre.isHTTP && !pre.hasUpgrade && !pre.hasExpect100 &&
 		matchesWebAdminTarget(pre.target, s.opts.WebAdminBasePath) {
 		if !isAllowedWebAdminMethod(pre.method) {

@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/netip"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -184,6 +185,18 @@ func New(opts Options) (*Server, error) {
 // HandleStream parses the VLESS v0 header, authenticates the user UUID, enforces
 // quota/device/protocol policies, and relays TCP or UDP traffic until closed.
 func (s *Server) HandleStream(ctx context.Context, conn net.Conn, clientIP netip.Addr, proto accounting.SessionProto) {
+	s.HandleStreamWithInbound(ctx, conn, clientIP, proto, "")
+}
+
+// HandleStreamWithInbound parses the VLESS v0 header, authenticates the user
+// UUID, enforces protocol and per-user inbound policies, and relays traffic.
+func (s *Server) HandleStreamWithInbound(
+	ctx context.Context,
+	conn net.Conn,
+	clientIP netip.Addr,
+	proto accounting.SessionProto,
+	inboundID string,
+) {
 	if conn == nil {
 		return
 	}
@@ -191,6 +204,7 @@ func (s *Server) HandleStream(ctx context.Context, conn net.Conn, clientIP netip
 	if proto == "" {
 		proto = accounting.ProtoVLESSTCP
 	}
+	inboundID = strings.ToLower(strings.TrimSpace(inboundID))
 
 	streamCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -205,6 +219,7 @@ func (s *Server) HandleStream(ctx context.Context, conn net.Conn, clientIP netip
 			"event", "vless_auth_failed",
 			"reason", "rate_limited",
 			"ip", clientIP.String(),
+			"inbound", inboundID,
 		)
 		return
 	}
@@ -212,16 +227,16 @@ func (s *Server) HandleStream(ctx context.Context, conn net.Conn, clientIP netip
 	_ = conn.SetReadDeadline(s.now().Add(s.preAuthTimeout))
 	req, err := ReadRequestHeader(conn)
 	if err != nil {
-		s.handleHeaderError(streamCtx, err, req.UUID, clientIP, proto)
+		s.handleHeaderError(streamCtx, err, req.UUID, clientIP, proto, inboundID)
 		return
 	}
 
-	user, ok := s.authenticateUUID(streamCtx, req.UUID, clientIP)
+	user, ok := s.authenticateUUID(streamCtx, req.UUID, clientIP, inboundID)
 	if !ok {
 		return
 	}
 
-	if denyReason := s.checkPolicy(user, proto, req.Command); denyReason != "" {
+	if denyReason := s.checkPolicy(user, proto, inboundID, req.Command); denyReason != "" {
 		if s.rateLimiter != nil {
 			s.rateLimiter.RecordSuccess(clientIP)
 		}
@@ -231,6 +246,7 @@ func (s *Server) HandleStream(ctx context.Context, conn net.Conn, clientIP netip
 			"ip", clientIP.String(),
 			"username", user.Username,
 			"proto", string(proto),
+			"inbound", inboundID,
 		)
 		return
 	}
@@ -249,7 +265,7 @@ func (s *Server) HandleStream(ctx context.Context, conn net.Conn, clientIP netip
 	var sess *accounting.Session
 	if s.acct != nil {
 		var regErr error
-		sess, regErr = s.acct.RegisterSessionWithProto(user, clientIP.String(), proto, cancel, closeRaw)
+		sess, regErr = s.acct.RegisterSessionWithProtoAndInbound(user, clientIP.String(), proto, inboundID, cancel, closeRaw)
 		if regErr != nil {
 			s.logger.Warn("vless session denied",
 				"event", "vless_session_denied",
@@ -257,6 +273,7 @@ func (s *Server) HandleStream(ctx context.Context, conn net.Conn, clientIP netip
 				"ip", clientIP.String(),
 				"username", user.Username,
 				"proto", string(proto),
+				"inbound", inboundID,
 			)
 			return
 		}
@@ -272,12 +289,13 @@ func (s *Server) HandleStream(ctx context.Context, conn net.Conn, clientIP netip
 
 	switch req.Command {
 	case CmdTCP:
-		s.handleTCP(streamCtx, countedConn, req, user.Username, clientIP)
+		s.handleTCP(streamCtx, countedConn, req, user.Username, clientIP, inboundID)
 	case CmdUDP:
 		if err := s.handleUDP(streamCtx, countedConn, sess, req, user.Username, clientIP); err != nil {
 			s.logger.Debug("vless udp stream ended",
 				"username", user.Username,
 				"ip", clientIP.String(),
+				"inbound", inboundID,
 				"target", net.JoinHostPort(req.Host, strconv.Itoa(int(req.Port))),
 				"err", err,
 			)
@@ -287,48 +305,9 @@ func (s *Server) HandleStream(ctx context.Context, conn net.Conn, clientIP netip
 			s.logger.Debug("vless xudp mux stream ended",
 				"username", user.Username,
 				"ip", clientIP.String(),
+				"inbound", inboundID,
 				"err", err,
 			)
 		}
-	}
-}
-
-func (s *Server) handleTCP(ctx context.Context, clientConn net.Conn, req RequestHeader, username string, clientIP netip.Addr) {
-	targetAddr := net.JoinHostPort(req.Host, strconv.Itoa(int(req.Port)))
-	if req.AddrType == AtypIPv4 || req.AddrType == AtypIPv6 {
-		ip := req.IP.Unmap()
-		if !ip.Is4() {
-			s.logger.Debug("vless tcp target rejected",
-				"reason", "non_ipv4_destination",
-				"username", username,
-				"ip", clientIP.String(),
-				"target", targetAddr,
-			)
-			return
-		}
-		targetAddr = net.JoinHostPort(ip.String(), strconv.Itoa(int(req.Port)))
-	}
-
-	dialCtx, cancel := context.WithTimeout(ctx, s.dialTimeout)
-	targetConn, err := s.router.DialContext(dialCtx, "tcp4", targetAddr)
-	cancel()
-	if err != nil {
-		s.logger.Debug("vless tcp dial failed",
-			"username", username,
-			"ip", clientIP.String(),
-			"target", targetAddr,
-			"err", err,
-		)
-		return
-	}
-	defer func() { _ = targetConn.Close() }()
-
-	if err := s.router.Relay(ctx, newLazyResponseConn(clientConn), targetConn); err != nil {
-		s.logger.Debug("vless tcp relay ended",
-			"username", username,
-			"ip", clientIP.String(),
-			"target", targetAddr,
-			"err", err,
-		)
 	}
 }

@@ -44,6 +44,8 @@ var (
 	ErrAuthFailed = errors.New("vless: authentication failed")
 	// ErrProtocolNotAllowed indicates the user is not permitted to use this transport.
 	ErrProtocolNotAllowed = errors.New("vless: protocol not allowed for user")
+	// ErrInboundNotAllowed indicates the user is not permitted to connect on this inbound.
+	ErrInboundNotAllowed = errors.New("vless: inbound not allowed for user")
 	// ErrUDPDisabled indicates VLESS UDP relaying is disabled by configuration.
 	ErrUDPDisabled = errors.New("vless: udp relay disabled")
 	// ErrUDPFrameTooLarge indicates a VLESS UDP frame exceeded MaxUDPFramePayload.

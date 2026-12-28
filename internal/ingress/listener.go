@@ -16,14 +16,16 @@ import (
 	"github.com/VoxelVoid-0/vextunnel/internal/security"
 )
 
-// ConnMeta describes a connection handed off by ingress to the SSH-2 layer.
+// ConnMeta describes a connection handed off by ingress to the SSH-2 or VLESS layer.
 type ConnMeta struct {
-	ListenerAddr string
-	ListenerMode string
-	RemoteAddr   net.Addr
-	ClientIP     netip.Addr
-	TrustedCF    bool
-	StreamMode   StreamMode
+	InboundID     string
+	InboundEgress string
+	ListenerAddr  string
+	ListenerMode  string
+	RemoteAddr    net.Addr
+	ClientIP      netip.Addr
+	TrustedCF     bool
+	StreamMode    StreamMode
 }
 
 // ConnHandler processes an accepted ingress connection after pre-auth framing.
@@ -48,16 +50,25 @@ type Options struct {
 	VLESSTCPTLS        bool
 	VLESSWSTLS         bool
 	VLESSWSPlain       bool
-	PortalHandler      http.Handler
-	WebAdminHandler    http.Handler
-	WebAdminBasePath   string
-	Logger             *slog.Logger
+	PortalHandler    http.Handler
+	PortalPublicPort int
+	WebAdminHandler  http.Handler
+	WebAdminBasePath string
+	Logger           *slog.Logger
 }
 
 type activeListener struct {
-	cfg    config.ListenerConfig
-	ln     net.Listener
-	tlsCfg *tls.Config
+	cfg            config.ListenerConfig
+	inboundID      string
+	egress         string
+	vlessWSPath    string
+	exposePortal   bool
+	exposeWebAdmin bool
+	allowsVLESSWS  bool
+	allowsVLESSTCP bool
+	ln             net.Listener
+	tlsCfg         *tls.Config
+	reloader       *certReloader
 }
 
 // Server manages MPTCP-off IPv4 ingress listeners and pre-auth payload handling.
@@ -100,25 +111,33 @@ func (s *Server) Listen(ctx context.Context) error {
 		return errors.New("ingress: server already listening")
 	}
 
+	synCfg, ids, err := s.resolveInboundConfig()
+	if err != nil {
+		return err
+	}
+
 	lc := net.ListenConfig{KeepAliveConfig: ingressKeepAliveConfig}
 	lc.SetMultipathTCP(false)
 
-	bound := make([]activeListener, 0, len(s.opts.Listeners))
+	bound := make([]activeListener, 0, len(synCfg.Listeners))
+	reloaders := make(map[certPairKey]*certReloader)
 	closeBound := func() {
 		for _, al := range bound {
 			_ = al.ln.Close()
 		}
 	}
 
-	for _, lnCfg := range s.opts.Listeners {
+	for i, lnCfg := range synCfg.Listeners {
 		if !lnCfg.Enabled {
 			continue
 		}
 
-		var tlsCfg *tls.Config
+		var (
+			tlsCfg   *tls.Config
+			reloader *certReloader
+		)
 		if lnCfg.Mode == config.ModeWSS {
-			var err error
-			tlsCfg, err = buildWSSConfig(lnCfg.TLSCertFile, lnCfg.TLSKeyFile, s.opts.Logger)
+			tlsCfg, reloader, err = s.resolveListenerTLS(synCfg, lnCfg, reloaders)
 			if err != nil {
 				closeBound()
 				return fmt.Errorf("ingress: load TLS keypair for %q: %w", lnCfg.Addr, err)
@@ -130,7 +149,19 @@ func (s *Server) Listen(ctx context.Context) error {
 			closeBound()
 			return fmt.Errorf("ingress: listen tcp4 %q: %w", lnCfg.Addr, err)
 		}
-		bound = append(bound, activeListener{cfg: lnCfg, ln: ln, tlsCfg: tlsCfg})
+		bound = append(bound, activeListener{
+			cfg:            lnCfg,
+			inboundID:      ids[i],
+			egress:         lnCfg.EffectiveEgress(),
+			vlessWSPath:    lnCfg.EffectiveWSPath(s.opts.VLESSWSPath),
+			exposePortal:   synCfg.ResolvesExposePortal(lnCfg),
+			exposeWebAdmin: synCfg.ResolvesExposeWebAdmin(lnCfg),
+			allowsVLESSWS:  lnCfg.AllowsVLESSWS(synCfg.VLESS),
+			allowsVLESSTCP: lnCfg.AllowsVLESSTCP(synCfg.VLESS),
+			ln:             ln,
+			tlsCfg:         tlsCfg,
+			reloader:       reloader,
+		})
 	}
 
 	if len(bound) == 0 {
@@ -259,82 +290,4 @@ func (s *Server) acceptLoop(ctx context.Context, al activeListener, connWG *sync
 			s.handleConn(ctx, al, c, isCF)
 		}(rawConn, peerIP, cfPeer)
 	}
-}
-
-func (s *Server) handleConn(ctx context.Context, al activeListener, rawConn net.Conn, cfPeer bool) {
-	var closeOnce sync.Once
-	closeConn := func() {
-		closeOnce.Do(func() {
-			_ = rawConn.Close()
-		})
-	}
-	defer closeConn()
-
-	stopClose := context.AfterFunc(ctx, closeConn)
-	defer stopClose()
-
-	configureAcceptedTCP(rawConn)
-
-	peerIP := security.PeerIP(rawConn.RemoteAddr())
-	baseMeta := ConnMeta{
-		ListenerAddr: al.ln.Addr().String(),
-		ListenerMode: al.cfg.Mode,
-		RemoteAddr:   rawConn.RemoteAddr(),
-		ClientIP:     peerIP,
-	}
-
-	switch al.cfg.Mode {
-	case config.ModeDirectSSH:
-		baseMeta.StreamMode = StreamRawSSH
-		s.serveWithCFAdmission(ctx, rawConn, baseMeta, cfPeer)
-		return
-	case config.ModeWSS:
-		s.handleWSS(ctx, al, rawConn, baseMeta, cfPeer)
-		return
-	default:
-		s.handleHTTPOrSSH(ctx, al, rawConn, baseMeta, cfPeer)
-	}
-}
-
-func (s *Server) handleWSS(ctx context.Context, al activeListener, rawConn net.Conn, meta ConnMeta, cfPeer bool) {
-	tlsConn := tls.Server(rawConn, al.tlsCfg)
-	hsCtx, cancel := context.WithTimeout(ctx, s.opts.PreAuthTimeout)
-	err := tlsConn.HandshakeContext(hsCtx)
-	cancel()
-	if err != nil {
-		s.opts.Logger.Debug("ingress tls handshake failed", "remote", meta.RemoteAddr.String(), "err", err)
-		return
-	}
-
-	bc := NewBufferedConn(tlsConn, DefaultMaxHeaderBytes)
-	if err := bc.SetReadDeadline(time.Now().Add(s.opts.PreAuthTimeout)); err != nil {
-		return
-	}
-
-	prefix, err := bc.Peek(4)
-	if err != nil {
-		s.opts.Logger.Debug("ingress tls peek failed", "remote", meta.RemoteAddr.String(), "err", err)
-		return
-	}
-	if string(prefix) == "SSH-" && al.cfg.AllowsProtocol(config.ProtoSSH) {
-		_ = bc.SetReadDeadline(time.Time{})
-		meta.StreamMode = StreamRawSSH
-		s.serveWithCFAdmission(ctx, bc, meta, cfPeer)
-		return
-	}
-	if prefix[0] == 0x00 && s.canServeVLESSTCP(al) {
-		meta.StreamMode = StreamVLESS
-		s.serveVLESSWithCFAdmission(ctx, bc, meta, cfPeer, config.ProtoVLESSTCP)
-		return
-	}
-
-	s.dispatchHTTPOrUpgrade(ctx, al, bc, meta, cfPeer, true)
-}
-
-func (s *Server) handleHTTPOrSSH(ctx context.Context, al activeListener, rawConn net.Conn, meta ConnMeta, cfPeer bool) {
-	bc := NewBufferedConn(rawConn, DefaultMaxHeaderBytes)
-	if err := bc.SetReadDeadline(time.Now().Add(s.opts.PreAuthTimeout)); err != nil {
-		return
-	}
-	s.dispatchHTTPOrUpgrade(ctx, al, bc, meta, cfPeer, false)
 }

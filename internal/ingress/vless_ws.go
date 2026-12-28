@@ -21,20 +21,17 @@ const (
 )
 
 func (s *Server) canServeVLESSTCP(al activeListener) bool {
-	return s.opts.VLESSHandler != nil &&
-		s.opts.VLESSTCPTLS &&
-		al.cfg.Mode == config.ModeWSS &&
-		al.cfg.AllowsProtocol(config.ProtoVLESSTCP)
+	return s.opts.VLESSHandler != nil && al.allowsVLESSTCP && al.cfg.Mode == config.ModeWSS
 }
 
 func (s *Server) canServeVLESSWS(al activeListener, isTLS bool) bool {
-	if s.opts.VLESSHandler == nil || !al.cfg.AllowsProtocol(config.ProtoVLESSWS) {
+	if s.opts.VLESSHandler == nil || !al.allowsVLESSWS {
 		return false
 	}
 	if isTLS {
-		return s.opts.VLESSWSTLS && al.cfg.Mode == config.ModeWSS
+		return al.cfg.Mode == config.ModeWSS
 	}
-	return s.opts.VLESSWSPlain && al.cfg.Mode == config.ModeWS
+	return al.cfg.Mode == config.ModeWS
 }
 
 func (s *Server) serveVLESSWithCFAdmission(ctx context.Context, conn net.Conn, meta ConnMeta, cfPeer bool, proto string) {

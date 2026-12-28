@@ -11,14 +11,14 @@ import (
 	"github.com/VoxelVoid-0/vextunnel/internal/store"
 )
 
-func (s *Server) handleHeaderError(ctx context.Context, err error, rawUUID [16]byte, clientIP netip.Addr, proto accounting.SessionProto) {
+func (s *Server) handleHeaderError(ctx context.Context, err error, rawUUID [16]byte, clientIP netip.Addr, proto accounting.SessionProto, inboundID string) {
 	if errors.Is(err, ErrInvalidVersion) {
 		_ = subtle.ConstantTimeCompare(rawUUID[:], s.dummyUUID[:])
-		s.recordAuthFailure(clientIP, err.Error())
+		s.recordAuthFailure(clientIP, err.Error(), inboundID)
 		return
 	}
 	if errors.Is(err, ErrUnsupportedFlow) || errors.Is(err, ErrUnsupportedCommand) || errors.Is(err, ErrInvalidAddress) {
-		user, ok := s.authenticateUUID(ctx, rawUUID, clientIP)
+		user, ok := s.authenticateUUID(ctx, rawUUID, clientIP, inboundID)
 		if !ok {
 			return
 		}
@@ -31,13 +31,14 @@ func (s *Server) handleHeaderError(ctx context.Context, err error, rawUUID [16]b
 			"ip", clientIP.String(),
 			"username", user.Username,
 			"proto", string(proto),
+			"inbound", inboundID,
 		)
 		return
 	}
-	s.logger.Debug("vless pre-auth read failed", "ip", clientIP.String(), "err", err)
+	s.logger.Debug("vless pre-auth read failed", "ip", clientIP.String(), "inbound", inboundID, "err", err)
 }
 
-func (s *Server) authenticateUUID(ctx context.Context, rawUUID [16]byte, clientIP netip.Addr) (*store.User, bool) {
+func (s *Server) authenticateUUID(ctx context.Context, rawUUID [16]byte, clientIP netip.Addr, inboundID string) (*store.User, bool) {
 	dbCtx, cancel := context.WithTimeout(ctx, authDBTimeout)
 	defer cancel()
 
@@ -45,32 +46,34 @@ func (s *Server) authenticateUUID(ctx context.Context, rawUUID [16]byte, clientI
 	if err != nil {
 		if errors.Is(err, store.ErrUserNotFound) || errors.Is(err, store.ErrInvalidInput) {
 			_ = subtle.ConstantTimeCompare(rawUUID[:], s.dummyUUID[:])
-			s.recordAuthFailure(clientIP, ErrAuthFailed.Error())
+			s.recordAuthFailure(clientIP, ErrAuthFailed.Error(), inboundID)
 			return nil, false
 		}
 		s.logger.Warn("vless auth lookup error",
 			"event", "vless_auth_error",
 			"reason", err.Error(),
 			"ip", clientIP.String(),
+			"inbound", inboundID,
 		)
 		return nil, false
 	}
 
 	expected, parseErr := store.ParseUUID(user.UUID)
 	if parseErr != nil || subtle.ConstantTimeCompare(rawUUID[:], expected[:]) != 1 {
-		s.recordAuthFailure(clientIP, ErrAuthFailed.Error())
+		s.recordAuthFailure(clientIP, ErrAuthFailed.Error(), inboundID)
 		return nil, false
 	}
 	return user, true
 }
 
-func (s *Server) recordAuthFailure(clientIP netip.Addr, reason string) {
+func (s *Server) recordAuthFailure(clientIP netip.Addr, reason, inboundID string) {
 	if s.rateLimiter != nil {
 		banned, failures := s.rateLimiter.RecordFailure(clientIP)
 		if banned {
 			s.logger.Warn("vless client ip temporarily banned",
 				"event", "vless_ip_banned",
 				"ip", clientIP.String(),
+				"inbound", inboundID,
 				"failures", failures,
 			)
 			if s.onIPBanned != nil {
@@ -82,15 +85,19 @@ func (s *Server) recordAuthFailure(clientIP netip.Addr, reason string) {
 		"event", "vless_auth_failed",
 		"reason", reason,
 		"ip", clientIP.String(),
+		"inbound", inboundID,
 	)
 }
 
-func (s *Server) checkPolicy(user *store.User, proto accounting.SessionProto, cmd byte) string {
+func (s *Server) checkPolicy(user *store.User, proto accounting.SessionProto, inboundID string, cmd byte) string {
 	if user.IsLocked() {
 		return accounting.ErrUserLocked.Error()
 	}
 	if !user.HasProtocol(string(proto)) {
 		return ErrProtocolNotAllowed.Error()
+	}
+	if !user.AllowsInbound(inboundID) {
+		return ErrInboundNotAllowed.Error()
 	}
 	if user.IsExpired(s.now().UTC()) {
 		return accounting.ErrUserExpired.Error()

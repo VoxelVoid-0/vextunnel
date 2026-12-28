@@ -103,10 +103,14 @@ func buildWSSConfig(certFile, keyFile string, logger *slog.Logger) (*tls.Config,
 	if err != nil {
 		return nil, err
 	}
+	return buildWSSConfigWithReloader(reloader), nil
+}
+
+func buildWSSConfigWithReloader(reloader *certReloader) *tls.Config {
 	return &tls.Config{
 		GetCertificate:         reloader.getCertificate,
 		MinVersion:             tls.VersionTLS12,
 		NextProtos:             []string{"http/1.1"},
 		SessionTicketsDisabled: true,
-	}, nil
+	}
 }

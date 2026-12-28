@@ -338,38 +338,3 @@ func (m *Manager) DeleteUserState(username string) int {
 	m.mu.Unlock()
 	return kicked
 }
-
-// ActiveSessionCount returns the number of active sessions for username.
-func (m *Manager) ActiveSessionCount(username string) int {
-	if m == nil {
-		return 0
-	}
-	m.mu.Lock()
-	n := len(m.sessions[username])
-	m.mu.Unlock()
-	return n
-}
-
-// ActiveSessions returns a point-in-time snapshot of all active sessions.
-func (m *Manager) ActiveSessions() []SessionInfo {
-	if m == nil {
-		return nil
-	}
-	m.mu.Lock()
-	var out []SessionInfo
-	for _, list := range m.sessions {
-		for _, s := range list {
-			out = append(out, SessionInfo{
-				ID:          s.ID,
-				Username:    s.Username,
-				ClientIP:    s.ClientIP,
-				Proto:       s.Proto,
-				ConnectedAt: s.ConnectedAt,
-				UpBytes:     s.UpBytes.Load(),
-				DownBytes:   s.DownBytes.Load(),
-			})
-		}
-	}
-	m.mu.Unlock()
-	return out
-}

@@ -218,6 +218,12 @@ func buildSSHConfig(legacyCompat bool) ssh.Config {
 // HandleConn performs the SSH-2 handshake and serves direct-tcpip channels
 // until the connection closes or ctx is cancelled.
 func (s *Server) HandleConn(ctx context.Context, conn net.Conn, clientIP netip.Addr) {
+	s.HandleConnWithInbound(ctx, conn, clientIP, "")
+}
+
+// HandleConnWithInbound performs the SSH-2 handshake, enforces per-user inbound
+// authorization for inboundID, and serves direct-tcpip channels until closed.
+func (s *Server) HandleConnWithInbound(ctx context.Context, conn net.Conn, clientIP netip.Addr, inboundID string) {
 	connCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
@@ -235,10 +241,10 @@ func (s *Server) HandleConn(ctx context.Context, conn net.Conn, clientIP netip.A
 	_ = countedConn.SetDeadline(time.Now().Add(s.handshakeTimeout))
 	sshConn, chans, reqs, err := ssh.NewServerConn(
 		countedConn,
-		s.serverConfigFor(clientIP, cancel, closeRaw, countedConn),
+		s.serverConfigFor(clientIP, inboundID, cancel, closeRaw, countedConn),
 	)
 	if err != nil {
-		s.logger.Debug("ssh handshake failed", "ip", clientIP.String(), "err", err)
+		s.logger.Debug("ssh handshake failed", "ip", clientIP.String(), "inbound", inboundID, "err", err)
 		return
 	}
 	_ = countedConn.SetDeadline(time.Time{})
