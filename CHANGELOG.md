@@ -4,6 +4,33 @@ All notable changes to VexTunnel are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.9.0] - 2026-12-28
+
+### Added & Improved
+
+- **Named Multi-Port Inbounds (`internal/config`, `internal/ingress`):**
+  - Extended `config.json` `listeners` (up to `32` inbounds) with per-inbound `id` (`^[a-z0-9][a-z0-9_-]{0,31}$`, excluding `"all"`/`"*"`, with deterministic `<mode>-<port>` fallback for legacy listeners without `id`), `label`, `ws_path`, `public_host`, `sni`, and a reserved `egress` hook (`"direct"` default; `"warp"` reserved for `v2.10.0+` WARP foundation).
+  - Added primary-WSS TLS certificate inheritance for secondary `ModeWSS` inbounds that omit `tls_cert_file`/`tls_key_file`, deduplicated into a shared per-keypair `certReloader`, plus explicit `ModeWS` `protocols: ["vless_ws"]` opt-in (allowing plain VLESS WS on a dedicated WS inbound without enabling global `vless.allow_ws_plain`).
+  - Added strict validation guards rejecting duplicate effective IDs, duplicate enabled listener ports, and port collisions against enabled loopback `portal`, `web_admin`, and `admin_api` listen addresses.
+- **Per-Inbound Control-Plane Stealth Isolation (`internal/config`, `internal/ingress`):**
+  - Added per-inbound `expose_portal` (`*bool`, disallowed on `direct_ssh`) and `expose_web_admin` (`*bool`, `ModeWSS`-only) controls.
+  - Restricted omitted (`nil`) `expose_web_admin` defaults strictly to the single primary `ModeWSS` inbound (matching `portal.public_port`, else the first enabled `ModeWSS`), while newly added secondary user ports default to stealth `404` for both WebAdmin secret paths and `/sub/<token>`.
+- **Strict Per-User & Per-Plan Inbound Binding — SQLite Schema `v5` (`internal/store`, `internal/vless`, `internal/sshserver`, `internal/accounting`):**
+  - Added SQLite **Migration `v5`** introducing `users.allowed_inbounds` and `user_plans.allowed_inbounds` (`""` = All Enabled Inbounds for zero-breakage `v2.8.0` upgrades; non-empty = up to `16` bound inbound IDs), alongside `store.AuditOrphanedInbounds`.
+  - Propagated `ConnMeta.InboundID` and `InboundEgress` into `vless.HandleStreamWithInbound` and `sshserver.HandleConnWithInbound`, enforcing strictly fail-closed anti-port-hopping checks (`user.AllowsInbound`) after credential verification.
+  - Prevented `fail2ban` false bans on disallowed-inbound attempts by calling `rateLimiter.RecordSuccess`, emitting structured `event=ssh_session_denied` / `event=vless_session_denied` (`inbound=<id>`) logs, performing zero SQLite writes, and skipping `start_after_first_use` activation on rejected hops.
+  - Tracked `InboundID` on active sessions and added selective live session revocation (`accounting.Manager.KickDisallowedInbounds`) so narrowing `allowed_inbounds` disconnects only newly disallowed inbound sessions without dropping allowed ports.
+- **Portal, Admin API, WebAdmin & Telegram Bot (`internal/portal`, `internal/adminapi`, `internal/webadmin`, `internal/tgbot`):**
+  - Filtered `/sub/<token>` HTML, `?format=json`, and VLESS auto-import feeds strictly to each user's `allowed_inbounds` with per-inbound `host`/`sni`/`ws_path`/payload rendering and a panic-free empty state when all bound inbounds are disabled or orphaned.
+  - Added `GET /v1/inbounds` live telemetry (resolved IDs, modes, ports, effective overrides, control-plane exposure flags, `egress`, live `active_sessions`/`online_users`, and `bound_users_count`), `?inbound=` filtering (`""` = all, `"*"` = unrestricted, `"<id>"` = allowed on inbound), `orphaned_inbounds` surfacing, `inbound_id` on `/v1/sessions`, per-plan `allowed_inbounds`, and atomic bulk `change_inbounds` via `POST /v1/users/bulk`.
+  - Added a read-only **Named Inbounds** Inventory panel on WebAdmin Overview (with copyable CLI hint), an inbound filter dropdown in Users, and `All Active Inbounds` / `Restrict to Specific` inbound selector chips across Create/Edit User, Plans, and Bulk `Change Inbounds`.
+  - Updated Telegram Bot `/new` to display and inherit plan `allowed_inbounds`, `/online` to show per-session inbound IDs, and `/user` config exports to filter VLESS/SSH endpoints strictly by `allowed_inbounds`.
+- **CLI, TUI & SysOps (`internal/cli`, `internal/sysops`, `docs/SPEC.md`):**
+  - Added scriptable `vextunnel cli inbounds {list|add|update|enable|disable|remove}` (with `-json`, `-sync-firewall`, `-prune-ufw`, and health-verified atomic config rollback) plus `sudo vex` **Option `15 → 7`** (`Manage Named Inbounds`) multi-port TUI manager.
+  - Made `upsertWSSListener` and `upsertWSListener` non-destructive so editing primary ports or SSL certificates in Option `15` preserves secondary named inbounds.
+  - Added `-inbounds` support to `vextunnel cli users {create|update}` and filtered `WriteClientCopyBlock` / `WriteUserDetail` outputs strictly to each user's allowed inbounds.
+  - Added self-excluding `sysops.CheckInboundPortAvailable`, `iptables`-vs-`ufw` safe `-prune-ufw` separation (`sysops.PruneUFWPorts`, a strict no-op on `iptables`-only/firewall-less hosts that never deletes SSH port `22`), and `vextunnel doctor` per-inbound TLS (`tls_inbound_<id>`), per-inbound SNI SAN (`tls_hostname`), and SQLite `inbound_bindings` audits.
+
 ## [2.8.0] - 2026-12-27
 
 ### Added
