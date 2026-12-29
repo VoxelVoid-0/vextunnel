@@ -5,6 +5,27 @@ All notable changes to VexTunnel are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## [2.10.0] - 2026-12-30
+
+### Added & Improved
+
+- **Native Sing-box JSON & Clash Meta YAML `/sub/<token>` Auto-Format (`internal/portal`):**
+  - Added automatic native client profile generation on `/sub/<token>` with explicit query override precedence (`?format=singbox|sing-box|clash|mihomo|v2ray|base64|raw|json|html`) and `User-Agent` auto-detection (checking Base64 URI wrappers such as `v2rayNG`, `Hiddify`, `Shadowrocket`, and `NekoBox (sing-box)` before core names `Clash`/`mihomo`/`Stash` and `SFA`/`SFI`/`SFM`/`sing-box`).
+  - Added minimal Sing-box JSON output (`sub_singbox.go`) with IPv4-only DoH/direct `dns`, `mixed` inbound, `selector` + `urltest` + `vless` outbounds (`packet_encoding: "xudp"`, `alpn: ["http/1.1"]`, `utls.fingerprint: "chrome"`, split WS `max_early_data: 2048` + `early_data_header_name: "Sec-WebSocket-Protocol"`), and offline `ip_is_private` direct routing.
+  - Added zero-dependency Clash Meta / Mihomo YAML output (`sub_clash.go`) formatting every dynamic string via `strconv.Quote` (preventing YAML injection) with `udp: true`, `packet-encoding: "xudp"`, `client-fingerprint: "chrome"`, split `ws-opts` early data, `PROXY`/`AUTO` groups, and offline RFC1918/loopback/CGNAT `IP-CIDR` bypass + `MATCH,PROXY` (zero `GEOIP`/`GEOSITE`).
+  - Standardized all 5 universal subscription headers (`Subscription-Userinfo`, `Profile-Title`, `Profile-Update-Interval: 12`, config-derived `Profile-Web-Page-Url` immune to `Host` header injection, and ASCII-sanitized `Content-Disposition`) across `singbox`, `clash`, `base64`, `raw`, and `?format=json`, strictly honoring `AllowedInbounds` and returning `404` on proxy feeds when a user has `0` allowed VLESS endpoints while preserving `200 OK` empty-state HTML and `?format=json`.
+- **UDP BitTorrent Guard, HTTP `/scrape?info_hash=`, `extra_blocked_ports` & Shared `router.Outbound` Seam (`internal/security`, `internal/config`, `internal/router`, `internal/udpgw`, `internal/vless`, `internal/sshserver`, `cmd/vextunnel`):**
+  - Added zero-allocation deterministic UDP BitTorrent payload detection (`internal/security/bittorrent_udp.go`) matching BEP-15 UDP tracker connect (`0x0000041727101980` action `0`), BEP-5 Mainline DHT KRPC (`1:ad2:id20:` / `1:rd2:id20:`), and BEP-14 Local Service Discovery (`BT-SEARCH * HTTP/1.1`) with zero statistical/uTP heuristics, enforced across VLESS `CmdUDP`, VLESS XUDP, and SSH-UDPGW without dropping co-hosted DNS/QUIC flows and with `10s`-throttled `event=torrent_blocked` warnings on multiplexed channels.
+  - Extended TCP BitTorrent sniffing (`internal/router/sniffer.go`) to block HTTP `GET /scrape?info_hash=` alongside `/announce?info_hash=`, and added configurable `extra_blocked_ports` (`config.json`, up to `256` ports `1..65535`) enforced uniformly across TCP dials and UDP targets.
+  - Introduced the shared `router.Outbound` and `router.UDPConn` egress abstraction (`internal/router/outbound.go`, `EgressDirect = "direct"`, reserved `EgressWARP = "warp"` for `v2.12.0+`), plumbed `ConnMeta.InboundEgress` through SSH (`HandleConnWithInboundAndEgress`), UDPGW (`ServeChannelWithEgress`), and VLESS (`HandleStreamWithInboundAndEgress`), and partitioned `xudpRegistry` NAT pools by `{username, egress}`.
+- **Reseller Webhook Polish & 60s Offline `user_expired` Sweep (`internal/store`, `internal/notify`, `cmd/vextunnel`):**
+  - Added `AlertFlagExpired = 1 << 3` (reusing existing `users.alert_flags` bit `8` with **SQLite Schema `v5` unchanged**) and atomic `ExpireUserNow` / `ListExpiredSweepCandidates` / `ClearAlertFlag` helpers (`internal/store/expiry_sweep.go`) coordinated exact-once between the 60s `notify.Monitor` offline sweep (`LIMIT 32`/tick) and online `accounting.sweepExpired()` while clearing `AlertFlagExpired` on expiry extensions/clears/first-use activation and preserving it on still-expired quota resets.
+  - Enhanced generic reseller webhooks (`internal/notify/webhook.go`) with `X-VexTunnel-Event`, `X-VexTunnel-Timestamp`, backward-compatible `X-VexTunnel-Signature`, enriched user `Event.Metadata` (`username`, `group_name`, `used_bytes`, `quota_bytes`, `expires_at_unix`) across `user_expired`, `quota_exceeded`, `quota_warning`, and `device_evicted`, and shutdown-safe async `1s` + `3s` retries (max 3 attempts) on HTTP `5xx` and transient network errors while never retrying `4xx` or `SafeDialer` SSRF blocks.
+
+### Fixed
+
+- **Router WebSocket Close-Race Flake (`internal/router/router_test.go`):** Eliminated `-race` scheduling flakiness in `TestRelayStrictWSConnMidFrameStaleReadDeadline` by deterministically draining the downlink completion channel before writing the client WebSocket Close frame.
+
 ## [2.9.1] - 2026-12-30
 
 ### Fixed
