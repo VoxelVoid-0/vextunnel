@@ -16,6 +16,8 @@ const (
 	AlertFlag90 = 1 << 1
 	// AlertFlag100 tracks whether a 100% quota exceeded alert has been emitted.
 	AlertFlag100 = 1 << 2
+	// AlertFlagExpired tracks whether an account expiry alert has been emitted.
+	AlertFlagExpired = 1 << 3
 )
 
 // DailyUsage represents aggregated upload/download traffic for a single UTC day.
@@ -113,7 +115,10 @@ func (s *Store) ResetUserQuota(ctx context.Context, username string) error {
 		SET used_up_bytes   = 0,
 		    used_down_bytes = 0,
 		    used_bytes      = 0,
-		    alert_flags     = 0,
+		    alert_flags     = CASE
+		        WHEN expires_at > 0 AND expires_at <= ? THEN (alert_flags & ?)
+		        ELSE 0
+		    END,
 		    status = CASE
 		        WHEN locked = 0 AND status = ? THEN
 		            CASE WHEN expires_at > 0 AND expires_at <= ? THEN ? ELSE ? END
@@ -121,7 +126,7 @@ func (s *Store) ResetUserQuota(ctx context.Context, username string) error {
 		    END,
 		    updated_at      = ?
 		WHERE username = ?`,
-		StatusExhausted, nowUnix, StatusExpired, StatusActive, nowUnix, username,
+		nowUnix, AlertFlagExpired, StatusExhausted, nowUnix, StatusExpired, StatusActive, nowUnix, username,
 	)
 	if err != nil {
 		return fmt.Errorf("store: reset quota for %q: %w", username, err)

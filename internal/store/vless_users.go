@@ -243,12 +243,17 @@ func (s *Store) ActivateFirstUseExpiry(ctx context.Context, username, clientIP s
 		        THEN ? + (expiry_days * 86400)
 		        ELSE expires_at
 		    END,
+		    alert_flags = CASE
+		        WHEN start_after_first_use = 1 AND expires_at = 0 AND expiry_days > 0
+		        THEN alert_flags - (alert_flags & ?)
+		        ELSE alert_flags
+		    END,
 		    last_connected_at = ?,
 		    last_client_ip = ?,
 		    updated_at = ?
 		WHERE username = ?
 		RETURNING expires_at`,
-		nowUnix, nowUnix, clientIP, nowUnix, username,
+		nowUnix, AlertFlagExpired, nowUnix, clientIP, nowUnix, username,
 	).Scan(&newExpUnix)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {

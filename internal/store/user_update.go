@@ -132,6 +132,11 @@ func (s *Store) UpdateUserAtomic(ctx context.Context, username string, upd UserU
 	}
 
 	now := time.Now().UTC().Truncate(time.Second)
+	if upd.ClearExpiry ||
+		(upd.ExpiresAt != nil && (u.ExpiresAt.IsZero() || u.ExpiresAt.After(now))) ||
+		(u.StartAfterFirstUse && u.ExpiresAt.IsZero()) {
+		u.AlertFlags &^= AlertFlagExpired
+	}
 	if u.Locked {
 		u.Status = StatusLocked
 	} else {
@@ -146,11 +151,11 @@ func (s *Store) UpdateUserAtomic(ctx context.Context, username string, upd UserU
 	res, err := tx.ExecContext(ctx, `
 		UPDATE users
 		SET password_hash = ?, protocols = ?, allowed_inbounds = ?, group_name = ?, status = ?, locked = ?,
-		    max_devices = ?, quota_bytes = ?, expires_at = ?, start_after_first_use = ?,
+		    max_devices = ?, quota_bytes = ?, alert_flags = ?, expires_at = ?, start_after_first_use = ?,
 		    expiry_days = ?, note = ?, updated_at = ?
 		WHERE username = ?`,
 		u.PasswordHash, u.Protocols, u.AllowedInbounds, u.GroupName, u.Status, boolToInt(u.Locked),
-		u.MaxDevices, u.QuotaBytes, expUnix, boolToInt(u.StartAfterFirstUse),
+		u.MaxDevices, u.QuotaBytes, u.AlertFlags, expUnix, boolToInt(u.StartAfterFirstUse),
 		u.ExpiryDays, u.Note, u.UpdatedAt.Unix(), username,
 	)
 	if err != nil {
@@ -269,6 +274,10 @@ func (s *Store) UpdateExpiry(ctx context.Context, username string, expiresAt tim
 	res, err := s.writeDB.ExecContext(ctx, `
 		UPDATE users
 		SET expires_at = ?,
+		    alert_flags = CASE
+		        WHEN ? = 0 OR ? > ? THEN alert_flags - (alert_flags & ?)
+		        ELSE alert_flags
+		    END,
 		    status = CASE
 		        WHEN locked = 1 THEN ?
 		        WHEN ? > 0 AND ? <= ? THEN ?
@@ -277,7 +286,8 @@ func (s *Store) UpdateExpiry(ctx context.Context, username string, expiresAt tim
 		    END,
 		    updated_at = ?
 		WHERE username = ?`,
-		expUnix, StatusLocked, expUnix, expUnix, nowUnix, StatusExpired,
+		expUnix, expUnix, expUnix, nowUnix, AlertFlagExpired,
+		StatusLocked, expUnix, expUnix, nowUnix, StatusExpired,
 		StatusExhausted, StatusActive, nowUnix, username,
 	)
 	if err != nil {

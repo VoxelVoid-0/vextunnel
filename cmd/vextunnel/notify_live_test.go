@@ -26,7 +26,14 @@ func TestHooksDynamicLiveReloadAndQuotaFlagPreservation(t *testing.T) {
 	}
 	defer func() { _ = st.Close() }()
 
-	if _, err := st.CreateUser(ctx, store.User{Username: "alice", PasswordHash: "argon2id$stub", QuotaBytes: 1000, MaxDevices: 1}); err != nil {
+	if _, err := st.CreateUser(ctx, store.User{
+		Username:     "alice",
+		PasswordHash: "argon2id$stub",
+		GroupName:    "reseller-vip",
+		QuotaBytes:   1000,
+		UsedBytes:    750,
+		MaxDevices:   1,
+	}); err != nil {
 		t.Fatalf("CreateUser: %v", err)
 	}
 
@@ -55,7 +62,7 @@ func TestHooksDynamicLiveReloadAndQuotaFlagPreservation(t *testing.T) {
 
 	threshHook := buildQuotaThresholdHook(st, disp)
 	exceedHook := buildQuotaExceededHook(st, disp)
-	evictHook := buildSessionEvictedHook(disp)
+	evictHook := buildSessionEvictedHook(st, disp)
 	if threshHook == nil || exceedHook == nil || evictHook == nil {
 		t.Fatal("expected non-nil dynamic hooks even when disabled at boot")
 	}
@@ -112,8 +119,93 @@ func TestHooksDynamicLiveReloadAndQuotaFlagPreservation(t *testing.T) {
 	if len(events) != 3 {
 		t.Fatalf("expected 3 events (quota_warning, quota_exceeded, 1x device_evicted), got %d: %+v", len(events), events)
 	}
+	for _, ev := range events {
+		if ev.Metadata["username"] != "alice" || ev.Metadata["group_name"] != "reseller-vip" || ev.Metadata["quota_bytes"] != "1000" || ev.Metadata["expires_at_unix"] != "0" {
+			t.Fatalf("event %s missing enriched reseller metadata: %+v", ev.Type, ev.Metadata)
+		}
+		if ev.Type == notify.EventQuotaWarning && ev.Metadata["used_bytes"] != "800" {
+			t.Fatalf("quota_warning used_bytes = %q, want 800", ev.Metadata["used_bytes"])
+		}
+		if ev.Type != notify.EventQuotaWarning && ev.Metadata["used_bytes"] != "750" {
+			t.Fatalf("event %s used_bytes = %q, want 750", ev.Type, ev.Metadata["used_bytes"])
+		}
+	}
 	if disp.Stats().Suppressed != 1 {
 		t.Fatalf("expected 1 suppressed duplicate eviction event, got %+v", disp.Stats())
+	}
+}
+
+func TestOnlineExpiredHookCoordinatesExactOnceWithOfflineMonitor(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "expiry_coord.db"))
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	defer func() { _ = st.Close() }()
+
+	expAt := time.Now().UTC().Add(-10 * time.Minute).Truncate(time.Second)
+	if _, err := st.CreateUser(ctx, store.User{
+		Username:     "online_alice",
+		PasswordHash: "argon2id$stub",
+		GroupName:    "tier-gold",
+		QuotaBytes:   5000,
+		UsedBytes:    1200,
+		ExpiresAt:    expAt,
+		Status:       store.StatusActive,
+	}); err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+
+	var (
+		mu     sync.Mutex
+		events []notify.Event
+	)
+	whSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		var ev notify.Event
+		if json.Unmarshal(raw, &ev) == nil {
+			mu.Lock()
+			events = append(events, ev)
+			mu.Unlock()
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer whSrv.Close()
+
+	cfg := notify.DefaultRuntimeConfig()
+	cfg.Enabled = true
+	cfg.WebhookURL = whSrv.URL
+	disp := notify.New(notify.Options{Config: &cfg, HTTPClient: whSrv.Client()})
+
+	expHook := buildUserExpiredHook(st, disp)
+	mon := notify.NewMonitor(notify.MonitorOptions{Dispatcher: disp, Store: st})
+
+	// Online hook triggers first, then offline monitor sweeps immediately after.
+	expHook("online_alice")
+	mon.RunOnce(ctx)
+	expHook("online_alice")
+
+	closeCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	if err := disp.Close(closeCtx); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(events) != 1 {
+		t.Fatalf("expected exact-once user_expired event across online+offline paths, got %d: %+v", len(events), events)
+	}
+	ev := events[0]
+	if ev.Type != notify.EventUserExpired || ev.Metadata["group_name"] != "tier-gold" || ev.Metadata["used_bytes"] != "1200" || ev.Metadata["quota_bytes"] != "5000" {
+		t.Fatalf("unexpected user_expired event: %+v", ev)
+	}
+
+	logs, err := st.ListAuditLogs(ctx, "online_alice", 10)
+	if err != nil || len(logs) != 1 || logs[0].Event != "user_expired" {
+		t.Fatalf("expected 1 user_expired audit log, got %+v (err=%v)", logs, err)
 	}
 }
 

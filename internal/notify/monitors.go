@@ -133,11 +133,13 @@ func (m *Monitor) loop(ctx context.Context) {
 	}
 }
 
-// RunOnce executes one evaluation cycle of Daily Digest and Disk/RAM threshold checks.
+// RunOnce executes one evaluation cycle of offline expiry sweep, Daily Digest,
+// and Disk/RAM threshold checks.
 func (m *Monitor) RunOnce(ctx context.Context) {
 	if m == nil || m.dispatcher == nil || ctx.Err() != nil {
 		return
 	}
+	m.checkExpiredUsers(ctx)
 	m.checkDailyDigest(ctx)
 	m.checkResources(ctx)
 }
@@ -326,23 +328,4 @@ func (m *Monitor) emitResourceEvent(metric, host string, usedPct float64, thresh
 			"threshold_pct": fmt.Sprintf("%d%%", threshPct),
 		},
 	})
-}
-
-func formatBytesHuman(n int64) string {
-	if n <= 0 {
-		return "0 B"
-	}
-	const kib, mib, gib, tib = 1024, 1024 * 1024, 1024 * 1024 * 1024, 1024 * 1024 * 1024 * 1024
-	switch {
-	case n >= tib:
-		return fmt.Sprintf("%.2f TiB", float64(n)/float64(tib))
-	case n >= gib:
-		return fmt.Sprintf("%.2f GiB", float64(n)/float64(gib))
-	case n >= mib:
-		return fmt.Sprintf("%.1f MiB", float64(n)/float64(mib))
-	case n >= kib:
-		return fmt.Sprintf("%.1f KiB", float64(n)/float64(kib))
-	default:
-		return fmt.Sprintf("%d B", n)
-	}
 }

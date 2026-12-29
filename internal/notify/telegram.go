@@ -3,16 +3,11 @@ package notify
 import (
 	"bytes"
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
-	"net/url"
 	"sort"
 	"strings"
 	"time"
@@ -98,14 +93,14 @@ func (d *Dispatcher) postTelegramMessage(ctx context.Context, cfg RuntimeConfig,
 	endpoint := fmt.Sprintf("%s/bot%s/sendMessage", cfg.TelegramAPIBase, cfg.TelegramBotToken)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
-		return 0, nil, errors.New(Redact(err.Error(), cfg.TelegramBotToken))
+		return 0, nil, newRedactedError(errPermanentDelivery, err, cfg.TelegramBotToken)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", "VexTunnel/2.0")
 
 	resp, err := d.client.Do(req)
 	if err != nil {
-		return 0, nil, errors.New(Redact(err.Error(), cfg.TelegramBotToken))
+		return 0, nil, newRedactedError(err, err, cfg.TelegramBotToken)
 	}
 	defer resp.Body.Close()
 	respBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
@@ -114,46 +109,6 @@ func (d *Dispatcher) postTelegramMessage(ctx context.Context, cfg RuntimeConfig,
 		return resp.StatusCode, respBytes, fmt.Errorf("telegram api returned status %d", resp.StatusCode)
 	}
 	return resp.StatusCode, respBytes, nil
-}
-
-func (d *Dispatcher) sendWebhookWithConfig(ctx context.Context, cfg RuntimeConfig, ev Event) (int, error) {
-	isDiscord := IsDiscordWebhookURL(cfg.WebhookURL)
-	var (
-		body []byte
-		err  error
-	)
-	if isDiscord {
-		body, err = FormatDiscordPayload(ev)
-	} else {
-		body, err = json.Marshal(ev)
-	}
-	if err != nil {
-		return 0, fmt.Errorf("notify: marshal webhook payload: %w", err)
-	}
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, cfg.WebhookURL, bytes.NewReader(body))
-	if err != nil {
-		return 0, errors.New(Redact(err.Error(), cfg.WebhookURL, cfg.WebhookSecret))
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("User-Agent", "VexTunnel/2.0")
-	if !isDiscord && cfg.WebhookSecret != "" {
-		mac := hmac.New(sha256.New, []byte(cfg.WebhookSecret))
-		_, _ = mac.Write(body)
-		req.Header.Set("X-VexTunnel-Signature", "sha256="+hex.EncodeToString(mac.Sum(nil)))
-	}
-
-	resp, err := d.client.Do(req)
-	if err != nil {
-		return 0, errors.New(Redact(err.Error(), cfg.WebhookURL, cfg.WebhookSecret))
-	}
-	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return resp.StatusCode, fmt.Errorf("webhook returned status %d", resp.StatusCode)
-	}
-	return resp.StatusCode, nil
 }
 
 func formatTelegramText(ev Event) string {
@@ -174,42 +129,6 @@ func formatTelegramText(ev Event) string {
 		}
 	}
 	return b.String()
-}
-
-func (d *Dispatcher) deliver(ev Event) {
-	cfg := d.ConfigSnapshot()
-	if !cfg.Enabled {
-		return
-	}
-	hasTG := cfg.HasTelegram() && !ev.SkipTelegram
-	hasWebhook := cfg.HasWebhook()
-	if !hasTG && !hasWebhook {
-		return
-	}
-
-	if hasTG {
-		reqCtx, cancel := context.WithTimeout(d.workerCtx, d.timeout)
-		_, err := d.sendTelegramWithConfig(reqCtx, cfg, ev)
-		cancel()
-		if err != nil {
-			d.failed.Add(1)
-			d.logger.Warn("telegram notification delivery failed", "event", ev.Type, "err", err.Error())
-		} else {
-			d.delivered.Add(1)
-		}
-	}
-
-	if hasWebhook {
-		reqCtx, cancel := context.WithTimeout(d.workerCtx, d.timeout)
-		_, err := d.sendWebhookWithConfig(reqCtx, cfg, ev)
-		cancel()
-		if err != nil {
-			d.failed.Add(1)
-			d.logger.Warn("webhook notification delivery failed", "event", ev.Type, "err", err.Error())
-		} else {
-			d.delivered.Add(1)
-		}
-	}
 }
 
 // SendTest synchronously sends a test alert to all configured channels,
@@ -284,25 +203,4 @@ func (d *Dispatcher) SendTest(ctx context.Context) ([]ChannelTestResult, error) 
 	}
 
 	return results, nil
-}
-
-// Redact replaces secrets and sensitive URL components with "[REDACTED]".
-func Redact(s string, secrets ...string) string {
-	out := s
-	for _, sec := range secrets {
-		if sec == "" {
-			continue
-		}
-		out = strings.ReplaceAll(out, sec, "[REDACTED]")
-		if u, err := url.Parse(sec); err == nil && u.Scheme != "" && u.Host != "" {
-			sanitized := u.Scheme + "://" + u.Host + u.Path
-			if u.RawQuery != "" || u.User != nil {
-				out = strings.ReplaceAll(out, sec, sanitized+"?[REDACTED]")
-			}
-			if u.Path != "" && u.Path != "/" {
-				out = strings.ReplaceAll(out, u.Path, "/[REDACTED]")
-			}
-		}
-	}
-	return out
 }

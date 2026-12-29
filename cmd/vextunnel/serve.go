@@ -121,7 +121,7 @@ func runServeWithContext(ctx context.Context, args []string, stderr io.Writer) i
 			OnQuotaExceeded:   buildQuotaExceededHook(st, notifier),
 			OnUserExpired:     buildUserExpiredHook(st, notifier),
 			OnQuotaThreshold:  buildQuotaThresholdHook(st, notifier),
-			OnSessionEvicted:  buildSessionEvictedHook(notifier),
+			OnSessionEvicted:  buildSessionEvictedHook(st, notifier),
 		})
 		acctMgr.Start(serveCtx)
 		stopAcctShutdown := context.AfterFunc(serveCtx, acctMgr.BeginShutdown)

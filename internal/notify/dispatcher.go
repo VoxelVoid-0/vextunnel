@@ -92,10 +92,11 @@ type Dispatcher struct {
 	cfgMu sync.RWMutex
 	cfg   RuntimeConfig
 
-	timeout time.Duration
-	client  *http.Client
-	now     func() time.Time
-	logger  *slog.Logger
+	timeout       time.Duration
+	retryBackoffs []time.Duration
+	client        *http.Client
+	now           func() time.Time
+	logger        *slog.Logger
 
 	queue        chan Event
 	workerCtx    context.Context
@@ -164,15 +165,16 @@ func New(opts Options) *Dispatcher {
 
 	workerCtx, workerCancel := context.WithCancel(context.Background())
 	d := &Dispatcher{
-		cfg:          initial,
-		timeout:      timeout,
-		client:       client,
-		now:          nowFn,
-		logger:       logger,
-		queue:        make(chan Event, queueSize),
-		workerCtx:    workerCtx,
-		workerCancel: workerCancel,
-		lastSent:     make(map[string]cooldownEntry),
+		cfg:           initial,
+		timeout:       timeout,
+		retryBackoffs: []time.Duration{1 * time.Second, 3 * time.Second},
+		client:        client,
+		now:           nowFn,
+		logger:        logger,
+		queue:         make(chan Event, queueSize),
+		workerCtx:     workerCtx,
+		workerCancel:  workerCancel,
+		lastSent:      make(map[string]cooldownEntry),
 	}
 
 	d.wg.Add(1)
@@ -322,33 +324,5 @@ func (d *Dispatcher) worker() {
 			return
 		}
 		d.deliver(ev)
-	}
-}
-
-func (d *Dispatcher) pruneCooldownLocked(now time.Time, globalCooldown time.Duration) {
-	for k, entry := range d.lastSent {
-		ttl := globalCooldown
-		if entry.override > ttl {
-			ttl = entry.override
-		}
-		if now.Sub(entry.sentAt) >= ttl {
-			delete(d.lastSent, k)
-		}
-	}
-	if len(d.lastSent) < maxCooldownEntries {
-		return
-	}
-	var oldestKey string
-	var oldestTS time.Time
-	first := true
-	for k, entry := range d.lastSent {
-		if first || entry.sentAt.Before(oldestTS) {
-			first = false
-			oldestKey = k
-			oldestTS = entry.sentAt
-		}
-	}
-	if !first {
-		delete(d.lastSent, oldestKey)
 	}
 }

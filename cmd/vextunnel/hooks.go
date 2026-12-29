@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/netip"
+	"strconv"
 	"time"
 
 	"github.com/VoxelVoid-0/vextunnel/internal/config"
@@ -93,13 +94,17 @@ func buildQuotaExceededHook(st *store.Store, n *notify.Dispatcher) func(string) 
 		if err == nil && !newlySet {
 			return
 		}
+		meta := map[string]string{"username": username}
+		if u, err := st.GetUser(ctx, username); err == nil && u != nil {
+			meta = notify.PopulateUserMetadata(meta, *u)
+		}
 		n.Notify(notify.Event{
 			Type:     notify.EventQuotaExceeded,
 			Severity: "warn",
 			Subject:  "User quota exhausted",
 			Message:  fmt.Sprintf("User %s reached 100%% quota and was disconnected", username),
 			Key:      username + ":100",
-			Metadata: map[string]string{"username": username},
+			Metadata: meta,
 		})
 	}
 }
@@ -108,18 +113,32 @@ func buildUserExpiredHook(st *store.Store, n *notify.Dispatcher) func(string) {
 	return func(username string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
-		_ = st.RecordAudit(ctx, "user_expired", username, "", "account expired")
-		if n == nil || !n.IsEventEnabled(notify.EventUserExpired) {
+		now := time.Now().UTC()
+		wantAlert := n != nil && n.IsEventEnabled(notify.EventUserExpired)
+		u, newlyAlerted, err := st.ExpireUserNow(ctx, username, now, wantAlert)
+		if err != nil {
+			_ = st.RecordAudit(ctx, "user_expired", username, "", "account expired")
 			return
 		}
-		n.Notify(notify.Event{
-			Type:     notify.EventUserExpired,
-			Severity: "info",
-			Subject:  "User account expired",
-			Message:  fmt.Sprintf("User %s expired and active sessions were closed", username),
-			Key:      username,
-			Metadata: map[string]string{"username": username},
-		})
+		if !wantAlert || !newlyAlerted || u == nil {
+			return
+		}
+		var expUnix int64
+		if !u.ExpiresAt.IsZero() {
+			expUnix = u.ExpiresAt.UTC().Unix()
+		}
+		ev := notify.Event{
+			Type:      notify.EventUserExpired,
+			Severity:  "info",
+			Subject:   "User account expired",
+			Message:   fmt.Sprintf("User %s expired and active sessions were closed", username),
+			Key:       fmt.Sprintf("%s:expired:%d", u.Username, expUnix),
+			Timestamp: now,
+			Metadata:  notify.PopulateUserMetadata(nil, *u),
+		}
+		if !n.Notify(ev) {
+			_ = st.ClearAlertFlag(ctx, username, store.AlertFlagExpired)
+		}
 	}
 }
 
@@ -141,13 +160,22 @@ func buildQuotaThresholdHook(st *store.Store, n *notify.Dispatcher) func(string,
 		if err != nil || !newlySet {
 			return
 		}
+		meta := map[string]string{
+			"username": username,
+			"percent":  strconv.Itoa(pct),
+		}
+		if u, err := st.GetUser(ctx, username); err == nil && u != nil {
+			meta = notify.PopulateUserMetadata(meta, *u)
+		}
+		meta["used_bytes"] = strconv.FormatInt(usedBytes, 10)
+		meta["quota_bytes"] = strconv.FormatInt(quotaBytes, 10)
 		n.Notify(notify.Event{
 			Type:     notify.EventQuotaWarning,
 			Severity: "warn",
 			Subject:  fmt.Sprintf("User quota at %d%%", pct),
 			Message:  fmt.Sprintf("User %s has consumed %d of %d bytes", username, usedBytes, quotaBytes),
 			Key:      fmt.Sprintf("%s:%d", username, pct),
-			Metadata: map[string]string{"username": username, "percent": fmt.Sprintf("%d", pct)},
+			Metadata: meta,
 		})
 	}
 }
@@ -173,7 +201,7 @@ func buildIPBannedHook(st *store.Store, n *notify.Dispatcher) func(netip.Addr, i
 	}
 }
 
-func buildSessionEvictedHook(n *notify.Dispatcher) func(username, oldIP, newIP string, count int) {
+func buildSessionEvictedHook(st *store.Store, n *notify.Dispatcher) func(username, oldIP, newIP string, count int) {
 	if n == nil {
 		return nil
 	}
@@ -181,18 +209,26 @@ func buildSessionEvictedHook(n *notify.Dispatcher) func(username, oldIP, newIP s
 		if !n.IsEventEnabled(notify.EventDeviceEvicted) {
 			return
 		}
+		meta := map[string]string{
+			"username":      username,
+			"old_ip":        oldIP,
+			"new_ip":        newIP,
+			"evicted_count": strconv.Itoa(count),
+		}
+		if st != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			if u, err := st.GetUser(ctx, username); err == nil && u != nil {
+				meta = notify.PopulateUserMetadata(meta, *u)
+			}
+			cancel()
+		}
 		n.Notify(notify.Event{
 			Type:     notify.EventDeviceEvicted,
 			Severity: "warn",
 			Subject:  fmt.Sprintf("Device evicted for %s", username),
 			Message:  fmt.Sprintf("User %s exceeded max_devices: evicted %d session(s) from %s for new login from %s", username, count, oldIP, newIP),
 			Key:      username,
-			Metadata: map[string]string{
-				"username":      username,
-				"old_ip":        oldIP,
-				"new_ip":        newIP,
-				"evicted_count": fmt.Sprintf("%d", count),
-			},
+			Metadata: meta,
 		})
 	}
 }

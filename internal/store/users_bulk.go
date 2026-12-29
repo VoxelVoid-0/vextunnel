@@ -107,10 +107,11 @@ func (s *Store) BulkExtendExpiry(ctx context.Context, usernames []string, days i
 				switch {
 				case u.StartAfterFirstUse && u.ExpiresAt.IsZero():
 					u.ExpiryDays += days
+					u.AlertFlags &^= AlertFlagExpired
 					u.UpdatedAt = now
 					if _, err := tx.ExecContext(ctx,
-						`UPDATE users SET expiry_days = ?, updated_at = ? WHERE id = ?`,
-						u.ExpiryDays, nowUnix, u.ID,
+						`UPDATE users SET expiry_days = ?, alert_flags = alert_flags - (alert_flags & ?), updated_at = ? WHERE id = ?`,
+						u.ExpiryDays, AlertFlagExpired, nowUnix, u.ID,
 					); err != nil {
 						return BulkUserResult{}, "", fmt.Errorf("store: bulk extend first-use expiry for %q: %w", u.Username, err)
 					}
@@ -123,6 +124,7 @@ func (s *Store) BulkExtendExpiry(ctx context.Context, usernames []string, days i
 					}
 					newExpUnix := baseUnix + addSecs
 					u.ExpiresAt = time.Unix(newExpUnix, 0).UTC()
+					u.AlertFlags &^= AlertFlagExpired
 					if u.Locked {
 						u.Status = StatusLocked
 					} else {
@@ -130,8 +132,8 @@ func (s *Store) BulkExtendExpiry(ctx context.Context, usernames []string, days i
 					}
 					u.UpdatedAt = now
 					if _, err := tx.ExecContext(ctx,
-						`UPDATE users SET expires_at = ?, status = ?, updated_at = ? WHERE id = ?`,
-						newExpUnix, u.Status, nowUnix, u.ID,
+						`UPDATE users SET expires_at = ?, status = ?, alert_flags = alert_flags - (alert_flags & ?), updated_at = ? WHERE id = ?`,
+						newExpUnix, u.Status, AlertFlagExpired, nowUnix, u.ID,
 					); err != nil {
 						return BulkUserResult{}, "", fmt.Errorf("store: bulk extend expiry for %q: %w", u.Username, err)
 					}
@@ -159,13 +161,16 @@ func (s *Store) BulkResetTraffic(ctx context.Context, usernames []string, now ti
 		func(tx *sql.Tx, names []string, now time.Time) (BulkUserResult, string, error) {
 			nowUnix := now.Unix()
 			ph := buildInPlaceholders(len(names))
-			args := append([]any{StatusLocked, nowUnix, StatusExpired, StatusActive, nowUnix}, stringsToAny(names)...)
+			args := append([]any{nowUnix, AlertFlagExpired, StatusLocked, nowUnix, StatusExpired, StatusActive, nowUnix}, stringsToAny(names)...)
 			if _, err := tx.ExecContext(ctx, `
 				UPDATE users
 				SET used_up_bytes   = 0,
 				    used_down_bytes = 0,
 				    used_bytes      = 0,
-				    alert_flags     = 0,
+				    alert_flags     = CASE
+				        WHEN expires_at > 0 AND expires_at <= ? THEN (alert_flags & ?)
+				        ELSE 0
+				    END,
 				    status = CASE
 				        WHEN locked = 1 THEN ?
 				        WHEN expires_at > 0 AND expires_at <= ? THEN ?

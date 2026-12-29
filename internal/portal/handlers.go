@@ -140,8 +140,8 @@ func (s *Server) handleSub(w http.ResponseWriter, r *http.Request) {
 
 	portalTitle, portalNotice := ResolvePortalBranding(r.Context(), s.opts.Store, s.opts.Title, "")
 	vlessLinks := BuildVLESSURIs(*u, s.opts.PublicHost, portalTitle, s.opts.VLESS, s.opts.Listeners)
-	if v2rayFmt, ok := wantsV2RaySub(r); ok {
-		serveV2RaySub(w, r, v2rayFmt, u, portalTitle, totalUp, totalDown, vlessLinks)
+	if subFmt, ok := resolveMachineSubFormat(r); ok {
+		s.serveMachineSub(w, r, subFmt, u, portalTitle, totalUp, totalDown, vlessLinks)
 		return
 	}
 
@@ -173,6 +173,7 @@ func (s *Server) handleSub(w http.ResponseWriter, r *http.Request) {
 			t := u.ExpiresAt.UTC()
 			exp = &t
 		}
+		s.writeSubProfileHeaders(w, u, portalTitle, "json", totalUp, totalDown)
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.WriteHeader(http.StatusOK)
 		_ = json.NewEncoder(w).Encode(subJSONResponse{

@@ -100,8 +100,8 @@ func TestVLESSAutoImportFeedsAndProtocolScopedPortal(t *testing.T) {
 		t.Fatal("ssh-only portal must not render VLESS UI")
 	}
 
-	// 3. VPN client User-Agents auto-receive Base64 vless:// feed + standard Subscription-Userinfo.
-	for _, ua := range []string{"v2rayNG/1.8.19", "HiddifyNext/2.0.5", "Shadowrocket/2070 CFNetwork", "ClashMeta/1.18"} {
+	// 3. Base64 VPN client User-Agents auto-receive Base64 vless:// feed + standard Subscription-Userinfo.
+	for _, ua := range []string{"v2rayNG/1.8.19", "HiddifyNext/2.0.5", "Shadowrocket/2070 CFNetwork", "NekoBox/1.3 (sing-box)"} {
 		req := httptest.NewRequest(http.MethodGet, "/sub/"+vlessOnly.SubToken, nil)
 		req.RemoteAddr = "127.0.0.1:42003"
 		req.Header.Set("User-Agent", ua)
