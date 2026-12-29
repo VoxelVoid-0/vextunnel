@@ -22,6 +22,9 @@ var (
 	ErrBlockedTorrent = errors.New("security: blocked torrent/p2p traffic")
 	// ErrInvalidTarget indicates an invalid network, host, or port specification.
 	ErrInvalidTarget = errors.New("security: invalid target address")
+
+	// Pre-allocated zero-alloc joined sentinel for UDP torrent-port rejections.
+	errBlockedTorrentPort = errors.Join(ErrBlockedPort, ErrBlockedTorrent)
 )
 
 var blockedIPv4CIDRs = []netip.Prefix{
@@ -116,7 +119,7 @@ func ValidateUDPTargetWithPolicy(ip netip.Addr, port uint16, blockTorrent bool) 
 		return err
 	}
 	if blockTorrent && IsTorrentPort(port) {
-		return ErrBlockedPort
+		return errBlockedTorrentPort
 	}
 	return nil
 }

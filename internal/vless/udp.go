@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/VoxelVoid-0/vextunnel/internal/accounting"
+	"github.com/VoxelVoid-0/vextunnel/internal/router"
 	"github.com/VoxelVoid-0/vextunnel/internal/security"
 )
 
@@ -30,14 +31,14 @@ const (
 
 type udpDeadlineTracker struct {
 	clientConn      net.Conn
-	udpConn         *net.UDPConn
+	udpConn         router.UDPConn
 	idleTimeout     time.Duration
 	refreshInterval time.Duration
 	lastClientNano  atomic.Int64
 	lastUDPNano     atomic.Int64
 }
 
-func newUDPDeadlineTracker(clientConn net.Conn, udpConn *net.UDPConn, idleTimeout time.Duration, now time.Time) *udpDeadlineTracker {
+func newUDPDeadlineTracker(clientConn net.Conn, udpConn router.UDPConn, idleTimeout time.Duration, now time.Time) *udpDeadlineTracker {
 	refresh := min(udpDeadlineRefreshInterval, idleTimeout/4)
 	_ = udpConn.SetReadDeadline(now.Add(idleTimeout))
 	_ = clientConn.SetReadDeadline(now.Add(idleTimeout))
@@ -82,13 +83,19 @@ func (s *Server) handleUDP(
 	req RequestHeader,
 	username string,
 	clientIP netip.Addr,
+	inboundID string,
+	egress string,
 ) error {
 	dstIP, err := s.resolveUDPIPv4(ctx, req)
 	if err != nil {
 		return err
 	}
 	dstIP = dstIP.Unmap()
+	dstAddrPort := netip.AddrPortFrom(dstIP, req.Port)
 	if err := s.validateUDPTarget(dstIP, req.Port); err != nil {
+		if errors.Is(err, security.ErrBlockedTorrent) {
+			s.warnUDPTorrentBlocked(username, clientIP, inboundID, egress, "port", dstAddrPort)
+		}
 		return err
 	}
 
@@ -107,8 +114,10 @@ func (s *Server) handleUDP(
 		defer releaseUDP()
 	}
 
-	dstAddrPort := netip.AddrPortFrom(dstIP, req.Port)
-	udpConn, err := net.ListenUDP("udp4", &net.UDPAddr{Port: 0})
+	udpCtx, udpCancel := context.WithCancel(ctx)
+	defer udpCancel()
+
+	udpConn, err := s.router.ListenUDP(udpCtx, egress)
 	if err != nil {
 		return err
 	}
@@ -118,9 +127,6 @@ func (s *Server) handleUDP(
 	if req.Port == 53 {
 		idleTimeout = s.udpDNSTimeout
 	}
-
-	udpCtx, udpCancel := context.WithCancel(ctx)
-	defer udpCancel()
 
 	stopClose := context.AfterFunc(udpCtx, func() {
 		_ = udpConn.Close()
@@ -142,10 +148,26 @@ func (s *Server) handleUDP(
 
 	relayErr := s.relayUDPUplink(udpCtx, udpCancel, clientConn, udpConn, dstAddrPort, idleTimeout, deadlines, &downPackets, &uplinkEOF)
 	wg.Wait()
+	if errors.Is(relayErr, security.ErrBlockedTorrent) {
+		s.warnUDPTorrentBlocked(username, clientIP, inboundID, egress, "payload", dstAddrPort)
+	}
 	if relayErr == nil {
 		_ = lazyConn.EnsureHeaderSent()
 	}
 	return relayErr
+}
+
+func (s *Server) warnUDPTorrentBlocked(username string, clientIP netip.Addr, inboundID, egress, reason string, target netip.AddrPort) {
+	s.logger.Warn("blocked p2p/bittorrent udp stream on vless",
+		"event", "torrent_blocked",
+		"proto", "vless_udp",
+		"username", username,
+		"ip", clientIP.String(),
+		"inbound", inboundID,
+		"egress", egress,
+		"reason", reason,
+		"target", target.String(),
+	)
 }
 
 func (s *Server) resolveUDPIPv4(ctx context.Context, req RequestHeader) (netip.Addr, error) {
@@ -173,7 +195,7 @@ func (s *Server) relayUDPDownlink(
 	udpCtx context.Context,
 	udpCancel context.CancelFunc,
 	lazyConn *lazyResponseConn,
-	udpConn *net.UDPConn,
+	udpConn router.UDPConn,
 	dstAddrPort netip.AddrPort,
 	idleTimeout time.Duration,
 	deadlines *udpDeadlineTracker,
@@ -218,7 +240,7 @@ func (s *Server) relayUDPUplink(
 	udpCtx context.Context,
 	udpCancel context.CancelFunc,
 	clientConn net.Conn,
-	udpConn *net.UDPConn,
+	udpConn router.UDPConn,
 	dstAddrPort netip.AddrPort,
 	idleTimeout time.Duration,
 	deadlines *udpDeadlineTracker,
@@ -260,6 +282,10 @@ func (s *Server) relayUDPUplink(
 		deadlines.refreshClient(now)
 		deadlines.refreshUDP(now)
 		if err := s.validateUDPTarget(dstAddrPort.Addr(), dstAddrPort.Port()); err != nil {
+			udpCancel()
+			return err
+		}
+		if err := s.router.ValidateUDPPayload(upBuf[:frameLen]); err != nil {
 			udpCancel()
 			return err
 		}

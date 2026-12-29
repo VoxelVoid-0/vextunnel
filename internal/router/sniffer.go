@@ -12,11 +12,14 @@ import (
 const (
 	// BitTorrentProtocolHeader is the 20-byte BitTorrent peer wire handshake prefix.
 	BitTorrentProtocolHeader = "\x13BitTorrent protocol"
-	httpAnnounceMarker       = "/announce?info_hash="
 	maxHTTPInspectBytes      = 512
 )
 
-var httpGETPrefix = []byte("GET ")
+var (
+	httpGETPrefix      = []byte("GET ")
+	httpAnnounceMarker = []byte("/announce?info_hash=")
+	httpScrapeMarker   = []byte("/scrape?info_hash=")
+)
 
 func copyUplink(dst io.Writer, src io.Reader, buf []byte, blockTorrent bool, writeTimeout time.Duration) error {
 	if blockTorrent {
@@ -118,12 +121,12 @@ func copyUplink(dst io.Writer, src io.Reader, buf []byte, blockTorrent bool, wri
 }
 
 func isHTTPTrackerAnnounce(chunk []byte) bool {
-	if len(chunk) < len(httpGETPrefix)+len(httpAnnounceMarker) {
+	if len(chunk) < len(httpGETPrefix)+len(httpScrapeMarker) {
 		return false
 	}
 	if !bytes.HasPrefix(chunk, httpGETPrefix) {
 		return false
 	}
-	limit := min(len(chunk), maxHTTPInspectBytes)
-	return bytes.Contains(chunk[:limit], []byte(httpAnnounceMarker))
+	window := chunk[:min(len(chunk), maxHTTPInspectBytes)]
+	return bytes.Contains(window, httpAnnounceMarker) || bytes.Contains(window, httpScrapeMarker)
 }

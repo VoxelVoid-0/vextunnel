@@ -218,12 +218,19 @@ func buildSSHConfig(legacyCompat bool) ssh.Config {
 // HandleConn performs the SSH-2 handshake and serves direct-tcpip channels
 // until the connection closes or ctx is cancelled.
 func (s *Server) HandleConn(ctx context.Context, conn net.Conn, clientIP netip.Addr) {
-	s.HandleConnWithInbound(ctx, conn, clientIP, "")
+	s.HandleConnWithInboundAndEgress(ctx, conn, clientIP, "", router.EgressDirect)
 }
 
 // HandleConnWithInbound performs the SSH-2 handshake, enforces per-user inbound
 // authorization for inboundID, and serves direct-tcpip channels until closed.
 func (s *Server) HandleConnWithInbound(ctx context.Context, conn net.Conn, clientIP netip.Addr, inboundID string) {
+	s.HandleConnWithInboundAndEgress(ctx, conn, clientIP, inboundID, router.EgressDirect)
+}
+
+// HandleConnWithInboundAndEgress performs the SSH-2 handshake, enforces per-user
+// inbound authorization for inboundID, and routes channels over egress.
+func (s *Server) HandleConnWithInboundAndEgress(ctx context.Context, conn net.Conn, clientIP netip.Addr, inboundID, egress string) {
+	egress = router.NormalizeEgress(egress)
 	connCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
@@ -283,7 +290,7 @@ func (s *Server) HandleConnWithInbound(ctx context.Context, conn net.Conn, clien
 			go func(nc ssh.NewChannel) {
 				defer wg.Done()
 				defer func() { <-sem }()
-				s.handleDirectTCPIP(connCtx, nc)
+				s.handleDirectTCPIP(connCtx, nc, egress)
 			}(newCh)
 		case "session":
 			select {

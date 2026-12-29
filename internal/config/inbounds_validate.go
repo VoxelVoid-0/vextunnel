@@ -129,8 +129,8 @@ func validateListenerEgress(idx int, raw string) error {
 	switch egress {
 	case "", EgressDirect:
 		return nil
-	case egressWARPReserved:
-		return fmt.Errorf("%w: listener[%d] egress %q is reserved for v2.10.0+", ErrInvalidConfig, idx, raw)
+	case EgressWARP:
+		return fmt.Errorf("%w: listener[%d] egress %q is reserved for v2.12.0+", ErrInvalidConfig, idx, raw)
 	default:
 		return fmt.Errorf("%w: listener[%d] unsupported egress %q", ErrInvalidConfig, idx, raw)
 	}

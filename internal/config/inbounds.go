@@ -9,6 +9,8 @@ import (
 const (
 	// EgressDirect routes inbound traffic directly through the host network stack.
 	EgressDirect = "direct"
+	// EgressWARP routes inbound traffic through the userspace WireGuard egress stack (v2.12.0+).
+	EgressWARP = "warp"
 
 	// MaxListeners caps the total number of configured ingress listeners.
 	MaxListeners = 32
@@ -17,8 +19,7 @@ const (
 	// MaxAllowedInboundsUser caps the number of bound inbounds per user or plan.
 	MaxAllowedInboundsUser = 16
 
-	egressWARPReserved = "warp"
-	maxHostSNILen      = 253
+	maxHostSNILen = 253
 )
 
 var inboundIDRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)

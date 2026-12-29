@@ -3,6 +3,7 @@ package sshserver
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
 	"strconv"
 	"strings"
@@ -13,6 +14,10 @@ import (
 	"github.com/VoxelVoid-0/vextunnel/internal/security"
 )
 
+type egressUDPGWHandler interface {
+	ServeChannelWithEgress(ctx context.Context, ch io.ReadWriteCloser, egress string) error
+}
+
 type directTCPIPExtra struct {
 	DestAddr   string
 	DestPort   uint32
@@ -20,7 +25,7 @@ type directTCPIPExtra struct {
 	OriginPort uint32
 }
 
-func (s *Server) handleDirectTCPIP(ctx context.Context, newCh ssh.NewChannel) {
+func (s *Server) handleDirectTCPIP(ctx context.Context, newCh ssh.NewChannel, egress string) {
 	var extra directTCPIPExtra
 	if err := ssh.Unmarshal(newCh.ExtraData(), &extra); err != nil {
 		_ = newCh.Reject(ssh.Prohibited, "invalid direct-tcpip payload")
@@ -32,15 +37,22 @@ func (s *Server) handleDirectTCPIP(ctx context.Context, newCh ssh.NewChannel) {
 	}
 
 	if s.isUDPGWTarget(extra.DestAddr, extra.DestPort) {
-		s.handleUDPGWChannel(ctx, newCh)
+		s.handleUDPGWChannel(ctx, newCh, egress)
 		return
 	}
 
 	target := net.JoinHostPort(extra.DestAddr, strconv.FormatUint(uint64(extra.DestPort), 10))
 	dialCtx, dialCancel := context.WithTimeout(ctx, s.dialTimeout)
-	targetConn, err := s.router.DialContext(dialCtx, "tcp4", target)
+	targetConn, err := s.router.DialTCP(dialCtx, egress, target)
 	dialCancel()
 	if err != nil {
+		if errors.Is(err, security.ErrBlockedTorrent) {
+			s.logger.Warn("blocked p2p/bittorrent stream on direct-tcpip",
+				"event", "torrent_blocked",
+				"egress", egress,
+				"target", target,
+			)
+		}
 		reason := ssh.ConnectionFailed
 		if isPolicyError(err) {
 			reason = ssh.Prohibited
@@ -65,6 +77,7 @@ func (s *Server) handleDirectTCPIP(ctx context.Context, newCh ssh.NewChannel) {
 	if err := s.router.Relay(ctx, ch, targetConn); errors.Is(err, security.ErrBlockedTorrent) {
 		s.logger.Warn("blocked p2p/bittorrent stream on direct-tcpip",
 			"event", "torrent_blocked",
+			"egress", egress,
 			"target", target,
 		)
 	}
@@ -97,7 +110,7 @@ func (s *Server) isUDPGWTarget(host string, port uint32) bool {
 	}
 }
 
-func (s *Server) handleUDPGWChannel(ctx context.Context, newCh ssh.NewChannel) {
+func (s *Server) handleUDPGWChannel(ctx context.Context, newCh ssh.NewChannel, egress string) {
 	ch, chReqs, err := newCh.Accept()
 	if err != nil {
 		return
@@ -113,7 +126,11 @@ func (s *Server) handleUDPGWChannel(ctx context.Context, newCh ssh.NewChannel) {
 		rejectAllChannelRequests(chReqs)
 	}()
 
-	_ = s.udpgwHandler.ServeChannel(chCtx, ch)
+	if eh, ok := s.udpgwHandler.(egressUDPGWHandler); ok {
+		_ = eh.ServeChannelWithEgress(chCtx, ch, egress)
+	} else {
+		_ = s.udpgwHandler.ServeChannel(chCtx, ch)
+	}
 	cancel()
 	_ = ch.Close()
 	wg.Wait()

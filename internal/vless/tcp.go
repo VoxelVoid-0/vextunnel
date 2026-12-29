@@ -2,9 +2,12 @@ package vless
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/netip"
 	"strconv"
+
+	"github.com/VoxelVoid-0/vextunnel/internal/security"
 )
 
 func (s *Server) handleTCP(
@@ -14,6 +17,7 @@ func (s *Server) handleTCP(
 	username string,
 	clientIP netip.Addr,
 	inboundID string,
+	egress string,
 ) {
 	targetAddr := net.JoinHostPort(req.Host, strconv.Itoa(int(req.Port)))
 	if req.AddrType == AtypIPv4 || req.AddrType == AtypIPv6 {
@@ -24,6 +28,7 @@ func (s *Server) handleTCP(
 				"username", username,
 				"ip", clientIP.String(),
 				"inbound", inboundID,
+				"egress", egress,
 				"target", targetAddr,
 			)
 			return
@@ -32,13 +37,26 @@ func (s *Server) handleTCP(
 	}
 
 	dialCtx, cancel := context.WithTimeout(ctx, s.dialTimeout)
-	targetConn, err := s.router.DialContext(dialCtx, "tcp4", targetAddr)
+	targetConn, err := s.router.DialTCP(dialCtx, egress, targetAddr)
 	cancel()
 	if err != nil {
+		if errors.Is(err, security.ErrBlockedTorrent) {
+			s.logger.Warn("blocked p2p/bittorrent stream on vless tcp",
+				"event", "torrent_blocked",
+				"proto", "vless_tcp",
+				"username", username,
+				"ip", clientIP.String(),
+				"inbound", inboundID,
+				"egress", egress,
+				"target", targetAddr,
+			)
+			return
+		}
 		s.logger.Debug("vless tcp dial failed",
 			"username", username,
 			"ip", clientIP.String(),
 			"inbound", inboundID,
+			"egress", egress,
 			"target", targetAddr,
 			"err", err,
 		)
@@ -47,10 +65,23 @@ func (s *Server) handleTCP(
 	defer func() { _ = targetConn.Close() }()
 
 	if err := s.router.Relay(ctx, newLazyResponseConn(clientConn), targetConn); err != nil {
+		if errors.Is(err, security.ErrBlockedTorrent) {
+			s.logger.Warn("blocked p2p/bittorrent stream on vless tcp",
+				"event", "torrent_blocked",
+				"proto", "vless_tcp",
+				"username", username,
+				"ip", clientIP.String(),
+				"inbound", inboundID,
+				"egress", egress,
+				"target", targetAddr,
+			)
+			return
+		}
 		s.logger.Debug("vless tcp relay ended",
 			"username", username,
 			"ip", clientIP.String(),
 			"inbound", inboundID,
+			"egress", egress,
 			"target", targetAddr,
 			"err", err,
 		)

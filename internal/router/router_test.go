@@ -646,6 +646,7 @@ func TestRelayStrictWSConnMidFrameStaleReadDeadline(t *testing.T) {
 		if err := <-targetWriteErrCh; err != nil {
 			t.Fatalf("targetApp downlink write: %v", err)
 		}
+		rx := <-clientRxCh
 		if _, err := clientApp.Write(encodeTestMaskedWS(0x08, []byte{0x03, 0xE8}, mask2)); err != nil {
 			t.Fatalf("clientApp.Write close: %v", err)
 		}
@@ -657,7 +658,6 @@ func TestRelayStrictWSConnMidFrameStaleReadDeadline(t *testing.T) {
 		if !bytes.Equal(gotUp, wantUp.Bytes()) {
 			t.Fatalf("uplink stream corrupted (got %dB, want %dB)", len(gotUp), wantUp.Len())
 		}
-		rx := <-clientRxCh
 		if rx.err != nil {
 			t.Fatalf("client WS read error: %v", rx.err)
 		}
@@ -761,6 +761,7 @@ func TestRelayStrictWSConnMidFrameStaleReadDeadline(t *testing.T) {
 		if err := <-heartbeatDone; err != nil {
 			t.Fatalf("heartbeat write: %v", err)
 		}
+		rx := <-clientRxCh
 		if _, err := clientApp.Write(wClose); err != nil {
 			t.Fatalf("clientApp.Write close: %v", err)
 		}
@@ -771,7 +772,6 @@ func TestRelayStrictWSConnMidFrameStaleReadDeadline(t *testing.T) {
 		if !bytes.Equal(gotUp, wantUp) {
 			t.Fatalf("real tcp4 uplink corrupted (got %dB, want %dB)", len(gotUp), len(wantUp))
 		}
-		rx := <-clientRxCh
 		if rx.err != nil {
 			t.Fatalf("client WS read error: %v", rx.err)
 		}

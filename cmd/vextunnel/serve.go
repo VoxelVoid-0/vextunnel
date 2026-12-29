@@ -18,13 +18,11 @@ import (
 	"github.com/VoxelVoid-0/vextunnel/internal/ingress"
 	"github.com/VoxelVoid-0/vextunnel/internal/notify"
 	"github.com/VoxelVoid-0/vextunnel/internal/portal"
-	"github.com/VoxelVoid-0/vextunnel/internal/router"
 	"github.com/VoxelVoid-0/vextunnel/internal/security"
 	"github.com/VoxelVoid-0/vextunnel/internal/sshserver"
 	"github.com/VoxelVoid-0/vextunnel/internal/store"
 	"github.com/VoxelVoid-0/vextunnel/internal/telemetry"
 	"github.com/VoxelVoid-0/vextunnel/internal/tgbot"
-	"github.com/VoxelVoid-0/vextunnel/internal/udpgw"
 	"github.com/VoxelVoid-0/vextunnel/internal/webadmin"
 )
 
@@ -139,37 +137,9 @@ func runServeWithContext(ctx context.Context, args []string, stderr io.Writer) i
 		cfg.AuthMaxFailures,
 		time.Duration(cfg.AuthBanSec)*time.Second,
 	)
-	rtr := router.New(router.Options{BlockTorrent: cfg.BlockTorrent})
-
-	var (
-		udpgwPort    uint16
-		udpgwHandler sshserver.UDPGWHandler
-	)
-	if cfg.UDPGWEnabled {
-		udpgwPort = uint16(cfg.UDPGWPort)
-		udpgwHandler = udpgw.New(udpgw.Options{
-			MaxConnsPerClient: cfg.UDPGWMaxConnsPerClient,
-			IdleTimeout:       time.Duration(cfg.UDPGWIdleTimeoutSec) * time.Second,
-			DNSTimeout:        time.Duration(cfg.UDPGWDNSTimeoutSec) * time.Second,
-			ValidateTarget:    rtr.ValidateUDPTarget,
-			Logger:            logger,
-		})
-		logger.Info("embedded udpgw enabled", "port", udpgwPort, "max_conns", cfg.UDPGWMaxConnsPerClient)
-	}
-
-	sshSrv, err := sshserver.New(sshserver.Options{
-		HostKeyDir:      cfg.HostKeyDir,
-		Authenticator:   auth,
-		AuthRateLimiter: rateLimiter,
-		Accounting:      acctMgr,
-		Router:          rtr,
-		BlockTorrent:    cfg.BlockTorrent,
-		UDPGWPort:       udpgwPort,
-		UDPGWHandler:    udpgwHandler,
-		LegacySSHCompat: cfg.LegacySSHCompat,
-		Logger:          logger,
-		OnIPBanned:      buildIPBannedHook(st, notifier),
-	})
+	rtr := buildRouter(cfg)
+	udpgwPort, udpgwHandler := buildUDPGWHandler(cfg, rtr, logger)
+	sshSrv, err := buildSSHServer(cfg, auth, rateLimiter, acctMgr, rtr, udpgwPort, udpgwHandler, st, notifier, logger)
 	if err != nil {
 		logger.Error("failed to initialize ssh server", "err", err)
 		return exitFailed
@@ -249,7 +219,7 @@ func runServeWithContext(ctx context.Context, args []string, stderr io.Writer) i
 		WebAdminBasePath:   webAdminBasePath,
 		Logger:             logger,
 		Handler: func(connCtx context.Context, conn net.Conn, meta ingress.ConnMeta) {
-			sshSrv.HandleConnWithInbound(connCtx, conn, meta.ClientIP, meta.InboundID)
+			sshSrv.HandleConnWithInboundAndEgress(connCtx, conn, meta.ClientIP, meta.InboundID, meta.InboundEgress)
 		},
 	})
 	if err != nil {

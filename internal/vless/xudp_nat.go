@@ -21,6 +21,7 @@ const (
 type xudpUserPool struct {
 	srv           *Server
 	username      string
+	egress        string
 	activeStreams int // guarded strictly by xudpRegistry.usersMu
 	reaperCtx     context.Context
 	reaperCancel  context.CancelFunc
@@ -33,11 +34,12 @@ type xudpUserPool struct {
 	wg       sync.WaitGroup
 }
 
-func newXUDPUserPool(srv *Server, username string) *xudpUserPool {
+func newXUDPUserPool(srv *Server, username, egress string) *xudpUserPool {
 	ctx, cancel := context.WithCancel(context.Background())
 	p := &xudpUserPool{
 		srv:          srv,
 		username:     username,
+		egress:       egress,
 		reaperCtx:    ctx,
 		reaperCancel: cancel,
 		entries:      make(map[[8]byte]*xudpNATEntry),
@@ -57,7 +59,7 @@ func (p *xudpUserPool) newBoundEntry(sess *accounting.Session, hasGlobalID bool,
 	if err != nil {
 		return nil, err
 	}
-	udpConn, err := net.ListenUDP("udp4", &net.UDPAddr{Port: 0})
+	udpConn, err := p.srv.router.ListenUDP(p.reaperCtx, p.egress)
 	if err != nil {
 		releaseAcct()
 		releaseGlobal()

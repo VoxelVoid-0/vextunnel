@@ -42,6 +42,7 @@ const (
 	defaultMaxConnsPerIP      = 512
 	maxConcurrentConnsLimit   = 1000000
 	maxConnsPerIPLimit        = 65535
+	maxExtraBlockedPorts      = 256
 )
 
 var (
@@ -85,6 +86,7 @@ type Config struct {
 	AuthMaxFailures        int               `json:"auth_max_failures"`
 	AuthBanSec             int               `json:"auth_ban_sec"`
 	BlockTorrent           bool              `json:"block_torrent"`
+	ExtraBlockedPorts      []int             `json:"extra_blocked_ports,omitempty"`
 	UDPGWEnabled           bool              `json:"udpgw_enabled"`
 	UDPGWPort              int               `json:"udpgw_port"`
 	UDPGWMaxConnsPerClient int               `json:"udpgw_max_conns_per_client"`
@@ -188,6 +190,9 @@ func (c Config) Validate() error {
 	if err := c.validatePhase3(); err != nil {
 		return err
 	}
+	if err := c.validateExtraBlockedPorts(); err != nil {
+		return err
+	}
 	if err := c.validateIngressLimits(); err != nil {
 		return err
 	}
@@ -212,6 +217,18 @@ func (c Config) validateIngressLimits() error {
 	}
 	if c.MaxConnsPerIP < 1 || c.MaxConnsPerIP > maxConnsPerIPLimit {
 		return fmt.Errorf("%w: max_conns_per_ip %d must be between 1 and %d", ErrInvalidConfig, c.MaxConnsPerIP, maxConnsPerIPLimit)
+	}
+	return nil
+}
+
+func (c Config) validateExtraBlockedPorts() error {
+	if len(c.ExtraBlockedPorts) > maxExtraBlockedPorts {
+		return fmt.Errorf("%w: extra_blocked_ports count %d exceeds maximum %d", ErrInvalidConfig, len(c.ExtraBlockedPorts), maxExtraBlockedPorts)
+	}
+	for i, port := range c.ExtraBlockedPorts {
+		if port < 1 || port > 65535 {
+			return fmt.Errorf("%w: extra_blocked_ports[%d] port %d must be between 1 and 65535", ErrInvalidConfig, i, port)
+		}
 	}
 	return nil
 }

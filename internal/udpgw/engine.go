@@ -5,10 +5,12 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net"
 	"net/netip"
 	"sync"
 	"time"
 
+	"github.com/VoxelVoid-0/vextunnel/internal/router"
 	"github.com/VoxelVoid-0/vextunnel/internal/security"
 )
 
@@ -18,6 +20,7 @@ const (
 	defaultDNSTimeout        = 15 * time.Second
 	defaultReaperInterval    = 5 * time.Second
 	minReaperInterval        = 25 * time.Millisecond
+	torrentWarnThrottle      = 10 * time.Second
 	udpReadPoolBufSize       = ipv4WireHeaderSize + MaxPayloadIPv4 + 1
 )
 
@@ -27,7 +30,9 @@ type Options struct {
 	IdleTimeout       time.Duration
 	DNSTimeout        time.Duration
 	ReaperInterval    time.Duration
+	ListenUDP         func(ctx context.Context, egress string) (router.UDPConn, error)
 	ValidateTarget    func(ip netip.Addr, port uint16) error
+	ValidatePayload   func(payload []byte) error
 	Logger            *slog.Logger
 }
 
@@ -37,7 +42,9 @@ type Engine struct {
 	idleTimeout       time.Duration
 	dnsTimeout        time.Duration
 	reaperInterval    time.Duration
+	listenUDP         func(ctx context.Context, egress string) (router.UDPConn, error)
 	validateTarget    func(ip netip.Addr, port uint16) error
+	validatePayload   func(payload []byte) error
 	logger            *slog.Logger
 	bufPool           sync.Pool
 }
@@ -61,6 +68,10 @@ func New(opts Options) *Engine {
 		shortest := min(idleTimeout, dnsTimeout)
 		reaperInterval = min(defaultReaperInterval, max(minReaperInterval, shortest/2))
 	}
+	listenUDP := opts.ListenUDP
+	if listenUDP == nil {
+		listenUDP = defaultListenUDP
+	}
 	validate := opts.ValidateTarget
 	if validate == nil {
 		validate = security.ValidateUDPTarget
@@ -75,7 +86,9 @@ func New(opts Options) *Engine {
 		idleTimeout:       idleTimeout,
 		dnsTimeout:        dnsTimeout,
 		reaperInterval:    reaperInterval,
+		listenUDP:         listenUDP,
 		validateTarget:    validate,
+		validatePayload:   opts.ValidatePayload,
 		logger:            logger,
 		bufPool: sync.Pool{
 			New: func() any {
@@ -86,12 +99,32 @@ func New(opts Options) *Engine {
 	}
 }
 
-// ServeChannel processes BadVPN UDPGW frames on ch until ch closes, encounters
-// a framing/I/O error, or ctx is cancelled.
+func defaultListenUDP(ctx context.Context, _ string) (router.UDPConn, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
+	conn, err := net.ListenUDP("udp4", &net.UDPAddr{Port: 0})
+	if err != nil {
+		return nil, err
+	}
+	return conn, nil
+}
+
+// ServeChannel processes BadVPN UDPGW frames on ch over the default "direct"
+// egress until ch closes, encounters a framing/I/O error, or ctx is cancelled.
 func (e *Engine) ServeChannel(ctx context.Context, ch io.ReadWriteCloser) error {
+	return e.ServeChannelWithEgress(ctx, ch, router.EgressDirect)
+}
+
+// ServeChannelWithEgress processes BadVPN UDPGW frames on ch using the selected
+// outbound egress backend until ch closes, encounters an error, or ctx cancels.
+func (e *Engine) ServeChannelWithEgress(ctx context.Context, ch io.ReadWriteCloser, egress string) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	egress = router.NormalizeEgress(egress)
 	sessCtx, sessCancel := context.WithCancel(ctx)
 	defer sessCancel()
 
@@ -103,6 +136,7 @@ func (e *Engine) ServeChannel(ctx context.Context, ch io.ReadWriteCloser) error 
 	s := &session{
 		engine: e,
 		ch:     ch,
+		egress: egress,
 		cancel: sessCancel,
 		conns:  make(map[uint16]*natEntry),
 	}
@@ -128,7 +162,18 @@ func (e *Engine) ServeChannel(ctx context.Context, ch io.ReadWriteCloser) error 
 			continue
 		}
 		if err := e.validateTarget(frame.Addr, frame.Port); err != nil {
+			if errors.Is(err, security.ErrBlockedTorrent) {
+				s.warnTorrentBlocked(frame.Addr, frame.Port, "port")
+			}
 			continue
+		}
+		if e.validatePayload != nil {
+			if err := e.validatePayload(frame.Payload); err != nil {
+				if errors.Is(err, security.ErrBlockedTorrent) {
+					s.warnTorrentBlocked(frame.Addr, frame.Port, "payload")
+				}
+				continue
+			}
 		}
 
 		isDNS := (frame.Flags&FlagDNS != 0) || frame.Port == 53

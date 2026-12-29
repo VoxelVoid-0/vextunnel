@@ -4,14 +4,17 @@ import (
 	"context"
 	"io"
 	"net"
+	"net/netip"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/VoxelVoid-0/vextunnel/internal/router"
 )
 
 type natEntry struct {
 	conID      uint16
-	conn       *net.UDPConn
+	conn       router.UDPConn
 	isDNS      bool
 	lastActive atomic.Int64
 	closed     atomic.Bool
@@ -28,14 +31,31 @@ func (e *natEntry) close() {
 }
 
 type session struct {
-	engine  *Engine
-	ch      io.ReadWriteCloser
-	cancel  context.CancelFunc
-	mu      sync.Mutex
-	writeMu sync.Mutex
-	conns   map[uint16]*natEntry
-	closed  bool
-	wg      sync.WaitGroup
+	engine              *Engine
+	ch                  io.ReadWriteCloser
+	egress              string
+	cancel              context.CancelFunc
+	lastTorrentWarnNano int64
+	mu                  sync.Mutex
+	writeMu             sync.Mutex
+	conns               map[uint16]*natEntry
+	closed              bool
+	wg                  sync.WaitGroup
+}
+
+func (s *session) warnTorrentBlocked(addr netip.Addr, port uint16, reason string) {
+	now := time.Now().UnixNano()
+	if s.lastTorrentWarnNano != 0 && now >= s.lastTorrentWarnNano && now-s.lastTorrentWarnNano < int64(torrentWarnThrottle) {
+		return
+	}
+	s.lastTorrentWarnNano = now
+	s.engine.logger.Warn("blocked p2p/bittorrent udp datagram on udpgw",
+		"event", "torrent_blocked",
+		"proto", "udpgw",
+		"egress", s.egress,
+		"reason", reason,
+		"target", netip.AddrPortFrom(addr.Unmap(), port).String(),
+	)
 }
 
 func (s *session) getOrCreateConn(ctx context.Context, conID uint16, rebind, isDNS bool) (*natEntry, error) {
@@ -59,7 +79,7 @@ func (s *session) getOrCreateConn(ctx context.Context, conID uint16, rebind, isD
 	s.mu.Unlock()
 
 	// Unconnected ListenUDP("udp4") enables Full-Cone NAT replies from any IP:port.
-	udpConn, err := net.ListenUDP("udp4", &net.UDPAddr{Port: 0})
+	udpConn, err := s.engine.listenUDP(ctx, s.egress)
 	if err != nil {
 		return nil, err
 	}

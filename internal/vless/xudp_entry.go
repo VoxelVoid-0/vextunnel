@@ -2,11 +2,11 @@ package vless
 
 import (
 	"errors"
-	"net"
 	"net/netip"
 	"sync"
 	"sync/atomic"
 
+	"github.com/VoxelVoid-0/vextunnel/internal/router"
 	"github.com/VoxelVoid-0/vextunnel/internal/security"
 )
 
@@ -21,7 +21,7 @@ type muxRoute struct {
 type xudpNATEntry struct {
 	hasGlobalID   bool
 	globalID      [8]byte
-	conn          *net.UDPConn
+	conn          router.UDPConn
 	isDNS         atomic.Bool
 	lastActive    atomic.Int64
 	lastSeq       atomic.Uint64
@@ -136,39 +136,47 @@ func (s *Server) isBlockedPeerIP(ip netip.Addr) bool {
 	return !ip.IsValid() || !ip.Is4() || errors.Is(s.validateUDPTarget(ip, 53), security.ErrBlockedAddress)
 }
 
-// xudpRegistry partitions Full-Cone NAT pools strictly by authenticated username.
+type xudpPoolKey struct {
+	username string
+	egress   string
+}
+
+// xudpRegistry partitions Full-Cone NAT pools strictly by (username, egress)
+// so GlobalID sockets never cross-contaminate across distinct egress backends.
 type xudpRegistry struct {
 	srv     *Server
 	usersMu sync.Mutex
-	byUser  map[string]*xudpUserPool
+	byUser  map[xudpPoolKey]*xudpUserPool
 }
 
 func newXUDPRegistry(srv *Server) *xudpRegistry {
-	return &xudpRegistry{srv: srv, byUser: make(map[string]*xudpUserPool)}
+	return &xudpRegistry{srv: srv, byUser: make(map[xudpPoolKey]*xudpUserPool)}
 }
 
-func (r *xudpRegistry) acquireUserPool(username string) *xudpUserPool {
+func (r *xudpRegistry) acquireUserPool(username, egress string) *xudpUserPool {
+	key := xudpPoolKey{username: username, egress: router.NormalizeEgress(egress)}
 	r.usersMu.Lock()
-	pool, ok := r.byUser[username]
+	pool, ok := r.byUser[key]
 	if !ok {
-		pool = newXUDPUserPool(r.srv, username)
-		r.byUser[username] = pool
+		pool = newXUDPUserPool(r.srv, key.username, key.egress)
+		r.byUser[key] = pool
 	}
 	pool.activeStreams++
 	r.usersMu.Unlock()
 	return pool
 }
 
-func (r *xudpRegistry) releaseUserPool(username string, pool *xudpUserPool) {
+func (r *xudpRegistry) releaseUserPool(username, egress string, pool *xudpUserPool) {
 	if pool == nil {
 		return
 	}
+	key := xudpPoolKey{username: username, egress: router.NormalizeEgress(egress)}
 	var teardown bool
 	r.usersMu.Lock()
 	pool.activeStreams--
 	if pool.activeStreams <= 0 {
-		if cur, ok := r.byUser[username]; ok && cur == pool {
-			delete(r.byUser, username)
+		if cur, ok := r.byUser[key]; ok && cur == pool {
+			delete(r.byUser, key)
 		}
 		teardown = true
 	}

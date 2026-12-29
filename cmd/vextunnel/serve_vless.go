@@ -82,7 +82,7 @@ func buildVLESSHandler(
 	)
 
 	return func(connCtx context.Context, conn net.Conn, meta ingress.ConnMeta, proto string) {
-		vlessSrv.HandleStreamWithInbound(connCtx, conn, meta.ClientIP, accounting.SessionProto(proto), meta.InboundID)
+		vlessSrv.HandleStreamWithInboundAndEgress(connCtx, conn, meta.ClientIP, accounting.SessionProto(proto), meta.InboundID, meta.InboundEgress)
 	}, nil
 }
 

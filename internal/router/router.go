@@ -29,18 +29,21 @@ type Dialer interface {
 // Options configures an outbound Router.
 type Options struct {
 	Dialer              Dialer
+	Outbounds           map[string]Outbound
 	DialTimeout         time.Duration
 	IdleTimeout         time.Duration
 	WriteTimeout        time.Duration
 	UplinkOnlyTimeout   time.Duration
 	DownlinkOnlyTimeout time.Duration
 	BlockTorrent        bool
+	ExtraBlockedPorts   []int
 }
 
 // Router coordinates outbound dialing, anti-abuse/BitTorrent policy checks, and
 // half-closed TCP stream relaying between sshserver/vless and security.
 type Router struct {
-	dialer              Dialer
+	outboundsMu         sync.RWMutex
+	outbounds           map[string]Outbound
 	policy              Policy
 	dialTimeout         time.Duration
 	idleTimeout         time.Duration
@@ -72,13 +75,25 @@ func New(opts Options) *Router {
 	if downlinkOnlyTimeout <= 0 {
 		downlinkOnlyTimeout = defaultDownlinkOnlyTimeout
 	}
-	dialer := opts.Dialer
-	if dialer == nil {
-		dialer = security.NewSafeDialer(dialTimeout)
+
+	outbounds := make(map[string]Outbound, len(opts.Outbounds)+1)
+	for rawName, ob := range opts.Outbounds {
+		if ob == nil {
+			continue
+		}
+		outbounds[NormalizeEgress(rawName)] = ob
 	}
+	if outbounds[EgressDirect] == nil {
+		dialer := opts.Dialer
+		if dialer == nil {
+			dialer = security.NewSafeDialer(dialTimeout)
+		}
+		outbounds[EgressDirect] = NewDirectOutbound(dialer)
+	}
+
 	return &Router{
-		dialer:              dialer,
-		policy:              Policy{BlockTorrent: opts.BlockTorrent},
+		outbounds:           outbounds,
+		policy:              NewPolicy(opts.BlockTorrent, opts.ExtraBlockedPorts),
 		dialTimeout:         dialTimeout,
 		idleTimeout:         idleTimeout,
 		writeTimeout:        writeTimeout,
@@ -93,12 +108,33 @@ func New(opts Options) *Router {
 	}
 }
 
-// DialContext enforces outbound TCP port/P2P policies and dials target via
-// the underlying IPv4 SSRF-guarded Dialer.
-func (r *Router) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
-	if network != "tcp4" && network != "tcp" {
-		return nil, fmt.Errorf("%w: unsupported network %q", security.ErrInvalidTarget, network)
+// RegisterOutbound registers or replaces an Outbound backend for egress.
+// Passing a nil Outbound removes the registration for that egress key.
+func (r *Router) RegisterOutbound(egress string, ob Outbound) {
+	key := NormalizeEgress(egress)
+	r.outboundsMu.Lock()
+	defer r.outboundsMu.Unlock()
+	if ob == nil {
+		delete(r.outbounds, key)
+		return
 	}
+	r.outbounds[key] = ob
+}
+
+func (r *Router) lookupOutbound(egress string) (Outbound, error) {
+	key := NormalizeEgress(egress)
+	r.outboundsMu.RLock()
+	ob := r.outbounds[key]
+	r.outboundsMu.RUnlock()
+	if ob == nil {
+		return nil, fmt.Errorf("%w: %q", ErrUnsupportedEgress, key)
+	}
+	return ob, nil
+}
+
+// DialTCP enforces outbound TCP port/P2P policies and dials address over the
+// selected egress backend.
+func (r *Router) DialTCP(ctx context.Context, egress, address string) (net.Conn, error) {
 	_, portStr, err := net.SplitHostPort(address)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", security.ErrInvalidTarget, err)
@@ -110,13 +146,42 @@ func (r *Router) DialContext(ctx context.Context, network, address string) (net.
 	if err := r.policy.CheckTCPPort(uint16(portNum)); err != nil {
 		return nil, err
 	}
-	return r.dialer.DialContext(ctx, "tcp4", address)
+	ob, err := r.lookupOutbound(egress)
+	if err != nil {
+		return nil, err
+	}
+	return ob.DialTCP(ctx, address)
 }
 
-// ValidateUDPTarget validates outbound UDPGW destinations against SSRF,
-// amplification, and optional BitTorrent port policies without heap allocations.
+// DialContext enforces outbound TCP port/P2P policies and dials target via
+// the default "direct" IPv4 SSRF-guarded Outbound.
+func (r *Router) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
+	if network != "tcp4" && network != "tcp" {
+		return nil, fmt.Errorf("%w: unsupported network %q", security.ErrInvalidTarget, network)
+	}
+	return r.DialTCP(ctx, EgressDirect, address)
+}
+
+// ListenUDP opens an unconnected IPv4 UDP socket on the selected egress backend.
+func (r *Router) ListenUDP(ctx context.Context, egress string) (UDPConn, error) {
+	ob, err := r.lookupOutbound(egress)
+	if err != nil {
+		return nil, err
+	}
+	return ob.ListenUDP(ctx)
+}
+
+// ValidateUDPTarget validates outbound UDP destinations against SSRF,
+// amplification, optional BitTorrent port, and extra blocked port policies
+// without heap allocations.
 func (r *Router) ValidateUDPTarget(ip netip.Addr, port uint16) error {
 	return r.policy.CheckUDPTarget(ip, port)
+}
+
+// ValidateUDPPayload validates an outbound UDP datagram payload against
+// deterministic BitTorrent UDP control signatures without heap allocations.
+func (r *Router) ValidateUDPPayload(payload []byte) error {
+	return r.policy.CheckUDPPayload(payload)
 }
 
 // BlockTorrent reports whether BitTorrent port and handshake blocking is active.

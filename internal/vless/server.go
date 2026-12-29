@@ -185,7 +185,7 @@ func New(opts Options) (*Server, error) {
 // HandleStream parses the VLESS v0 header, authenticates the user UUID, enforces
 // quota/device/protocol policies, and relays TCP or UDP traffic until closed.
 func (s *Server) HandleStream(ctx context.Context, conn net.Conn, clientIP netip.Addr, proto accounting.SessionProto) {
-	s.HandleStreamWithInbound(ctx, conn, clientIP, proto, "")
+	s.HandleStreamWithInboundAndEgress(ctx, conn, clientIP, proto, "", router.EgressDirect)
 }
 
 // HandleStreamWithInbound parses the VLESS v0 header, authenticates the user
@@ -197,6 +197,19 @@ func (s *Server) HandleStreamWithInbound(
 	proto accounting.SessionProto,
 	inboundID string,
 ) {
+	s.HandleStreamWithInboundAndEgress(ctx, conn, clientIP, proto, inboundID, router.EgressDirect)
+}
+
+// HandleStreamWithInboundAndEgress parses the VLESS v0 header, authenticates
+// the user UUID, enforces protocol/inbound policies, and relays over egress.
+func (s *Server) HandleStreamWithInboundAndEgress(
+	ctx context.Context,
+	conn net.Conn,
+	clientIP netip.Addr,
+	proto accounting.SessionProto,
+	inboundID string,
+	egress string,
+) {
 	if conn == nil {
 		return
 	}
@@ -205,6 +218,7 @@ func (s *Server) HandleStreamWithInbound(
 		proto = accounting.ProtoVLESSTCP
 	}
 	inboundID = strings.ToLower(strings.TrimSpace(inboundID))
+	egress = router.NormalizeEgress(egress)
 
 	streamCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -289,23 +303,25 @@ func (s *Server) HandleStreamWithInbound(
 
 	switch req.Command {
 	case CmdTCP:
-		s.handleTCP(streamCtx, countedConn, req, user.Username, clientIP, inboundID)
+		s.handleTCP(streamCtx, countedConn, req, user.Username, clientIP, inboundID, egress)
 	case CmdUDP:
-		if err := s.handleUDP(streamCtx, countedConn, sess, req, user.Username, clientIP); err != nil {
+		if err := s.handleUDP(streamCtx, countedConn, sess, req, user.Username, clientIP, inboundID, egress); err != nil {
 			s.logger.Debug("vless udp stream ended",
 				"username", user.Username,
 				"ip", clientIP.String(),
 				"inbound", inboundID,
+				"egress", egress,
 				"target", net.JoinHostPort(req.Host, strconv.Itoa(int(req.Port))),
 				"err", err,
 			)
 		}
 	case CmdMux:
-		if err := s.handleMux(streamCtx, countedConn, sess, user.Username, clientIP); err != nil {
+		if err := s.handleMux(streamCtx, countedConn, sess, user.Username, clientIP, inboundID, egress); err != nil {
 			s.logger.Debug("vless xudp mux stream ended",
 				"username", user.Username,
 				"ip", clientIP.String(),
 				"inbound", inboundID,
+				"egress", egress,
 				"err", err,
 			)
 		}

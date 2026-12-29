@@ -3,7 +3,6 @@ package vless
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"net"
 	"net/netip"
@@ -12,7 +11,7 @@ import (
 	"time"
 
 	"github.com/VoxelVoid-0/vextunnel/internal/accounting"
-	"github.com/VoxelVoid-0/vextunnel/internal/security"
+	"github.com/VoxelVoid-0/vextunnel/internal/router"
 )
 
 const maxMuxSessionsPerStream = 128
@@ -33,6 +32,8 @@ type muxStream struct {
 	sess            *accounting.Session
 	username        string
 	clientIP        netip.Addr
+	inboundID       string
+	egress          string
 	clientConn      net.Conn
 	lazyConn        *lazyResponseConn
 	ctx             context.Context
@@ -40,10 +41,11 @@ type muxStream struct {
 	idleTimeout     time.Duration
 	refreshInterval time.Duration
 
-	lastDeadlineNano atomic.Int64
-	writeMu          sync.Mutex
-	subSeq           uint64
-	subs             map[uint16]*muxSubSession
+	lastDeadlineNano    atomic.Int64
+	lastTorrentWarnNano int64
+	writeMu             sync.Mutex
+	subSeq              uint64
+	subs                map[uint16]*muxSubSession
 }
 
 func (s *Server) handleMux(
@@ -52,15 +54,18 @@ func (s *Server) handleMux(
 	sess *accounting.Session,
 	username string,
 	clientIP netip.Addr,
+	inboundID string,
+	egress string,
 ) error {
+	egress = router.NormalizeEgress(egress)
 	muxCtx, muxCancel := context.WithCancel(ctx)
 	defer muxCancel()
 
 	stopClose := context.AfterFunc(muxCtx, func() { _ = clientConn.Close() })
 	defer stopClose()
 
-	pool := s.xudpReg.acquireUserPool(username)
-	defer s.xudpReg.releaseUserPool(username, pool)
+	pool := s.xudpReg.acquireUserPool(username, egress)
+	defer s.xudpReg.releaseUserPool(username, egress, pool)
 
 	wallNow := time.Now()
 	idleTimeout := s.udpIdleTimeout
@@ -68,6 +73,7 @@ func (s *Server) handleMux(
 
 	ms := &muxStream{
 		srv: s, pool: pool, sess: sess, username: username, clientIP: clientIP,
+		inboundID: inboundID, egress: egress,
 		clientConn: clientConn, lazyConn: newLazyResponseConn(clientConn),
 		ctx: muxCtx, cancel: muxCancel, idleTimeout: idleTimeout,
 		refreshInterval: min(udpDeadlineRefreshInterval, idleTimeout/4),
@@ -146,7 +152,7 @@ func (ms *muxStream) handleNew(frame MuxFrame, nowNano int64) error {
 		return ms.sendEnd(frame.SessionID, MuxOptError)
 	}
 
-	dstAddrPort, err := ms.resolveAndValidateTarget(frame.Target)
+	dstAddrPort, err := ms.resolveAndValidateTarget(frame.Target, nowNano)
 	if err != nil {
 		if ms.ctx.Err() != nil {
 			return ms.ctx.Err()
@@ -197,7 +203,7 @@ func (ms *muxStream) handleKeep(frame MuxFrame, nowNano int64) error {
 		target = frame.Target
 	}
 
-	dstAddrPort, err := ms.resolveAndValidateTarget(target)
+	dstAddrPort, err := ms.resolveAndValidateTarget(target, nowNano)
 	if err != nil {
 		if ms.ctx.Err() != nil {
 			return ms.ctx.Err()
@@ -252,97 +258,4 @@ func (ms *muxStream) bindEntry(hasGlobalID bool, gid [8]byte, isDNS bool) (*xudp
 		return ms.pool.getOrCreateGlobal(ms.sess, gid, isDNS)
 	}
 	return ms.pool.createIsolated(ms.sess, isDNS)
-}
-
-func (ms *muxStream) sendDatagram(sub *muxSubSession, dst netip.AddrPort, payload []byte, nowNano int64) error {
-	for attempt := 0; attempt < 2; attempt++ {
-		if attempt > 0 {
-			if err := ms.ensureSubEntry(sub, dst, nowNano); err != nil {
-				if ms.ctx.Err() != nil {
-					return ms.ctx.Err()
-				}
-				ms.closeSubSession(sub.sessionID)
-				return ms.sendEnd(sub.sessionID, MuxOptError)
-			}
-			ms.touchSubRoute(sub, dst, nowNano)
-		}
-		_, err := sub.entry.conn.WriteToUDPAddrPort(payload, dst)
-		if err == nil || isTransientUDPErr(err) {
-			return nil
-		}
-		if ms.ctx.Err() != nil {
-			return ms.ctx.Err()
-		}
-		if errors.Is(err, net.ErrClosed) && attempt == 0 {
-			sub.entry = nil
-			continue
-		}
-		return nil
-	}
-	return nil
-}
-
-func (ms *muxStream) resolveAndValidateTarget(target MuxTarget) (netip.AddrPort, error) {
-	if target.Port == 0 {
-		return netip.AddrPort{}, ErrInvalidAddress
-	}
-	var ip netip.Addr
-	switch target.AddrType {
-	case AtypIPv4, AtypIPv6:
-		ip = target.IP.Unmap()
-	case AtypDomain:
-		if lit, err := netip.ParseAddr(target.Host); err == nil {
-			ip = lit.Unmap()
-		} else if ip, err = ms.srv.dnsCache.LookupIPv4(ms.ctx, target.Host); err != nil {
-			return netip.AddrPort{}, err
-		}
-	default:
-		return netip.AddrPort{}, ErrInvalidAddress
-	}
-	if !ip.IsValid() || !ip.Is4() {
-		return netip.AddrPort{}, fmt.Errorf("%w: non-ipv4 udp destination", security.ErrBlockedAddress)
-	}
-	if err := ms.srv.validateUDPTarget(ip, target.Port); err != nil {
-		return netip.AddrPort{}, err
-	}
-	return netip.AddrPortFrom(ip, target.Port), nil
-}
-
-func (ms *muxStream) evictOldestSubSession() {
-	var victimID uint16
-	var victimLast int64
-	var victimSeq uint64
-	found := false
-	for sid, sub := range ms.subs {
-		if !found || sub.lastActive < victimLast || (sub.lastActive == victimLast && sub.lastSeq < victimSeq) {
-			found, victimID, victimLast, victimSeq = true, sid, sub.lastActive, sub.lastSeq
-		}
-	}
-	if found {
-		ms.closeSubSession(victimID)
-	}
-}
-
-func (ms *muxStream) closeSubSession(sessionID uint16) {
-	if sub, ok := ms.subs[sessionID]; ok {
-		delete(ms.subs, sessionID)
-		ms.detachSub(sub)
-	}
-}
-
-func (ms *muxStream) cleanup() {
-	for sid, sub := range ms.subs {
-		delete(ms.subs, sid)
-		ms.detachSub(sub)
-	}
-}
-
-func (ms *muxStream) detachSub(sub *muxSubSession) {
-	if sub.entry == nil {
-		return
-	}
-	sub.entry.detach(ms, sub.sessionID)
-	if !sub.hasGlobalID {
-		sub.entry.close()
-	}
 }

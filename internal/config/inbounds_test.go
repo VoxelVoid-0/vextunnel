@@ -435,13 +435,13 @@ func TestPerInboundFieldsAndEgressValidation(t *testing.T) {
 		}
 	}
 
-	// Egress "warp" reserved for v2.10.0+; unknown rejected.
+	// Egress "warp" reserved for v2.12.0+; unknown rejected.
 	cWarp := cfg
 	cWarp.Listeners = []ListenerConfig{ln}
-	cWarp.Listeners[0].Egress = "warp"
+	cWarp.Listeners[0].Egress = EgressWARP
 	err := cWarp.Validate()
-	if !errors.Is(err, ErrInvalidConfig) || !strings.Contains(err.Error(), "v2.10.0+") {
-		t.Fatalf("egress=warp error = %v, want ErrInvalidConfig with v2.10.0+ message", err)
+	if !errors.Is(err, ErrInvalidConfig) || !strings.Contains(err.Error(), "v2.12.0+") {
+		t.Fatalf("egress=warp error = %v, want ErrInvalidConfig with v2.12.0+ message", err)
 	}
 
 	cBadEgress := cfg
