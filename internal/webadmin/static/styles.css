@@ -2452,6 +2452,36 @@ html[data-sidebar="expanded"] .operator-status-dot {
   white-space: nowrap;
 }
 
+.speed-stack {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  white-space: nowrap;
+}
+
+.cap-pill {
+  color: var(--status-violet);
+  background: var(--status-violet-soft);
+  border-color: var(--status-violet-border);
+  white-space: nowrap;
+}
+
+.cycle-pill {
+  color: var(--accent-cyan-bright);
+  background: var(--accent-cyan-soft);
+  border-color: var(--accent-cyan-border);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.users-table .cap-pill,
+.users-table .cycle-pill {
+  padding: 1px 6px;
+  font-size: 0.67rem;
+  line-height: 1.35;
+}
+
 .users-pager-bar {
   padding: 8px 14px;
   font-size: 0.76rem;

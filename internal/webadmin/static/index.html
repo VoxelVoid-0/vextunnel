@@ -1397,6 +1397,29 @@
         </div>
       </div>
 
+      <div class="two-col">
+        <div class="form-row">
+          <label class="form-label" for="cu-speed-mbps">Speed cap (Mbps, 0 = Unlimited)</label>
+          <input class="input mono-num" id="cu-speed-mbps" type="number" min="0" max="10000" step="1" value="0">
+          <div class="quick-picks">
+            <button type="button" class="pick-chip is-active" data-cu-speed="0">Unlimited</button>
+            <button type="button" class="pick-chip" data-cu-speed="10">10</button>
+            <button type="button" class="pick-chip" data-cu-speed="25">25</button>
+            <button type="button" class="pick-chip" data-cu-speed="50">50</button>
+            <button type="button" class="pick-chip" data-cu-speed="100">100</button>
+          </div>
+        </div>
+        <div class="form-row">
+          <label class="form-label" for="cu-reset-cycle">Quota auto-reset cycle</label>
+          <select class="input" id="cu-reset-cycle">
+            <option value="none">None (one-time quota)</option>
+            <option value="weekly">Weekly (7 days)</option>
+            <option value="monthly">Monthly (30 days)</option>
+          </select>
+          <div class="field-hint">Resets traffic automatically; expiry date stays unchanged.</div>
+        </div>
+      </div>
+
       <div class="form-row">
         <label class="form-label" for="cu-note">Note (optional)</label>
         <input class="input" id="cu-note" type="text" maxlength="200" placeholder="Order reference or contact handle">
@@ -1478,6 +1501,30 @@
           <label class="check-item"><input type="checkbox" id="eu-first-use"> <span>Start on first use</span></label>
           <label class="check-item"><input type="checkbox" id="eu-clear-expiry"> <span>Clear fixed expiry</span></label>
           <label class="check-item"><input type="checkbox" id="eu-locked"> <span>Lock account</span></label>
+        </div>
+      </div>
+
+      <div class="two-col">
+        <div class="form-row">
+          <label class="form-label" for="eu-speed-mbps">Speed cap (Mbps, 0 = Unlimited)</label>
+          <input class="input mono-num" id="eu-speed-mbps" type="number" min="0" max="10000" step="1" value="0">
+          <div class="quick-picks">
+            <button type="button" class="pick-chip is-active" data-eu-speed="0">Unlimited</button>
+            <button type="button" class="pick-chip" data-eu-speed="10">10</button>
+            <button type="button" class="pick-chip" data-eu-speed="25">25</button>
+            <button type="button" class="pick-chip" data-eu-speed="50">50</button>
+            <button type="button" class="pick-chip" data-eu-speed="100">100</button>
+          </div>
+          <div class="field-hint">Applies live without disconnecting active sessions.</div>
+        </div>
+        <div class="form-row">
+          <label class="form-label" for="eu-reset-cycle">Quota auto-reset cycle</label>
+          <select class="input" id="eu-reset-cycle">
+            <option value="none">None (one-time quota)</option>
+            <option value="weekly">Weekly (7 days)</option>
+            <option value="monthly">Monthly (30 days)</option>
+          </select>
+          <div class="field-hint mono-num is-hidden" id="eu-next-reset-hint"></div>
         </div>
       </div>
 
@@ -1760,6 +1807,28 @@
                 <input type="checkbox" id="pl-first-use" checked>
                 <span>Start countdown on first connection</span>
               </label>
+            </div>
+          </div>
+
+          <div class="two-col">
+            <div class="form-row">
+              <label class="form-label" for="plan-speed-mbps">Speed cap (Mbps, 0 = Unlimited)</label>
+              <input class="input mono-num" id="plan-speed-mbps" type="number" min="0" max="10000" step="1" value="0">
+              <div class="quick-picks">
+                <button type="button" class="pick-chip is-active" data-plan-speed="0">Unlimited</button>
+                <button type="button" class="pick-chip" data-plan-speed="10">10</button>
+                <button type="button" class="pick-chip" data-plan-speed="25">25</button>
+                <button type="button" class="pick-chip" data-plan-speed="50">50</button>
+                <button type="button" class="pick-chip" data-plan-speed="100">100</button>
+              </div>
+            </div>
+            <div class="form-row">
+              <label class="form-label" for="plan-reset-cycle">Quota auto-reset cycle</label>
+              <select class="input" id="plan-reset-cycle">
+                <option value="none">None (one-time quota)</option>
+                <option value="weekly">Weekly (7 days)</option>
+                <option value="monthly">Monthly (30 days)</option>
+              </select>
             </div>
           </div>
 

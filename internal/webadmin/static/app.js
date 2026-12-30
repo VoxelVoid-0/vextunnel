@@ -7,6 +7,7 @@
   var PAGE_LIMIT = 25;
   var POLL_MS = 3000;
   var GiB = 1073741824;
+  var MAX_SPEED_MBPS = 10000;
   var SVG_NS = 'http://www.w3.org/2000/svg';
 
   var boot = { base_path: '/', csrf_token: '', username: 'admin' };
@@ -99,6 +100,7 @@
     modalLocked: false,
     portalConfig: { defaultTitle: 'VexTunnel', publicHost: '', portalBaseURL: '' },
     editPendingFirstUse: false,
+    editUserSnapshot: null,
     confirmFn: null,
     speedMode: 'tunnel',
     privacyMasked: false,
@@ -1573,6 +1575,50 @@
     return svg;
   }
 
+  function normalizeQuotaResetCycle(raw) {
+    var v = String(raw || '').trim().toLowerCase();
+    if (v === 'weekly' || v === 'monthly') return v;
+    return 'none';
+  }
+
+  function isValidQuotaResetCycle(raw) {
+    var v = String(raw || '').trim().toLowerCase();
+    return v === 'none' || v === 'weekly' || v === 'monthly';
+  }
+
+  function parseSpeedCapMbps(raw) {
+    var txt = String(raw === undefined || raw === null ? '' : raw).trim();
+    if (txt === '') return 0;
+    if (!/^\d+$/.test(txt)) return -1;
+    var n = parseInt(txt, 10);
+    if (isNaN(n) || n < 0 || n > MAX_SPEED_MBPS) return -1;
+    return n;
+  }
+
+  function formatQuotaResetCycleShort(cycle) {
+    if (cycle === 'weekly') return '↻ 7d';
+    if (cycle === 'monthly') return '↻ 30d';
+    return '';
+  }
+
+  function formatQuotaResetCycleLabel(cycle) {
+    if (cycle === 'weekly') return 'Weekly (7d)';
+    if (cycle === 'monthly') return 'Monthly (30d)';
+    return 'None';
+  }
+
+  function quotaResetTooltip(u) {
+    var cycle = normalizeQuotaResetCycle(u && u.quota_reset_cycle);
+    if (cycle === 'none') return '';
+    if (u && u.next_quota_reset_at) {
+      return 'Next reset: ' + formatShortTime(u.next_quota_reset_at);
+    }
+    if (u && u.start_after_first_use && !u.expires_at) {
+      return 'Starts on first connect';
+    }
+    return 'Auto-reset: ' + formatQuotaResetCycleLabel(cycle);
+  }
+
   function buildTrafficInlineCell(u) {
     var wrap = el('div', 'traffic-inline');
     var used = userEffectiveUsed(u);
@@ -1580,6 +1626,12 @@
     wrap.appendChild(el('span', 'traffic-used mono-num', formatBytes(used)));
     wrap.appendChild(buildTrafficProgressSVG(used, quota, 'traffic-bar-svg'));
     wrap.appendChild(el('span', 'traffic-cap mono-num', quota > 0 ? formatBytes(quota) : '∞'));
+    var cycle = normalizeQuotaResetCycle(u.quota_reset_cycle);
+    if (cycle !== 'none') {
+      var cycPill = el('span', 'pill pill-mono cycle-pill', formatQuotaResetCycleShort(cycle));
+      cycPill.setAttribute('title', quotaResetTooltip(u));
+      wrap.appendChild(cycPill);
+    }
     return wrap;
   }
 
@@ -1939,8 +1991,22 @@
       var tdSpeed = el('td');
       var upBps = Number(u.live_up_bps || 0);
       var dnBps = Number(u.live_down_bps || 0);
+      var capMbps = Math.max(0, parseInt(u.max_speed_mbps || 0, 10) || 0);
       if (upBps > 0 || dnBps > 0) {
-        tdSpeed.appendChild(el('span', 'pill pill-mono speed-pill', '↑ ' + formatBPS(upBps) + ' · ↓ ' + formatBPS(dnBps)));
+        if (capMbps > 0) {
+          var speedStack = el('div', 'speed-stack');
+          speedStack.appendChild(el('span', 'pill pill-mono speed-pill', '↑ ' + formatBPS(upBps) + ' · ↓ ' + formatBPS(dnBps)));
+          var activeCap = el('span', 'pill pill-mono cap-pill', capMbps + 'M cap');
+          activeCap.setAttribute('title', 'Speed cap: ' + capMbps + ' Mbps');
+          speedStack.appendChild(activeCap);
+          tdSpeed.appendChild(speedStack);
+        } else {
+          tdSpeed.appendChild(el('span', 'pill pill-mono speed-pill', '↑ ' + formatBPS(upBps) + ' · ↓ ' + formatBPS(dnBps)));
+        }
+      } else if (capMbps > 0) {
+        var idleCap = el('span', 'pill pill-mono cap-pill', capMbps + ' Mbps');
+        idleCap.setAttribute('title', 'Speed cap: ' + capMbps + ' Mbps');
+        tdSpeed.appendChild(idleCap);
       } else {
         tdSpeed.appendChild(el('span', 'cell-muted', '—'));
       }
@@ -2059,6 +2125,7 @@
     state.restoreTarget = null;
     state.confirmFn = null;
     state.infoUsername = null;
+    state.editUserSnapshot = null;
     state.confirmDeletePlanId = null;
   }
 
@@ -2120,10 +2187,13 @@
     byId('cu-max-devices').value = '2';
     byId('cu-expiry-days').value = '30';
     byId('cu-first-use').checked = true;
+    byId('cu-speed-mbps').value = '0';
+    byId('cu-reset-cycle').value = 'none';
     state.activeCreatePlanId = null;
     hideCreateSavePlanBox();
     syncCreateQuotaChips('50');
     syncCreateDaysChips('30');
+    syncCreateSpeedChips('0');
     applyCreatePreset('vless');
     applyInboundSelectionToForm('cu', []);
     renderCreatePlanChips();
@@ -2157,6 +2227,14 @@
     }
   }
 
+  function syncCreateSpeedChips(valStr) {
+    var sBtns = document.querySelectorAll('[data-cu-speed]');
+    var target = String(valStr === '' ? '0' : valStr);
+    for (var i = 0; i < sBtns.length; i++) {
+      sBtns[i].classList.toggle('is-active', sBtns[i].getAttribute('data-cu-speed') === target);
+    }
+  }
+
   function detectProtoPreset(protos) {
     var set = {};
     for (var i = 0; i < protos.length; i++) set[String(protos[i]).toLowerCase()] = true;
@@ -2172,12 +2250,20 @@
   function formatPlanChipMeta(p) {
     var parts = [];
     parts.push(p.quota_bytes > 0 ? formatBytes(p.quota_bytes) : 'Unl');
+    var pCycle = normalizeQuotaResetCycle(p.quota_reset_cycle);
+    if (pCycle !== 'none') {
+      parts.push(formatQuotaResetCycleShort(pCycle));
+    }
     if (p.expiry_days > 0) {
       parts.push(p.expiry_days + 'd' + (p.start_after_first_use ? ' 1st' : ''));
     } else {
       parts.push('No exp');
     }
     parts.push((p.max_devices || 1) + 'dvc');
+    var pSpeed = Math.max(0, parseInt(p.max_speed_mbps || 0, 10) || 0);
+    if (pSpeed > 0) {
+      parts.push(pSpeed + 'M');
+    }
     if (Array.isArray(p.allowed_inbounds) && p.allowed_inbounds.length > 0) {
       parts.push(p.allowed_inbounds.length + ' inb');
     }
@@ -2257,6 +2343,10 @@
 
     byId('cu-first-use').checked = Boolean(p.start_after_first_use) && Number(p.expiry_days || 0) > 0;
     byId('cu-max-devices').value = String(p.max_devices || 1);
+    var sStr = String(Math.max(0, parseInt(p.max_speed_mbps || 0, 10) || 0));
+    byId('cu-speed-mbps').value = sStr;
+    syncCreateSpeedChips(sStr);
+    byId('cu-reset-cycle').value = normalizeQuotaResetCycle(p.quota_reset_cycle);
     byId('cu-group').value = p.group_name || '';
     byId('cu-note').value = p.note || '';
     applyInboundSelectionToForm('cu', p.allowed_inbounds || []);
@@ -2311,6 +2401,16 @@
       return;
     }
     var firstUse = Boolean(byId('cu-first-use').checked) && days > 0;
+    var speedMbps = parseSpeedCapMbps(byId('cu-speed-mbps').value);
+    if (speedMbps < 0) {
+      showToast('Speed cap must be a whole number between 0 and 10000 Mbps.', true);
+      return;
+    }
+    var resetCycleRaw = byId('cu-reset-cycle').value;
+    if (!isValidQuotaResetCycle(resetCycleRaw)) {
+      showToast('Invalid quota auto-reset cycle.', true);
+      return;
+    }
     var cuInb = readInboundSelection('cu');
     if (cuInb.restricted && !cuInb.ids.length) {
       showToast('Select at least one inbound or switch to All Active Inbounds.', true);
@@ -2324,9 +2424,11 @@
       body: {
         name: name,
         quota_bytes: quotaBytes,
+        quota_reset_cycle: normalizeQuotaResetCycle(resetCycleRaw),
         expiry_days: days,
         start_after_first_use: firstUse,
         max_devices: maxDevices,
+        max_speed_mbps: speedMbps,
         protocols: protos,
         allowed_inbounds: cuInb.ids,
         group_name: byId('cu-group').value.trim(),
@@ -2358,6 +2460,14 @@
     var btns = document.querySelectorAll('[data-pl-days]');
     for (var i = 0; i < btns.length; i++) {
       btns[i].classList.toggle('is-active', btns[i].getAttribute('data-pl-days') === String(valStr));
+    }
+  }
+
+  function syncPlanSpeedChips(valStr) {
+    var btns = document.querySelectorAll('[data-plan-speed]');
+    var target = String(valStr === '' ? '0' : valStr);
+    for (var i = 0; i < btns.length; i++) {
+      btns[i].classList.toggle('is-active', btns[i].getAttribute('data-plan-speed') === target);
     }
   }
 
@@ -2396,11 +2506,14 @@
     byId('pl-max-devices').value = '2';
     byId('pl-expiry-days').value = '30';
     byId('pl-first-use').checked = true;
+    byId('plan-speed-mbps').value = '0';
+    byId('plan-reset-cycle').value = 'none';
     byId('pl-note').value = '';
     applyPlanFormPreset('vless');
     applyInboundSelectionToForm('pl', []);
     syncPlanQuotaChips('50');
     syncPlanDaysChips('30');
+    syncPlanSpeedChips('0');
     setText('plan-form-heading', 'Create New Plan');
     setText('plan-submit-btn', 'Create Plan');
     var cancelBtn = byId('plan-cancel-edit-btn');
@@ -2438,6 +2551,10 @@
 
     byId('pl-first-use').checked = Boolean(p.start_after_first_use) && Number(p.expiry_days || 0) > 0;
     byId('pl-max-devices').value = String(p.max_devices || 1);
+    var pSpeedStr = String(Math.max(0, parseInt(p.max_speed_mbps || 0, 10) || 0));
+    byId('plan-speed-mbps').value = pSpeedStr;
+    syncPlanSpeedChips(pSpeedStr);
+    byId('plan-reset-cycle').value = normalizeQuotaResetCycle(p.quota_reset_cycle);
     byId('pl-note').value = p.note || '';
     applyInboundSelectionToForm('pl', p.allowed_inbounds || []);
 
@@ -2518,6 +2635,14 @@
         meta.appendChild(el('span', 'pill pill-mono', 'No expiry'));
       }
       meta.appendChild(el('span', 'pill pill-mono', (p.max_devices || 1) + ' dev'));
+      var pSpeedCap = Math.max(0, parseInt(p.max_speed_mbps || 0, 10) || 0);
+      if (pSpeedCap > 0) {
+        meta.appendChild(el('span', 'pill pill-mono cap-pill', pSpeedCap + ' Mbps'));
+      }
+      var pResetCycle = normalizeQuotaResetCycle(p.quota_reset_cycle);
+      if (pResetCycle !== 'none') {
+        meta.appendChild(el('span', 'pill pill-mono cycle-pill', pResetCycle === 'weekly' ? '↻ Weekly' : '↻ Monthly'));
+      }
       if (p.group_name) {
         meta.appendChild(el('span', 'pill pill-accent', p.group_name));
       }
@@ -2574,6 +2699,16 @@
       showModalAlert('plan-form-error', 'Start after first use requires validity days > 0.');
       return;
     }
+    var speedMbps = parseSpeedCapMbps(byId('plan-speed-mbps').value);
+    if (speedMbps < 0) {
+      showModalAlert('plan-form-error', 'Speed cap must be a whole number between 0 and 10000 Mbps.');
+      return;
+    }
+    var resetCycleRaw = byId('plan-reset-cycle').value;
+    if (!isValidQuotaResetCycle(resetCycleRaw)) {
+      showModalAlert('plan-form-error', 'Quota auto-reset cycle must be None, Weekly, or Monthly.');
+      return;
+    }
     var groupName = byId('pl-group').value.trim();
     if (groupName.length > 64) {
       showModalAlert('plan-form-error', 'Group name must be at most 64 characters.');
@@ -2594,9 +2729,11 @@
     var payload = {
       name: name,
       quota_bytes: quotaBytes,
+      quota_reset_cycle: normalizeQuotaResetCycle(resetCycleRaw),
       expiry_days: days,
       start_after_first_use: firstUse,
       max_devices: maxDevices,
+      max_speed_mbps: speedMbps,
       protocols: protos,
       allowed_inbounds: plInb.ids,
       group_name: groupName,
@@ -2919,6 +3056,16 @@
     var maxDevices = Math.max(1, parseInt(byId('cu-max-devices').value || '1', 10));
     var days = Math.max(0, parseInt(byId('cu-expiry-days').value || '0', 10));
     var firstUse = Boolean(byId('cu-first-use').checked) && days > 0;
+    var speedMbps = parseSpeedCapMbps(byId('cu-speed-mbps').value);
+    if (speedMbps < 0) {
+      showToast('Speed cap must be a whole number between 0 and 10000 Mbps.', true);
+      return;
+    }
+    var resetCycleRaw = byId('cu-reset-cycle').value;
+    if (!isValidQuotaResetCycle(resetCycleRaw)) {
+      showToast('Quota auto-reset cycle must be None, Weekly, or Monthly.', true);
+      return;
+    }
     var cuInb = readInboundSelection('cu');
     if (cuInb.restricted && !cuInb.ids.length) {
       showToast('Select at least one inbound or switch to All Active Inbounds.', true);
@@ -2932,7 +3079,9 @@
       allowed_inbounds: cuInb.ids,
       group_name: byId('cu-group').value.trim(),
       max_devices: maxDevices,
+      max_speed_mbps: speedMbps,
       quota_bytes: quotaBytes,
+      quota_reset_cycle: normalizeQuotaResetCycle(resetCycleRaw),
       start_after_first_use: firstUse,
       expiry_days: firstUse ? days : 0,
       expires_at: (!firstUse && days > 0) ? new Date(Date.now() + days * 86400000).toISOString() : null,
@@ -3263,6 +3412,29 @@
       : el('div', 'uinfo-val cell-muted', '—');
     trafficGrid.appendChild(makeInfoItem('Live Speed', speedVal));
 
+    var capMbpsInfo = Math.max(0, parseInt(u.max_speed_mbps || 0, 10) || 0);
+    var speedLimitVal = el('div', 'uinfo-val');
+    if (capMbpsInfo > 0) {
+      speedLimitVal.appendChild(el('span', 'pill pill-mono cap-pill', capMbpsInfo + ' Mbps'));
+    } else {
+      speedLimitVal.appendChild(el('span', 'cell-muted', 'Unlimited'));
+    }
+    trafficGrid.appendChild(makeInfoItem('Speed Limit', speedLimitVal));
+
+    var resetCycleInfo = normalizeQuotaResetCycle(u.quota_reset_cycle);
+    var resetInfoVal = el('div', 'uinfo-val');
+    if (resetCycleInfo !== 'none') {
+      resetInfoVal.appendChild(el('span', 'pill pill-mono cycle-pill', formatQuotaResetCycleLabel(resetCycleInfo)));
+      if (u.next_quota_reset_at) {
+        resetInfoVal.appendChild(el('span', 'field-hint mono-num', 'Next: ' + formatShortTime(u.next_quota_reset_at)));
+      } else if (u.start_after_first_use && !u.expires_at) {
+        resetInfoVal.appendChild(el('span', 'field-hint', 'Starts on first connect'));
+      }
+    } else {
+      resetInfoVal.appendChild(el('span', 'cell-muted', 'None'));
+    }
+    trafficGrid.appendChild(makeInfoItem('Quota Auto-Reset', resetInfoVal));
+
     secTraffic.appendChild(trafficGrid);
     body.appendChild(secTraffic);
 
@@ -3336,10 +3508,42 @@
     }
   }
 
+  function updateEditNextResetHint() {
+    var hint = byId('eu-next-reset-hint');
+    if (!hint) return;
+    var selCycle = normalizeQuotaResetCycle(byId('eu-reset-cycle').value);
+    if (selCycle === 'none') {
+      hint.textContent = '';
+      hint.classList.add('is-hidden');
+      return;
+    }
+    var u = state.editUserSnapshot;
+    var clearExp = Boolean(byId('eu-clear-expiry') && byId('eu-clear-expiry').checked);
+    var firstUse = Boolean(byId('eu-first-use') && byId('eu-first-use').checked);
+    var rawDays = byId('eu-expiry-days') ? byId('eu-expiry-days').value.trim() : '';
+    var pendingFirst = false;
+    if (!clearExp) {
+      if (rawDays !== '') {
+        pendingFirst = firstUse && (parseInt(rawDays, 10) || 0) > 0;
+      } else {
+        pendingFirst = Boolean(state.editPendingFirstUse && firstUse);
+      }
+    }
+    hint.classList.remove('is-hidden');
+    if (pendingFirst) {
+      hint.textContent = 'Starts on first connect';
+    } else if (u && normalizeQuotaResetCycle(u.quota_reset_cycle) === selCycle && u.next_quota_reset_at) {
+      hint.textContent = 'Next reset: ' + formatShortTime(u.next_quota_reset_at);
+    } else {
+      hint.textContent = 'Next reset: ' + (selCycle === 'weekly' ? '7d' : '30d') + ' from save (UTC)';
+    }
+  }
+
   function openEditUserModal(u) {
     if (!u) return;
     var pendingFirstUse = Boolean(u.start_after_first_use && !u.expires_at);
     state.editPendingFirstUse = pendingFirstUse;
+    state.editUserSnapshot = u;
     setText('eu-title', 'Edit User — ' + u.username);
     byId('eu-username').value = u.username;
     var protos = u.protocols || ['ssh'];
@@ -3355,6 +3559,11 @@
     byId('eu-first-use').checked = pendingFirstUse;
     byId('eu-clear-expiry').checked = false;
     byId('eu-locked').checked = Boolean(u.locked);
+    var speedStr = String(Math.max(0, parseInt(u.max_speed_mbps || 0, 10) || 0));
+    byId('eu-speed-mbps').value = speedStr;
+    syncEditSpeedChips(speedStr);
+    byId('eu-reset-cycle').value = normalizeQuotaResetCycle(u.quota_reset_cycle);
+    updateEditNextResetHint();
     byId('eu-note').value = u.note || '';
     var curAllowed = Array.isArray(u.allowed_inbounds) ? u.allowed_inbounds : [];
     applyInboundSelectionToForm('eu', curAllowed);
@@ -3380,6 +3589,16 @@
 
     var quotaGB = Math.max(0, Number(byId('eu-quota-gb').value || 0));
     var maxDev = Math.max(1, parseInt(byId('eu-max-devices').value || '1', 10));
+    var speedMbps = parseSpeedCapMbps(byId('eu-speed-mbps').value);
+    if (speedMbps < 0) {
+      showToast('Speed cap must be a whole number between 0 and 10000 Mbps.', true);
+      return;
+    }
+    var resetCycleRaw = byId('eu-reset-cycle').value;
+    if (!isValidQuotaResetCycle(resetCycleRaw)) {
+      showToast('Quota auto-reset cycle must be None, Weekly, or Monthly.', true);
+      return;
+    }
     var firstUse = Boolean(byId('eu-first-use').checked);
     var clearExp = Boolean(byId('eu-clear-expiry').checked);
     var rawDays = byId('eu-expiry-days').value.trim();
@@ -3402,7 +3621,9 @@
       allowed_inbounds: euInb.ids,
       group_name: byId('eu-group').value.trim(),
       quota_bytes: Math.round(quotaGB * GiB),
+      quota_reset_cycle: normalizeQuotaResetCycle(resetCycleRaw),
       max_devices: maxDev,
+      max_speed_mbps: speedMbps,
       locked: Boolean(byId('eu-locked').checked),
       note: byId('eu-note').value.trim()
     };
@@ -3558,6 +3779,14 @@
     var chips = document.querySelectorAll('[data-eu-quota]');
     for (var i = 0; i < chips.length; i++) {
       chips[i].classList.toggle('is-active', chips[i].getAttribute('data-eu-quota') === target);
+    }
+  }
+
+  function syncEditSpeedChips(val) {
+    var target = String(val === '' ? '0' : val);
+    var chips = document.querySelectorAll('[data-eu-speed]');
+    for (var i = 0; i < chips.length; i++) {
+      chips[i].classList.toggle('is-active', chips[i].getAttribute('data-eu-speed') === target);
     }
   }
 
@@ -5524,6 +5753,30 @@
         return;
       }
 
+      var cuSpeed = t.closest('[data-cu-speed]');
+      if (cuSpeed) {
+        var sv = cuSpeed.getAttribute('data-cu-speed');
+        byId('cu-speed-mbps').value = sv;
+        syncCreateSpeedChips(sv);
+        return;
+      }
+
+      var euSpeed = t.closest('[data-eu-speed]');
+      if (euSpeed) {
+        var esv = euSpeed.getAttribute('data-eu-speed');
+        byId('eu-speed-mbps').value = esv;
+        syncEditSpeedChips(esv);
+        return;
+      }
+
+      var planSpeed = t.closest('[data-plan-speed]');
+      if (planSpeed) {
+        var psv = planSpeed.getAttribute('data-plan-speed');
+        byId('plan-speed-mbps').value = psv;
+        syncPlanSpeedChips(psv);
+        return;
+      }
+
       var applyPlanBtn = t.closest('[data-apply-plan]');
       if (applyPlanBtn) {
         applyPlanToCreateForm(applyPlanBtn.getAttribute('data-apply-plan'));
@@ -5816,6 +6069,32 @@
         syncPlanQuotaChips(this.value.trim());
       });
     }
+    var planSpeedInp = byId('plan-speed-mbps');
+    if (planSpeedInp) {
+      planSpeedInp.addEventListener('input', function () {
+        syncPlanSpeedChips(this.value.trim());
+      });
+    }
+    var cuSpeedInp = byId('cu-speed-mbps');
+    if (cuSpeedInp) {
+      cuSpeedInp.addEventListener('input', function () {
+        syncCreateSpeedChips(this.value.trim());
+      });
+    }
+    var euSpeedInp = byId('eu-speed-mbps');
+    if (euSpeedInp) {
+      euSpeedInp.addEventListener('input', function () {
+        syncEditSpeedChips(this.value.trim());
+      });
+    }
+    var euResetSel = byId('eu-reset-cycle');
+    if (euResetSel) euResetSel.addEventListener('change', updateEditNextResetHint);
+    var euFirstUseChk = byId('eu-first-use');
+    if (euFirstUseChk) euFirstUseChk.addEventListener('change', updateEditNextResetHint);
+    var euClearExpChk = byId('eu-clear-expiry');
+    if (euClearExpChk) euClearExpChk.addEventListener('change', updateEditNextResetHint);
+    var euExpDaysInp = byId('eu-expiry-days');
+    if (euExpDaysInp) euExpDaysInp.addEventListener('input', updateEditNextResetHint);
 
     var usersTableWrap = byId('users-table-wrap');
     if (usersTableWrap) {
