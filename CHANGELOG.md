@@ -5,6 +5,26 @@ All notable changes to VexTunnel are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## [2.11.0] - 2026-12-30
+
+### Added & Improved
+
+- **Lock-Free Per-User / Per-Plan Bandwidth Speed Caps (`internal/accounting`):**
+  - Added a lock-free GCRA virtual-time bandwidth pacer (`internal/accounting/limiter.go`) attached to each user's shared `accounting.UserState` (`0` = unlimited, `1..10000` Mbps at `125,000 B/s` per Mbps), enforcing shared aggregate speed caps uniformly across SSH (`direct-tcpip` + BadVPN UDPGW), VLESS `CmdTCP`, VLESS `CmdUDP`, and VLESS XUDP (`CmdMux` across rotated `GlobalID` streams) through `CountingConn` and `CountingRWC` with zero extra `go.mod` dependencies and zero protocol datapath changes.
+  - Separated upload and download GCRA slots (`nextUpFreeNano`, `nextDownFreeNano`) anchored to a monotonic process epoch (`time.Since(paceEpoch)`) so saturated uploads never starve download ACKs or SSH keepalives and NTP jumps cannot skew pacing.
+  - Implemented `~50ms` sub-chunk quantum clamping (`[4096, 32768]` bytes) with internal `Write` sub-chunk looping (zero `io.ErrShortWrite`), `50ms` burst allowance, `500ms` bounded backpressure using pooled `*time.Timer` (`paceTimerPool`) without minting free tokens under parallel-stream contention, instant `<1µs` wakeup via `Session.Done()` on `KickUser`/`Shutdown`, and live dynamic rate shifts (`Manager.SetUserSpeedLimit`) on active connections with zero disconnects.
+- **SQLite Schema Migration `v6` & Race-Safe Recurring Quota Auto-Reset (`internal/store`, `internal/accounting`):**
+  - Added atomic SQLite **Migration `v6`** (`v5 → v6`, zero-breakage in-place upgrade) adding `users.max_speed_mbps`, `users.quota_reset_cycle` (`none|weekly|monthly`), `users.next_quota_reset_at`, partial index `idx_users_next_quota_reset` (`WHERE next_quota_reset_at > 0`), and `user_plans.max_speed_mbps` / `user_plans.quota_reset_cycle` while preserving existing users and plans at `0` / `'none'` / `0` and keeping `ValidateBackupFile` compatible across `v1..v6` backups.
+  - Implemented fixed-duration recurring quota cycles (`weekly = 7d = 604,800s`, `monthly = 30d = 2,592,000s`, `internal/store/quota_cycle.go`) with `start_after_first_use` first-connect arming in `ActivateFirstUseExpiry`, non-destructive `next_quota_reset_at` preservation across unrelated user edits and manual traffic resets, and single-reset phase-anchored downtime catch-up.
+  - Added the 60s recurring quota auto-reset scheduler (`internal/accounting/quota_scheduler.go`, wired into `flusher.go` with startup catch-up): queries the SQLite read pool when idle (`0` write locks), serializes due resets under `flushMu` before `mu` to atomically zero SQLite and in-memory RAM/session accounting counters without flush races, clears quota alert flags (`80%|90%|100%`), restores `exhausted → active`, strictly preserves `expires_at`, `expired`/`locked` status, and `AlertFlagExpired` (`alert_flags & 8`) without re-firing `user_expired`, and writes `audit_logs` (`event = "quota_auto_reset"`).
+- **Admin API, CLI (`vex`), Telegram Bot, Subscription Portal & Strict-CSP WebAdmin (`internal/adminapi`, `internal/cli`, `internal/tgbot`, `internal/portal`, `internal/webadmin`):**
+  - Extended `/v1/users` and `/v1/plans` with validated `max_speed_mbps` (`0..10000`), `quota_reset_cycle` (`none|weekly|monthly`), and `next_quota_reset_at` (with live `SetUserSpeedLimit` on `PATCH /v1/users/{name}`), and added typed Plan CRUD helpers (`ListPlans`, `CreatePlan`, `ReplacePlan`, `PatchPlan`, `DeletePlan`) to `adminapi.Client`.
+  - Added `-speed` and `-reset-cycle` flags to `vextunnel cli users {create|update}` and rendered `Speed Cap` & `Quota Reset` in `users get` / TUI `WriteUserDetail`.
+  - Updated Telegram Bot `/new` wizard to preview and propagate plan `max_speed_mbps` & `quota_reset_cycle` and `/user` cards to display active speed caps and recurring reset schedules.
+  - Updated Subscription Portal `/sub/<token>` HTML and `?format=json` with conditional `Speed Limit` and `Quota Reset` tiles/fields (`is-hidden` / omitted for `0` / `'none'` accounts, synced on live Refresh).
+  - Updated strict-CSP WebAdmin SPA with Speed Cap (`0..10000` + quick-pick chips) and Quota Auto-Reset inputs across Create User, Edit User (with next UTC reset hint), and Plans modals (including plan auto-fill and "Save current as plan"), plus compact `.cap-pill` / `.cycle-pill` badges in the Users table and Subscriber Info modal.
+
+
 ## [2.10.0] - 2026-12-30
 
 ### Added & Improved
