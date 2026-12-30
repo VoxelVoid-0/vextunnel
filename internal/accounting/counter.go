@@ -40,10 +40,16 @@ type UserState struct {
 	WindowDownBytes atomic.Int64
 	LiveUpBPS       atomic.Int64
 	LiveDownBPS     atomic.Int64
-	ActiveUDP       atomic.Int32
-	LastTouchUnix   atomic.Int64
+	ActiveUDP     atomic.Int32
+	LastTouchUnix atomic.Int64
+
+	// Lock-free GCRA per-user bandwidth limiter state (0 = unlimited).
+	rateBytesPerSec  atomic.Int64
+	nextUpFreeNano   atomic.Int64
+	nextDownFreeNano atomic.Int64
 
 	// Protected by Manager.mu.
+	configUpdatedUnix       int64
 	lastDisconnectFlushUnix int64
 	upSamples               [speedWindowSamples]int64
 	downSamples             [speedWindowSamples]int64
@@ -124,11 +130,20 @@ func (c *CountingConn) Session() *Session {
 
 // Read delegates to the underlying net.Conn and records client-to-server bytes.
 func (c *CountingConn) Read(p []byte) (int, error) {
+	sess := c.session.Load()
+	if sess != nil {
+		if maxChunk := sess.paceChunkSize(len(p)); maxChunk < len(p) {
+			p = p[:maxChunk]
+		}
+	}
 	n, err := c.Conn.Read(p)
-	if n > 0 {
-		if sess := c.session.Load(); sess != nil {
-			if limitErr := sess.AddBytes(int64(n), 0); limitErr != nil && err == nil {
-				return n, limitErr
+	if n > 0 && sess != nil {
+		if limitErr := sess.AddBytes(int64(n), 0); limitErr != nil && err == nil {
+			return n, limitErr
+		}
+		if err == nil {
+			if paceErr := sess.pace(n, true); paceErr != nil {
+				return n, paceErr
 			}
 		}
 	}
@@ -137,15 +152,17 @@ func (c *CountingConn) Read(p []byte) (int, error) {
 
 // Write delegates to the underlying net.Conn and records server-to-client bytes.
 func (c *CountingConn) Write(p []byte) (int, error) {
-	n, err := c.Conn.Write(p)
-	if n > 0 {
-		if sess := c.session.Load(); sess != nil {
+	sess := c.session.Load()
+	if sess == nil || sess.user == nil || sess.user.rateBytesPerSec.Load() <= 0 {
+		n, err := c.Conn.Write(p)
+		if n > 0 && sess != nil {
 			if limitErr := sess.AddBytes(0, int64(n)); limitErr != nil && err == nil {
 				return n, limitErr
 			}
 		}
+		return n, err
 	}
-	return n, err
+	return writePaced(c.Conn, sess, p)
 }
 
 // CloseWrite forwards half-close to the underlying connection if supported.
@@ -173,10 +190,18 @@ func WrapReadWriteCloser(rwc io.ReadWriteCloser, sess *Session) io.ReadWriteClos
 
 // Read reads from the underlying ReadWriteCloser and records upload bytes.
 func (c *CountingRWC) Read(p []byte) (int, error) {
+	if maxChunk := c.sess.paceChunkSize(len(p)); maxChunk < len(p) {
+		p = p[:maxChunk]
+	}
 	n, err := c.rwc.Read(p)
 	if n > 0 {
 		if limitErr := c.sess.AddBytes(int64(n), 0); limitErr != nil && err == nil {
 			return n, limitErr
+		}
+		if err == nil {
+			if paceErr := c.sess.pace(n, true); paceErr != nil {
+				return n, paceErr
+			}
 		}
 	}
 	return n, err
@@ -184,13 +209,42 @@ func (c *CountingRWC) Read(p []byte) (int, error) {
 
 // Write writes to the underlying ReadWriteCloser and records download bytes.
 func (c *CountingRWC) Write(p []byte) (int, error) {
-	n, err := c.rwc.Write(p)
-	if n > 0 {
-		if limitErr := c.sess.AddBytes(0, int64(n)); limitErr != nil && err == nil {
-			return n, limitErr
+	if c.sess == nil || c.sess.user == nil || c.sess.user.rateBytesPerSec.Load() <= 0 {
+		n, err := c.rwc.Write(p)
+		if n > 0 {
+			if limitErr := c.sess.AddBytes(0, int64(n)); limitErr != nil && err == nil {
+				return n, limitErr
+			}
+		}
+		return n, err
+	}
+	return writePaced(c.rwc, c.sess, p)
+}
+
+func writePaced(w io.Writer, sess *Session, p []byte) (int, error) {
+	total := 0
+	for len(p) > 0 {
+		maxChunk := sess.paceChunkSize(len(p))
+		sub := p[:maxChunk]
+		if paceErr := sess.pace(len(sub), false); paceErr != nil {
+			return total, paceErr
+		}
+		n, err := w.Write(sub)
+		total += n
+		p = p[n:]
+		if n > 0 {
+			if limitErr := sess.AddBytes(0, int64(n)); limitErr != nil && err == nil {
+				return total, limitErr
+			}
+		}
+		if err != nil {
+			return total, err
+		}
+		if n == 0 {
+			return total, io.ErrShortWrite
 		}
 	}
-	return n, err
+	return total, nil
 }
 
 // Close closes the underlying ReadWriteCloser.

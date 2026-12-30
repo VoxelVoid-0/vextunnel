@@ -125,6 +125,17 @@ var schemaMigrations = []migration{
 			`ALTER TABLE user_plans ADD COLUMN allowed_inbounds TEXT NOT NULL DEFAULT '';`,
 		},
 	},
+	{
+		version: 6,
+		stmts: []string{
+			`ALTER TABLE users ADD COLUMN max_speed_mbps INTEGER NOT NULL DEFAULT 0;`,
+			`ALTER TABLE users ADD COLUMN quota_reset_cycle TEXT NOT NULL DEFAULT 'none';`,
+			`ALTER TABLE users ADD COLUMN next_quota_reset_at INTEGER NOT NULL DEFAULT 0;`,
+			`ALTER TABLE user_plans ADD COLUMN max_speed_mbps INTEGER NOT NULL DEFAULT 0;`,
+			`ALTER TABLE user_plans ADD COLUMN quota_reset_cycle TEXT NOT NULL DEFAULT 'none';`,
+			`CREATE INDEX IF NOT EXISTS idx_users_next_quota_reset ON users(next_quota_reset_at) WHERE next_quota_reset_at > 0;`,
+		},
+	},
 }
 
 // LatestSchemaVersion returns the highest embedded SQLite schema migration version.

@@ -46,13 +46,16 @@ type UserPlan struct {
 	AllowedInbounds    string
 	GroupName          string
 	Note               string
+	MaxSpeedMbps       int
+	QuotaResetCycle    string
 	CreatedAt          time.Time
 	UpdatedAt          time.Time
 }
 
 const planSelectColumns = `
 	id, name, quota_bytes, expiry_days, start_after_first_use,
-	max_devices, protocols, allowed_inbounds, group_name, note, created_at, updated_at`
+	max_devices, protocols, allowed_inbounds, group_name, note,
+	max_speed_mbps, quota_reset_cycle, created_at, updated_at`
 
 // ValidateAndNormalizePlan validates and normalizes all fields of a UserPlan.
 func ValidateAndNormalizePlan(p UserPlan) (UserPlan, error) {
@@ -73,6 +76,14 @@ func ValidateAndNormalizePlan(p UserPlan) (UserPlan, error) {
 	if p.MaxDevices < 1 || p.MaxDevices > MaxPlanDevices {
 		return UserPlan{}, fmt.Errorf("%w: max_devices must be between 1 and %d", ErrInvalidInput, MaxPlanDevices)
 	}
+	if err := ValidateMaxSpeedMbps(p.MaxSpeedMbps); err != nil {
+		return UserPlan{}, err
+	}
+	normCycle, err := NormalizeQuotaResetCycle(p.QuotaResetCycle)
+	if err != nil {
+		return UserPlan{}, err
+	}
+	p.QuotaResetCycle = normCycle
 	normProtos, err := NormalizeProtocols(SplitProtocols(p.Protocols))
 	if err != nil {
 		return UserPlan{}, err
@@ -174,11 +185,12 @@ func (s *Store) CreatePlan(ctx context.Context, p UserPlan) (*UserPlan, error) {
 	res, err := tx.ExecContext(ctx, `
 		INSERT INTO user_plans (
 			name, quota_bytes, expiry_days, start_after_first_use,
-			max_devices, protocols, allowed_inbounds, group_name, note, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			max_devices, protocols, allowed_inbounds, group_name, note,
+			max_speed_mbps, quota_reset_cycle, created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		norm.Name, norm.QuotaBytes, norm.ExpiryDays, boolToInt(norm.StartAfterFirstUse),
 		norm.MaxDevices, norm.Protocols, norm.AllowedInbounds, norm.GroupName, norm.Note,
-		norm.CreatedAt.Unix(), norm.UpdatedAt.Unix(),
+		norm.MaxSpeedMbps, norm.QuotaResetCycle, norm.CreatedAt.Unix(), norm.UpdatedAt.Unix(),
 	)
 	if err != nil {
 		if isSQLiteUniqueErr(err) {
@@ -234,11 +246,12 @@ func (s *Store) UpdatePlan(ctx context.Context, id int64, p UserPlan) (*UserPlan
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE user_plans
 		SET name = ?, quota_bytes = ?, expiry_days = ?, start_after_first_use = ?,
-		    max_devices = ?, protocols = ?, allowed_inbounds = ?, group_name = ?, note = ?, updated_at = ?
+		    max_devices = ?, protocols = ?, allowed_inbounds = ?, group_name = ?, note = ?,
+		    max_speed_mbps = ?, quota_reset_cycle = ?, updated_at = ?
 		WHERE id = ?`,
 		norm.Name, norm.QuotaBytes, norm.ExpiryDays, boolToInt(norm.StartAfterFirstUse),
 		norm.MaxDevices, norm.Protocols, norm.AllowedInbounds, norm.GroupName, norm.Note,
-		norm.UpdatedAt.Unix(), id,
+		norm.MaxSpeedMbps, norm.QuotaResetCycle, norm.UpdatedAt.Unix(), id,
 	); err != nil {
 		if isSQLiteUniqueErr(err) {
 			return nil, fmt.Errorf("%w: %s", ErrPlanExists, norm.Name)
@@ -296,10 +309,13 @@ func scanPlan(sc rowScanner) (UserPlan, error) {
 	err := sc.Scan(
 		&p.ID, &p.Name, &p.QuotaBytes, &p.ExpiryDays, &startFirstInt,
 		&p.MaxDevices, &p.Protocols, &p.AllowedInbounds, &p.GroupName, &p.Note,
-		&createUnix, &updateUnix,
+		&p.MaxSpeedMbps, &p.QuotaResetCycle, &createUnix, &updateUnix,
 	)
 	if err != nil {
 		return UserPlan{}, err
+	}
+	if p.QuotaResetCycle == "" {
+		p.QuotaResetCycle = QuotaResetNone
 	}
 	p.StartAfterFirstUse = startFirstInt != 0
 	p.CreatedAt = time.Unix(createUnix, 0).UTC()

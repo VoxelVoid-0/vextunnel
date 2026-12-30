@@ -243,6 +243,15 @@ func (s *Store) ActivateFirstUseExpiry(ctx context.Context, username, clientIP s
 		        THEN ? + (expiry_days * 86400)
 		        ELSE expires_at
 		    END,
+		    next_quota_reset_at = CASE
+		        WHEN start_after_first_use = 1 AND expires_at = 0 AND expiry_days > 0 AND next_quota_reset_at = 0
+		        THEN CASE quota_reset_cycle
+		            WHEN 'weekly' THEN ? + ?
+		            WHEN 'monthly' THEN ? + ?
+		            ELSE next_quota_reset_at
+		        END
+		        ELSE next_quota_reset_at
+		    END,
 		    alert_flags = CASE
 		        WHEN start_after_first_use = 1 AND expires_at = 0 AND expiry_days > 0
 		        THEN alert_flags - (alert_flags & ?)
@@ -253,7 +262,8 @@ func (s *Store) ActivateFirstUseExpiry(ctx context.Context, username, clientIP s
 		    updated_at = ?
 		WHERE username = ?
 		RETURNING expires_at`,
-		nowUnix, AlertFlagExpired, nowUnix, clientIP, nowUnix, username,
+		nowUnix, nowUnix, WeeklyResetSeconds, nowUnix, MonthlyResetSeconds,
+		AlertFlagExpired, nowUnix, clientIP, nowUnix, username,
 	).Scan(&newExpUnix)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {

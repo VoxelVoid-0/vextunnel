@@ -54,6 +54,9 @@ type User struct {
 	LastConnectedAt    time.Time
 	LastClientIP       string
 	Note               string
+	MaxSpeedMbps       int
+	QuotaResetCycle    string
+	NextQuotaResetAt   time.Time
 	CreatedAt          time.Time
 	UpdatedAt          time.Time
 }
@@ -133,6 +136,14 @@ func (s *Store) CreateUser(ctx context.Context, u User) (*User, error) {
 	if u.MaxDevices < 0 || u.QuotaBytes < 0 || u.ExpiryDays < 0 {
 		return nil, fmt.Errorf("%w: max_devices, quota_bytes, and expiry_days must be non-negative", ErrInvalidInput)
 	}
+	if err := ValidateMaxSpeedMbps(u.MaxSpeedMbps); err != nil {
+		return nil, err
+	}
+	normCycle, err := NormalizeQuotaResetCycle(u.QuotaResetCycle)
+	if err != nil {
+		return nil, err
+	}
+	u.QuotaResetCycle = normCycle
 	if u.MaxDevices == 0 {
 		u.MaxDevices = 1
 	}
@@ -195,18 +206,25 @@ func (s *Store) CreateUser(ctx context.Context, u User) (*User, error) {
 		lastConnUnix = u.LastConnectedAt.UTC().Unix()
 		u.LastConnectedAt = time.Unix(lastConnUnix, 0).UTC()
 	}
+	u.NextQuotaResetAt = ComputeInitialNextQuotaReset(u.QuotaResetCycle, u.StartAfterFirstUse, u.ExpiresAt, now)
+	var nextResetUnix int64
+	if !u.NextQuotaResetAt.IsZero() {
+		nextResetUnix = u.NextQuotaResetAt.UTC().Unix()
+	}
 
 	res, err := s.writeDB.ExecContext(ctx, `
 		INSERT INTO users (
 			username, password_hash, sub_token, uuid, protocols, allowed_inbounds, group_name,
 			status, locked, max_devices, quota_bytes, used_up_bytes, used_down_bytes, used_bytes,
 			alert_flags, expires_at, start_after_first_use, expiry_days,
-			last_connected_at, last_client_ip, note, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			last_connected_at, last_client_ip, note, created_at, updated_at,
+			max_speed_mbps, quota_reset_cycle, next_quota_reset_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		u.Username, u.PasswordHash, u.SubToken, u.UUID, u.Protocols, u.AllowedInbounds, u.GroupName,
 		u.Status, boolToInt(u.Locked), u.MaxDevices, u.QuotaBytes, u.UsedUpBytes, u.UsedDownBytes, u.UsedBytes,
 		u.AlertFlags, expUnix, boolToInt(u.StartAfterFirstUse), u.ExpiryDays,
 		lastConnUnix, u.LastClientIP, u.Note, u.CreatedAt.Unix(), u.UpdatedAt.Unix(),
+		u.MaxSpeedMbps, u.QuotaResetCycle, nextResetUnix,
 	)
 	if err != nil {
 		if isSQLiteUniqueErr(err) {

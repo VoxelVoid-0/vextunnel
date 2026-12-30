@@ -44,6 +44,13 @@ func (m *Manager) backgroundLoop(ctx context.Context) {
 	expiryTicker := time.NewTicker(m.expiryCheckInterval)
 	defer expiryTicker.Stop()
 
+	quotaResetTicker := time.NewTicker(m.quotaResetInterval)
+	defer quotaResetTicker.Stop()
+
+	if ctx.Err() == nil {
+		m.sweepDueQuotaResets(ctx)
+	}
+
 	for {
 		select {
 		case <-ctx.Done():
@@ -57,6 +64,8 @@ func (m *Manager) backgroundLoop(ctx context.Context) {
 		case <-expiryTicker.C:
 			m.sweepExpired()
 			m.sampleSpeeds()
+		case <-quotaResetTicker.C:
+			m.sweepDueQuotaResets(ctx)
 		}
 	}
 }

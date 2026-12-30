@@ -42,6 +42,7 @@ type Options struct {
 	Store               UsageStore
 	FlushInterval       time.Duration
 	ExpiryCheckInterval time.Duration
+	QuotaResetInterval  time.Duration
 	MultiLoginPolicy    MultiLoginPolicy
 	MaxStreamsPerUser   int
 	Now                 func() time.Time
@@ -70,6 +71,7 @@ type Session struct {
 	closeFn func()
 	user    *UserState
 	mgr     *Manager
+	done    chan struct{}
 	closed  atomic.Bool
 }
 
@@ -85,26 +87,13 @@ type SessionInfo struct {
 	DownBytes   int64
 }
 
-func (s *Session) close() {
-	if s == nil {
-		return
-	}
-	if s.closed.CompareAndSwap(false, true) {
-		if s.cancel != nil {
-			s.cancel()
-		}
-		if s.closeFn != nil {
-			s.closeFn()
-		}
-	}
-}
-
 // Manager tracks active VPN sessions, enforces multi-login/quota/expiry limits,
 // maintains lock-free live speed telemetry, and flushes delta byte usage to SQLite.
 type Manager struct {
 	store               UsageStore
 	flushInterval       time.Duration
 	expiryCheckInterval time.Duration
+	quotaResetInterval  time.Duration
 	policy              MultiLoginPolicy
 	maxStreamsPerUser   int
 	now                 func() time.Time
@@ -144,6 +133,10 @@ func NewManager(opts Options) *Manager {
 	if expiryInterval <= 0 {
 		expiryInterval = defaultExpiryCheckInterval
 	}
+	quotaResetInterval := opts.QuotaResetInterval
+	if quotaResetInterval <= 0 {
+		quotaResetInterval = defaultQuotaResetInterval
+	}
 	policy := opts.MultiLoginPolicy
 	if policy == "" {
 		policy = PolicyStrictReject
@@ -164,6 +157,7 @@ func NewManager(opts Options) *Manager {
 		store:               opts.Store,
 		flushInterval:       flushInterval,
 		expiryCheckInterval: expiryInterval,
+		quotaResetInterval:  quotaResetInterval,
 		policy:              policy,
 		maxStreamsPerUser:   maxStreams,
 		now:                 nowFn,
@@ -239,6 +233,7 @@ func (m *Manager) registerSession(user *store.User, addr netip.Addr, proto Sessi
 		closeFn:     closeFn,
 		user:        uState,
 		mgr:         m,
+		done:        make(chan struct{}),
 	}
 	m.sessions[user.Username] = append(remaining, sess)
 	m.activeTCPConns.Add(int64(1 - len(evicted)))
@@ -305,23 +300,26 @@ func (m *Manager) UnregisterSession(sess *Session) {
 	}
 }
 
-// BeginShutdown marks the manager as shutting down so per-session disconnects
-// skip individual flushes in favor of the single batched Shutdown flush.
-func (m *Manager) BeginShutdown() {
-	if m == nil {
-		return
-	}
-	m.shuttingDown.Store(true)
-}
-
 func (m *Manager) getOrCreateUserStateLocked(user *store.User) *UserState {
+	var userUpdatedUnix int64
+	if !user.UpdatedAt.IsZero() {
+		userUpdatedUnix = user.UpdatedAt.UTC().Unix()
+	}
 	uState, ok := m.users[user.Username]
 	if !ok {
-		uState = &UserState{Username: user.Username}
+		uState = &UserState{
+			Username:          user.Username,
+			configUpdatedUnix: userUpdatedUnix,
+		}
 		uState.PersistedBytes.Store(user.UsedBytes)
+		uState.SetSpeedLimitMbps(user.MaxSpeedMbps)
 		m.users[user.Username] = uState
 	} else {
 		updatePersistedMonotonic(&uState.PersistedBytes, user.UsedBytes)
+		if userUpdatedUnix >= uState.configUpdatedUnix {
+			uState.SetSpeedLimitMbps(user.MaxSpeedMbps)
+			uState.configUpdatedUnix = userUpdatedUnix
+		}
 	}
 	uState.QuotaBytes.Store(user.QuotaBytes)
 	maxDev := user.MaxDevices

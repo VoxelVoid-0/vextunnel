@@ -95,8 +95,8 @@ func TestMigrationV4ToV5AndBackupRestore(t *testing.T) {
 	if err := st.readDB.QueryRowContext(ctx, `SELECT MAX(version) FROM schema_migrations`).Scan(&maxVer); err != nil {
 		t.Fatalf("query max version: %v", err)
 	}
-	if maxVer != 5 || LatestSchemaVersion() != 5 {
-		t.Fatalf("schema version = %d (latest=%d), want 5", maxVer, LatestSchemaVersion())
+	if maxVer != 6 || LatestSchemaVersion() != 6 {
+		t.Fatalf("schema version = %d (latest=%d), want 6", maxVer, LatestSchemaVersion())
 	}
 	u, err := st.GetUser(ctx, "v4_alice")
 	if err != nil {
@@ -144,8 +144,8 @@ func TestMigrationV4ToV5AndBackupRestore(t *testing.T) {
 	if !res.Applied || res.RolledBack || res.SchemaVersion != 4 {
 		t.Fatalf("unexpected restore result: %+v", res)
 	}
-	if err := restored.readDB.QueryRowContext(ctx, `SELECT MAX(version) FROM schema_migrations`).Scan(&maxVer); err != nil || maxVer != 5 {
-		t.Fatalf("post-restore schema version = %d err=%v, want 5", maxVer, err)
+	if err := restored.readDB.QueryRowContext(ctx, `SELECT MAX(version) FROM schema_migrations`).Scan(&maxVer); err != nil || maxVer != 6 {
+		t.Fatalf("post-restore schema version = %d err=%v, want 6", maxVer, err)
 	}
 	restoredUser, err := restored.GetUser(ctx, "v4_alice")
 	if err != nil || restoredUser.AllowedInbounds != "" {

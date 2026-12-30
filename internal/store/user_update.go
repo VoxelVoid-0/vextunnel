@@ -23,13 +23,16 @@ type UserUpdate struct {
 	GroupName          *string
 	StartAfterFirstUse *bool
 	ExpiryDays         *int
+	MaxSpeedMbps       *int
+	QuotaResetCycle    *string
 }
 
 func (u UserUpdate) isEmpty() bool {
 	return u.PasswordHash == nil && u.MaxDevices == nil && u.QuotaBytes == nil &&
 		u.ExpiresAt == nil && !u.ClearExpiry && u.Locked == nil && u.Note == nil &&
 		u.Protocols == nil && u.AllowedInbounds == nil && u.GroupName == nil &&
-		u.StartAfterFirstUse == nil && u.ExpiryDays == nil
+		u.StartAfterFirstUse == nil && u.ExpiryDays == nil &&
+		u.MaxSpeedMbps == nil && u.QuotaResetCycle == nil
 }
 
 // UpdateUserAtomic applies all requested user field changes and optionally inserts
@@ -52,6 +55,19 @@ func (s *Store) UpdateUserAtomic(ctx context.Context, username string, upd UserU
 	}
 	if upd.ExpiryDays != nil && *upd.ExpiryDays < 0 {
 		return nil, fmt.Errorf("%w: expiry_days must be non-negative", ErrInvalidInput)
+	}
+	if upd.MaxSpeedMbps != nil {
+		if err := ValidateMaxSpeedMbps(*upd.MaxSpeedMbps); err != nil {
+			return nil, err
+		}
+	}
+	var normalizedCycle string
+	if upd.QuotaResetCycle != nil {
+		norm, err := NormalizeQuotaResetCycle(*upd.QuotaResetCycle)
+		if err != nil {
+			return nil, err
+		}
+		normalizedCycle = norm
 	}
 	var normalizedProtos string
 	if upd.Protocols != nil {
@@ -88,6 +104,7 @@ func (s *Store) UpdateUserAtomic(ctx context.Context, username string, upd UserU
 		return nil, fmt.Errorf("store: load user %q for atomic update: %w", username, err)
 	}
 
+	prevCycle, prevNext := u.QuotaResetCycle, u.NextQuotaResetAt
 	if upd.PasswordHash != nil {
 		u.PasswordHash = *upd.PasswordHash
 	}
@@ -127,11 +144,18 @@ func (s *Store) UpdateUserAtomic(ctx context.Context, username string, upd UserU
 	if upd.ExpiryDays != nil {
 		u.ExpiryDays = *upd.ExpiryDays
 	}
+	if upd.MaxSpeedMbps != nil {
+		u.MaxSpeedMbps = *upd.MaxSpeedMbps
+	}
+	if upd.QuotaResetCycle != nil {
+		u.QuotaResetCycle = normalizedCycle
+	}
 	if u.StartAfterFirstUse && u.ExpiryDays <= 0 && u.ExpiresAt.IsZero() {
 		return nil, fmt.Errorf("%w: start_after_first_use requires expiry_days > 0", ErrInvalidInput)
 	}
 
 	now := time.Now().UTC().Truncate(time.Second)
+	u.NextQuotaResetAt = ComputeUpdatedNextQuotaReset(prevCycle, u.QuotaResetCycle, prevNext, u.StartAfterFirstUse, u.ExpiresAt, now)
 	if upd.ClearExpiry ||
 		(upd.ExpiresAt != nil && (u.ExpiresAt.IsZero() || u.ExpiresAt.After(now))) ||
 		(u.StartAfterFirstUse && u.ExpiresAt.IsZero()) {
@@ -144,19 +168,22 @@ func (s *Store) UpdateUserAtomic(ctx context.Context, username string, upd UserU
 	}
 	u.UpdatedAt = now
 
-	var expUnix int64
+	var expUnix, nextResetUnix int64
 	if !u.ExpiresAt.IsZero() {
 		expUnix = u.ExpiresAt.UTC().Unix()
+	}
+	if !u.NextQuotaResetAt.IsZero() {
+		nextResetUnix = u.NextQuotaResetAt.UTC().Unix()
 	}
 	res, err := tx.ExecContext(ctx, `
 		UPDATE users
 		SET password_hash = ?, protocols = ?, allowed_inbounds = ?, group_name = ?, status = ?, locked = ?,
 		    max_devices = ?, quota_bytes = ?, alert_flags = ?, expires_at = ?, start_after_first_use = ?,
-		    expiry_days = ?, note = ?, updated_at = ?
+		    expiry_days = ?, note = ?, max_speed_mbps = ?, quota_reset_cycle = ?, next_quota_reset_at = ?, updated_at = ?
 		WHERE username = ?`,
 		u.PasswordHash, u.Protocols, u.AllowedInbounds, u.GroupName, u.Status, boolToInt(u.Locked),
 		u.MaxDevices, u.QuotaBytes, u.AlertFlags, expUnix, boolToInt(u.StartAfterFirstUse),
-		u.ExpiryDays, u.Note, u.UpdatedAt.Unix(), username,
+		u.ExpiryDays, u.Note, u.MaxSpeedMbps, u.QuotaResetCycle, nextResetUnix, u.UpdatedAt.Unix(), username,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("store: update user %q: %w", username, err)
