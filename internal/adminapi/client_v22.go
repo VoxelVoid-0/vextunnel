@@ -111,3 +111,46 @@ func (c *Client) BulkUsers(ctx context.Context, req BulkUsersRequest) (*BulkUser
 	}
 	return &out, nil
 }
+
+// ListPlans fetches all saved user plan presets via GET /v1/plans.
+func (c *Client) ListPlans(ctx context.Context) ([]PlanResponse, error) {
+	var resp struct {
+		Plans []PlanResponse `json:"plans"`
+	}
+	if err := c.doJSON(ctx, http.MethodGet, "/v1/plans", nil, &resp); err != nil {
+		return nil, err
+	}
+	return resp.Plans, nil
+}
+
+// CreatePlan creates a new user plan preset via POST /v1/plans.
+func (c *Client) CreatePlan(ctx context.Context, req CreatePlanRequest) (*PlanResponse, error) {
+	var out PlanResponse
+	if err := c.doJSON(ctx, http.MethodPost, "/v1/plans", req, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// ReplacePlan replaces an existing user plan preset via PUT /v1/plans/{id}.
+func (c *Client) ReplacePlan(ctx context.Context, id int64, req CreatePlanRequest) (*PlanResponse, error) {
+	var out PlanResponse
+	if err := c.doJSON(ctx, http.MethodPut, "/v1/plans/"+strconv.FormatInt(id, 10), req, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// PatchPlan partially updates a user plan preset via PATCH /v1/plans/{id}.
+func (c *Client) PatchPlan(ctx context.Context, id int64, req PatchPlanRequest) (*PlanResponse, error) {
+	var out PlanResponse
+	if err := c.doJSON(ctx, http.MethodPatch, "/v1/plans/"+strconv.FormatInt(id, 10), req, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// DeletePlan deletes a user plan preset via DELETE /v1/plans/{id}.
+func (c *Client) DeletePlan(ctx context.Context, id int64) error {
+	return c.doJSON(ctx, http.MethodDelete, "/v1/plans/"+strconv.FormatInt(id, 10), nil, nil)
+}

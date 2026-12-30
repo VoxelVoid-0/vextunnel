@@ -93,13 +93,18 @@ func (b *Bot) startNewUserWizard(ctx context.Context, cl *tgClient, chatID, msgI
 	rows := make([][]InlineKeyboardButton, 0, (end-start)/2+3)
 	var btnRow []InlineKeyboardButton
 	for _, p := range plans[start:end] {
-		fmt.Fprintf(&sb, "• <b>%s</b> — <code>%s</code> · <code>%s</code> · <code>%d dev</code> · <code>%s</code> · Inbounds: <code>%s</code>\n",
+		extra := formatPlanPolicyMeta(p.MaxSpeedMbps, p.QuotaResetCycle)
+		if extra != "" {
+			extra = " · " + extra
+		}
+		fmt.Fprintf(&sb, "• <b>%s</b> — <code>%s</code> · <code>%s</code> · <code>%d dev</code> · <code>%s</code> · Inbounds: <code>%s</code>%s\n",
 			esc(p.Name, 64),
 			esc(formatPlanQuota(p.QuotaBytes), 24),
 			esc(formatPlanExpiry(p.ExpiryDays, p.StartAfterFirstUse), 32),
 			p.MaxDevices,
 			esc(formatProtocols(p.Protocols), 48),
 			esc(formatInbounds(p.AllowedInbounds), 48),
+			extra,
 		)
 		btnRow = append(btnRow, InlineKeyboardButton{
 			Text:         "📦 " + shortLabel(p.Name, 20),
@@ -158,6 +163,12 @@ func (b *Bot) handleNewWizardCallback(ctx context.Context, cl *tgClient, cb *Cal
 		fmt.Fprintf(&sb, "• <b>Devices:</b> <code>%d</code> · <b>Protocols:</b> <code>%s</code>\n",
 			plan.MaxDevices, esc(formatProtocols(plan.Protocols), 48))
 		fmt.Fprintf(&sb, "• <b>Inbounds:</b> <code>%s</code>\n", esc(formatInbounds(plan.AllowedInbounds), 64))
+		if plan.MaxSpeedMbps > 0 {
+			fmt.Fprintf(&sb, "• <b>Speed Cap:</b> <code>%s</code>\n", esc(formatSpeedCap(plan.MaxSpeedMbps), 32))
+		}
+		if rc := formatPlanResetCycle(plan.QuotaResetCycle); rc != "" {
+			fmt.Fprintf(&sb, "• <b>Quota Reset:</b> <code>%s</code>\n", esc(rc, 32))
+		}
 		if plan.GroupName != "" {
 			fmt.Fprintf(&sb, "• <b>Group:</b> <code>%s</code>\n", esc(plan.GroupName, 64))
 		}
@@ -279,7 +290,9 @@ func (b *Bot) handleWizardTextInput(ctx context.Context, cl *tgClient, chatID in
 		AllowedInbounds:    plan.AllowedInbounds,
 		GroupName:          plan.GroupName,
 		MaxDevices:         plan.MaxDevices,
+		MaxSpeedMbps:       plan.MaxSpeedMbps,
 		QuotaBytes:         plan.QuotaBytes,
+		QuotaResetCycle:    plan.QuotaResetCycle,
 		StartAfterFirstUse: firstUse,
 		ExpiryDays:         expiryDays,
 		ExpiresAt:          expiresAt,
@@ -303,39 +316,9 @@ func (b *Bot) handleWizardTextInput(ctx context.Context, cl *tgClient, chatID in
 		b.opts.Accounting.SyncUser(created)
 	}
 	_ = b.opts.Store.RecordAudit(ctx, "admin_user_create", created.Username, auditActorBot,
-		fmt.Sprintf("plan=%s quota=%d max_devices=%d protocols=%s", plan.Name, created.QuotaBytes, created.MaxDevices, created.Protocols))
+		fmt.Sprintf("plan=%s quota=%d max_devices=%d max_speed_mbps=%d reset_cycle=%s protocols=%s",
+			plan.Name, created.QuotaBytes, created.MaxDevices, created.MaxSpeedMbps, created.QuotaResetCycle, created.Protocols))
 
 	b.sendNewUserConfigCard(ctx, cl, chatID, created, plan.Name, hasSSH, rawPass, now)
 	return true
-}
-
-func (b *Bot) sendNewUserConfigCard(ctx context.Context, cl *tgClient, chatID int64, u *store.User, planName string, hasSSH bool, rawPass string, now time.Time) {
-	var sb strings.Builder
-	fmt.Fprintf(&sb, "✅ <b>User Created:</b> <code>%s</code>\n", esc(u.Username, 64))
-	fmt.Fprintf(&sb, "<b>Plan:</b> <code>%s</code> · <b>Quota:</b> <code>%s</code> · <b>Expiry:</b> <code>%s</code>\n",
-		esc(planName, 64), esc(formatPlanQuota(u.QuotaBytes), 24), esc(formatExpirySummary(u, now), 48))
-	fmt.Fprintf(&sb, "<b>Devices:</b> <code>%d</code> · <b>Protocols:</b> <code>%s</code>\n", u.MaxDevices, esc(formatProtocols(u.Protocols), 48))
-	fmt.Fprintf(&sb, "<b>Inbounds:</b> <code>%s</code>\n", esc(formatInbounds(u.AllowedInbounds), 64))
-	if u.GroupName != "" {
-		fmt.Fprintf(&sb, "<b>Group:</b> <code>%s</code>\n", esc(u.GroupName, 64))
-	}
-
-	passOnce := ""
-	if hasSSH {
-		passOnce = rawPass
-	}
-	b.writeConfigSections(ctx, &sb, u, hasSSH, passOnce)
-
-	markup := &InlineKeyboardMarkup{
-		InlineKeyboard: [][]InlineKeyboardButton{
-			{
-				{Text: "👤 Manage User", CallbackData: fmt.Sprintf("u:v:%d:0", u.ID)},
-				{Text: "✨ New User", CallbackData: "n:p:0"},
-			},
-			{
-				{Text: "🏠 Menu", CallbackData: "m:home"},
-			},
-		},
-	}
-	b.sendOrEdit(ctx, cl, chatID, 0, sb.String(), "Created user "+u.Username, markup)
 }

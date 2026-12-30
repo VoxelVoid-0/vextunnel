@@ -92,6 +92,8 @@ func (a *App) cmdUsersCreate(ctx context.Context, args []string) error {
 	inboundsFlag := fs.String("inbounds", "", "comma-separated allowed inbound IDs (empty/all = unrestricted)")
 	groupName := fs.String("group", "", "user group name")
 	quotaStr := fs.String("quota-gb", "0", "monthly/total quota in GB (0 = unlimited)")
+	speedMbps := fs.Int("speed", 0, "bandwidth speed cap in Mbps (0 = unlimited)")
+	resetCycle := fs.String("reset-cycle", store.QuotaResetNone, "recurring quota reset cycle (none|weekly|monthly)")
 	days := fs.Int("days", 0, "expiry in days from now (0 = never)")
 	maxDevices := fs.Int("max-devices", 1, "concurrent device limit")
 	note := fs.String("note", "", "admin note")
@@ -108,6 +110,13 @@ func (a *App) cmdUsersCreate(ctx context.Context, args []string) error {
 	}
 	if *days < 0 {
 		return fmt.Errorf("%w: -days must be >= 0", ErrUsage)
+	}
+	if err := store.ValidateMaxSpeedMbps(*speedMbps); err != nil {
+		return fmt.Errorf("%w: %v", ErrUsage, err)
+	}
+	normResetCycle, err := store.NormalizeQuotaResetCycle(*resetCycle)
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrUsage, err)
 	}
 	quotaBytes, err := ParseQuotaGB(*quotaStr)
 	if err != nil {
@@ -161,11 +170,13 @@ func (a *App) cmdUsersCreate(ctx context.Context, args []string) error {
 		Protocols:       protoList,
 		AllowedInbounds: allowedInbounds,
 		GroupName:       strings.TrimSpace(*groupName),
-		MaxDevices: *maxDevices,
-		QuotaBytes: quotaBytes,
-		ExpiresAt:  exp,
-		Locked:     *locked,
-		Note:       *note,
+		MaxDevices:      *maxDevices,
+		MaxSpeedMbps:    *speedMbps,
+		QuotaBytes:      quotaBytes,
+		QuotaResetCycle: normResetCycle,
+		ExpiresAt:       exp,
+		Locked:          *locked,
+		Note:            *note,
 	})
 	if err != nil {
 		return err
@@ -187,6 +198,8 @@ func (a *App) cmdUsersUpdate(ctx context.Context, args []string) error {
 	inboundsFlag := fs.String("inbounds", "", "comma-separated allowed inbound IDs (empty/all = unrestricted)")
 	groupName := fs.String("group", "", "user group name")
 	quotaStr := fs.String("quota-gb", "", "new quota in GB (0 = unlimited)")
+	speedMbps := fs.Int("speed", -1, "bandwidth speed cap in Mbps (0 = unlimited)")
+	resetCycle := fs.String("reset-cycle", "", "recurring quota reset cycle (none|weekly|monthly)")
 	days := fs.Int("days", -1, "set expiry N days from now (0 clears expiry)")
 	clearExpiry := fs.Bool("clear-expiry", false, "clear account expiry")
 	maxDevices := fs.Int("max-devices", 0, "new max concurrent devices (>= 1)")
@@ -246,6 +259,19 @@ func (a *App) cmdUsersUpdate(ctx context.Context, args []string) error {
 			return fmt.Errorf("%w: %v", ErrUsage, err)
 		}
 		req.QuotaBytes = &qb
+	}
+	if setFlags["speed"] {
+		if err := store.ValidateMaxSpeedMbps(*speedMbps); err != nil {
+			return fmt.Errorf("%w: %v", ErrUsage, err)
+		}
+		req.MaxSpeedMbps = speedMbps
+	}
+	if setFlags["reset-cycle"] {
+		normCycle, err := store.NormalizeQuotaResetCycle(*resetCycle)
+		if err != nil {
+			return fmt.Errorf("%w: %v", ErrUsage, err)
+		}
+		req.QuotaResetCycle = &normCycle
 	}
 	if setFlags["max-devices"] {
 		if *maxDevices < 1 {

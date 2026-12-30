@@ -42,6 +42,11 @@ type subJSONResponse struct {
 	RemainingHuman    string         `json:"remaining_human"`
 	ActiveSessions    int            `json:"active_sessions"`
 	MaxDevices        int            `json:"max_devices"`
+	MaxSpeedMbps      int            `json:"max_speed_mbps,omitempty"`
+	SpeedCapText      string         `json:"speed_cap_text,omitempty"`
+	QuotaResetCycle   string         `json:"quota_reset_cycle,omitempty"`
+	NextQuotaResetAt  *time.Time     `json:"next_quota_reset_at,omitempty"`
+	QuotaResetText    string         `json:"quota_reset_text,omitempty"`
 	ExpiresAt         *time.Time     `json:"expires_at,omitempty"`
 	ExpiresText       string         `json:"expires_text"`
 	DaysLeftText      string         `json:"days_left_text"`
@@ -72,6 +77,10 @@ type pageView struct {
 	RemainingText        string
 	ActiveSessions       int
 	MaxDevices           int
+	HasSpeedCap          bool
+	SpeedCapText         string
+	HasQuotaReset        bool
+	QuotaResetText       string
 	ExpiresText          string
 	DaysLeftText         string
 	Note                 string
@@ -150,6 +159,7 @@ func (s *Server) handleSub(w http.ResponseWriter, r *http.Request) {
 	effectiveStatus := u.EffectiveStatus(now, pendUp+pendDown)
 	statusKey, statusLabel := formatStatusLabel(effectiveStatus)
 	expText, daysLeftText := formatExpiryForUser(u, now)
+	policyMeta := formatPortalPolicyMeta(u, now)
 	endpoints := resolvePortalEndpointsForUser(s.opts, *u)
 	var activeEp endpointView
 	if len(endpoints) > 0 {
@@ -198,6 +208,11 @@ func (s *Server) handleSub(w http.ResponseWriter, r *http.Request) {
 			RemainingHuman:    usage.remainingHuman,
 			ActiveSessions:    activeSess,
 			MaxDevices:        u.MaxDevices,
+			MaxSpeedMbps:      policyMeta.MaxSpeedMbps,
+			SpeedCapText:      policyMeta.SpeedCapText,
+			QuotaResetCycle:   policyMeta.QuotaResetCycle,
+			NextQuotaResetAt:  policyMeta.NextQuotaResetAt,
+			QuotaResetText:    policyMeta.QuotaResetText,
 			ExpiresAt:         exp,
 			ExpiresText:       expText,
 			DaysLeftText:      daysLeftText,
@@ -279,6 +294,10 @@ func (s *Server) handleSub(w http.ResponseWriter, r *http.Request) {
 		RemainingText:        usage.remainingHuman,
 		ActiveSessions:       activeSess,
 		MaxDevices:           u.MaxDevices,
+		HasSpeedCap:          policyMeta.SpeedCapText != "",
+		SpeedCapText:         policyMeta.SpeedCapText,
+		HasQuotaReset:        policyMeta.QuotaResetText != "",
+		QuotaResetText:       policyMeta.QuotaResetText,
 		ExpiresText:          expText,
 		DaysLeftText:         daysLeftText,
 		Note:                 u.Note,

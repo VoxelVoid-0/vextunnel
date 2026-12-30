@@ -203,6 +203,58 @@ func formatPlanExpiry(days int, firstUse bool) string {
 	return fmt.Sprintf("%dd", days)
 }
 
+func formatSpeedCap(mbps int) string {
+	if mbps <= 0 {
+		return "Unlimited"
+	}
+	return fmt.Sprintf("%d Mbps", mbps)
+}
+
+func formatPlanResetCycle(cycle string) string {
+	switch strings.ToLower(strings.TrimSpace(cycle)) {
+	case store.QuotaResetWeekly:
+		return "Weekly (7d)"
+	case store.QuotaResetMonthly:
+		return "Monthly (30d)"
+	default:
+		return ""
+	}
+}
+
+func formatQuotaResetSummary(u *store.User, now time.Time) string {
+	if u == nil {
+		return ""
+	}
+	var label string
+	switch strings.ToLower(strings.TrimSpace(u.QuotaResetCycle)) {
+	case store.QuotaResetWeekly:
+		label = "Weekly"
+	case store.QuotaResetMonthly:
+		label = "Monthly"
+	default:
+		return ""
+	}
+	if u.NextQuotaResetAt.IsZero() {
+		return label + " (starts on first connect)"
+	}
+	nextUTC := u.NextQuotaResetAt.UTC()
+	if !now.IsZero() && !nextUTC.After(now.UTC()) {
+		return fmt.Sprintf("%s (due: %s)", label, nextUTC.Format("2006-01-02 15:04 UTC"))
+	}
+	return fmt.Sprintf("%s (next: %s)", label, nextUTC.Format("2006-01-02 15:04 UTC"))
+}
+
+func formatPlanPolicyMeta(maxSpeedMbps int, resetCycle string) string {
+	var parts []string
+	if maxSpeedMbps > 0 {
+		parts = append(parts, fmt.Sprintf("<code>%s</code>", esc(formatSpeedCap(maxSpeedMbps), 24)))
+	}
+	if rc := formatPlanResetCycle(resetCycle); rc != "" {
+		parts = append(parts, fmt.Sprintf("<code>↻ %s</code>", esc(rc, 24)))
+	}
+	return strings.Join(parts, " · ")
+}
+
 func statusEmoji(status string) string {
 	switch status {
 	case store.StatusActive:

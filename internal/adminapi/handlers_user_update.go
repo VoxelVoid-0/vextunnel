@@ -1,14 +1,106 @@
 package adminapi
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"strings"
 	"time"
 
+	"github.com/VoxelVoid-0/vextunnel/internal/accounting"
+	"github.com/VoxelVoid-0/vextunnel/internal/portal"
 	"github.com/VoxelVoid-0/vextunnel/internal/security"
 	"github.com/VoxelVoid-0/vextunnel/internal/store"
 )
+
+func (s *Server) activePortalTitle(ctx context.Context) string {
+	title, _ := portal.ResolvePortalBranding(ctx, s.opts.Store, s.opts.Portal.Title, "")
+	return title
+}
+
+func (s *Server) toUserResponse(ctx context.Context, u *store.User) UserResponse {
+	var m accounting.UserLiveMetrics
+	if s.opts.Accounting != nil {
+		m = s.opts.Accounting.UserLiveMetrics(u.Username)
+	}
+	return s.toUserResponseWithMetrics(u, m, s.activePortalTitle(ctx))
+}
+
+func (s *Server) toUserResponseWithMetrics(u *store.User, m accounting.UserLiveMetrics, portalTitle string) UserResponse {
+	var exp *time.Time
+	if !u.ExpiresAt.IsZero() {
+		t := u.ExpiresAt.UTC()
+		exp = &t
+	}
+	var lastConn *time.Time
+	if !u.LastConnectedAt.IsZero() {
+		t := u.LastConnectedAt.UTC()
+		lastConn = &t
+	}
+	var nextReset *time.Time
+	if !u.NextQuotaResetAt.IsZero() {
+		t := u.NextQuotaResetAt.UTC()
+		nextReset = &t
+	}
+	resetCycle := u.QuotaResetCycle
+	if resetCycle == "" {
+		resetCycle = store.QuotaResetNone
+	}
+	protos := store.SplitProtocols(u.Protocols)
+	if len(protos) == 0 {
+		protos = []string{store.ProtoSSH}
+	}
+	allowedInbounds := store.SplitInbounds(u.AllowedInbounds)
+	if allowedInbounds == nil {
+		allowedInbounds = []string{}
+	}
+	orphanedInbounds := s.orphanedInboundsFor(allowedInbounds)
+	var vlessURIs []string
+	for _, link := range portal.BuildVLESSURIs(*u, s.opts.Portal.PublicHost, portalTitle, s.opts.VLESS, s.opts.Listeners) {
+		vlessURIs = append(vlessURIs, link.URI)
+	}
+
+	pendingTotal := m.PendingUp + m.PendingDown
+	effectiveStatus := u.EffectiveStatus(time.Now().UTC(), pendingTotal)
+	return UserResponse{
+		Username:           u.Username,
+		UUID:               u.UUID,
+		Protocols:          protos,
+		AllowedInbounds:    allowedInbounds,
+		OrphanedInbounds:   orphanedInbounds,
+		SubToken:           u.SubToken,
+		SubURL:             s.opts.Portal.SubURL(u.SubToken),
+		GroupName:          u.GroupName,
+		Status:             effectiveStatus,
+		Locked:             u.IsLocked(),
+		MaxDevices:         u.MaxDevices,
+		MaxSpeedMbps:       u.MaxSpeedMbps,
+		QuotaBytes:         u.QuotaBytes,
+		QuotaResetCycle:    resetCycle,
+		NextQuotaResetAt:   nextReset,
+		UsedUpBytes:        u.UsedUpBytes,
+		UsedDownBytes:      u.UsedDownBytes,
+		UsedBytes:          u.UsedBytes,
+		PendingUpBytes:     m.PendingUp,
+		PendingDnBytes:     m.PendingDown,
+		LiveUsedBytes:      u.UsedBytes + pendingTotal,
+		ActiveSessions:     m.ActiveSessions,
+		Online:             m.ActiveSessions > 0,
+		ActiveDevices:      m.ActiveDevices,
+		ActiveStreams:      m.ActiveSessions,
+		LiveUpBPS:          m.LiveUpBPS,
+		LiveDownBPS:        m.LiveDownBPS,
+		StartAfterFirstUse: u.StartAfterFirstUse,
+		ExpiryDays:         u.ExpiryDays,
+		ExpiresAt:          exp,
+		LastConnectedAt:    lastConn,
+		LastClientIP:       u.LastClientIP,
+		VLESSURIs:          vlessURIs,
+		Note:               u.Note,
+		CreatedAt:          u.CreatedAt,
+		UpdatedAt:          u.UpdatedAt,
+	}
+}
 
 // UpdateUserRequest defines the partial-update payload for modifying a VPN user.
 type UpdateUserRequest struct {
@@ -17,7 +109,9 @@ type UpdateUserRequest struct {
 	AllowedInbounds    *[]string  `json:"allowed_inbounds"`
 	GroupName          *string    `json:"group_name"`
 	MaxDevices         *int       `json:"max_devices"`
+	MaxSpeedMbps       *int       `json:"max_speed_mbps"`
 	QuotaBytes         *int64     `json:"quota_bytes"`
+	QuotaResetCycle    *string    `json:"quota_reset_cycle"`
 	StartAfterFirstUse *bool      `json:"start_after_first_use"`
 	ExpiryDays         *int       `json:"expiry_days"`
 	ExpiresAt          *time.Time `json:"expires_at"`
@@ -36,8 +130,9 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.Password == nil && req.Protocols == nil && req.AllowedInbounds == nil && req.GroupName == nil &&
-		req.MaxDevices == nil && req.QuotaBytes == nil && req.StartAfterFirstUse == nil &&
-		req.ExpiryDays == nil && req.ExpiresAt == nil && !req.ClearExpiry && req.Locked == nil && req.Note == nil {
+		req.MaxDevices == nil && req.MaxSpeedMbps == nil && req.QuotaBytes == nil && req.QuotaResetCycle == nil &&
+		req.StartAfterFirstUse == nil && req.ExpiryDays == nil && req.ExpiresAt == nil && !req.ClearExpiry &&
+		req.Locked == nil && req.Note == nil {
 		writeError(w, http.StatusBadRequest, "no updatable fields provided")
 		return
 	}
@@ -49,9 +144,24 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "max_devices must be >= 1")
 		return
 	}
+	if req.MaxSpeedMbps != nil {
+		if err := store.ValidateMaxSpeedMbps(*req.MaxSpeedMbps); err != nil {
+			writeError(w, http.StatusBadRequest, trimStoreInputErr(err))
+			return
+		}
+	}
 	if req.QuotaBytes != nil && *req.QuotaBytes < 0 {
 		writeError(w, http.StatusBadRequest, "quota_bytes must be >= 0")
 		return
+	}
+	var normResetCycle string
+	if req.QuotaResetCycle != nil {
+		norm, err := store.NormalizeQuotaResetCycle(*req.QuotaResetCycle)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, trimStoreInputErr(err))
+			return
+		}
+		normResetCycle = norm
 	}
 	if req.ExpiryDays != nil && *req.ExpiryDays < 0 {
 		writeError(w, http.StatusBadRequest, "expiry_days must be >= 0")
@@ -103,6 +213,14 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 		upd.QuotaBytes = req.QuotaBytes
 		changed = append(changed, fmt.Sprintf("quota=%d", *req.QuotaBytes))
 	}
+	if req.MaxSpeedMbps != nil {
+		upd.MaxSpeedMbps = req.MaxSpeedMbps
+		changed = append(changed, fmt.Sprintf("max_speed_mbps=%d", *req.MaxSpeedMbps))
+	}
+	if req.QuotaResetCycle != nil {
+		upd.QuotaResetCycle = &normResetCycle
+		changed = append(changed, "reset_cycle="+normResetCycle)
+	}
 	if req.MaxDevices != nil {
 		upd.MaxDevices = req.MaxDevices
 		changed = append(changed, fmt.Sprintf("max_devices=%d", *req.MaxDevices))
@@ -138,6 +256,7 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.opts.Accounting != nil {
+		s.opts.Accounting.SetUserSpeedLimit(name, updated.MaxSpeedMbps)
 		s.opts.Accounting.SyncUser(updated)
 		if req.MaxDevices != nil && s.opts.Accounting.UserLiveMetrics(name).ActiveDevices > updated.MaxDevices {
 			s.opts.Accounting.KickUser(name)

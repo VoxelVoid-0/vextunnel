@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/VoxelVoid-0/vextunnel/internal/accounting"
 	"github.com/VoxelVoid-0/vextunnel/internal/portal"
@@ -169,6 +170,12 @@ func (b *Bot) sendUserCard(ctx context.Context, cl *tgClient, chatID, msgID, use
 	}
 	fmt.Fprintf(&sb, "<b>Traffic:</b> <code>%s</code>\n", esc(formatQuotaSummary(totalUsed, u.QuotaBytes), 64))
 	fmt.Fprintf(&sb, "• Up / Down: ↑ <code>%s</code> / ↓ <code>%s</code>\n", esc(formatBytes(totalUp), 24), esc(formatBytes(totalDown), 24))
+	if u.MaxSpeedMbps > 0 {
+		fmt.Fprintf(&sb, "<b>Speed Cap:</b> <code>%s</code>\n", esc(formatSpeedCap(u.MaxSpeedMbps), 32))
+	}
+	if resetSummary := formatQuotaResetSummary(u, now); resetSummary != "" {
+		fmt.Fprintf(&sb, "<b>Quota Reset:</b> <code>%s</code>\n", esc(resetSummary, 64))
+	}
 	fmt.Fprintf(&sb, "<b>Expiry:</b> <code>%s</code>\n", esc(formatExpirySummary(u, now), 64))
 	fmt.Fprintf(&sb, "<b>Sessions:</b> <code>%d</code> active (<code>%d</code>/<code>%d</code> devices) · ↑ <code>%s</code> / ↓ <code>%s</code>\n",
 		live.ActiveSessions, live.ActiveDevices, u.MaxDevices,
@@ -283,4 +290,41 @@ func (b *Bot) sendUserConfig(ctx context.Context, cl *tgClient, chatID, userID i
 		},
 	}
 	b.sendOrEdit(ctx, cl, chatID, 0, sb.String(), "Config for "+u.Username, markup)
+}
+
+func (b *Bot) sendNewUserConfigCard(ctx context.Context, cl *tgClient, chatID int64, u *store.User, planName string, hasSSH bool, rawPass string, now time.Time) {
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "✅ <b>User Created:</b> <code>%s</code>\n", esc(u.Username, 64))
+	fmt.Fprintf(&sb, "<b>Plan:</b> <code>%s</code> · <b>Quota:</b> <code>%s</code> · <b>Expiry:</b> <code>%s</code>\n",
+		esc(planName, 64), esc(formatPlanQuota(u.QuotaBytes), 24), esc(formatExpirySummary(u, now), 48))
+	fmt.Fprintf(&sb, "<b>Devices:</b> <code>%d</code> · <b>Protocols:</b> <code>%s</code>\n", u.MaxDevices, esc(formatProtocols(u.Protocols), 48))
+	fmt.Fprintf(&sb, "<b>Inbounds:</b> <code>%s</code>\n", esc(formatInbounds(u.AllowedInbounds), 64))
+	if u.MaxSpeedMbps > 0 {
+		fmt.Fprintf(&sb, "<b>Speed Cap:</b> <code>%s</code>\n", esc(formatSpeedCap(u.MaxSpeedMbps), 32))
+	}
+	if resetSummary := formatQuotaResetSummary(u, now); resetSummary != "" {
+		fmt.Fprintf(&sb, "<b>Quota Reset:</b> <code>%s</code>\n", esc(resetSummary, 64))
+	}
+	if u.GroupName != "" {
+		fmt.Fprintf(&sb, "<b>Group:</b> <code>%s</code>\n", esc(u.GroupName, 64))
+	}
+
+	passOnce := ""
+	if hasSSH {
+		passOnce = rawPass
+	}
+	b.writeConfigSections(ctx, &sb, u, hasSSH, passOnce)
+
+	markup := &InlineKeyboardMarkup{
+		InlineKeyboard: [][]InlineKeyboardButton{
+			{
+				{Text: "👤 Manage User", CallbackData: fmt.Sprintf("u:v:%d:0", u.ID)},
+				{Text: "✨ New User", CallbackData: "n:p:0"},
+			},
+			{
+				{Text: "🏠 Menu", CallbackData: "m:home"},
+			},
+		},
+	}
+	b.sendOrEdit(ctx, cl, chatID, 0, sb.String(), "Created user "+u.Username, markup)
 }

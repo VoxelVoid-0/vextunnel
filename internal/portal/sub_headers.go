@@ -2,13 +2,57 @@ package portal
 
 import (
 	"encoding/base64"
+	"fmt"
 	"net"
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/VoxelVoid-0/vextunnel/internal/store"
 )
+
+type portalPolicyMeta struct {
+	MaxSpeedMbps     int
+	SpeedCapText     string
+	QuotaResetCycle  string
+	NextQuotaResetAt *time.Time
+	QuotaResetText   string
+}
+
+func formatPortalPolicyMeta(u *store.User, now time.Time) portalPolicyMeta {
+	if u == nil {
+		return portalPolicyMeta{}
+	}
+	var meta portalPolicyMeta
+	if u.MaxSpeedMbps > 0 {
+		meta.MaxSpeedMbps = u.MaxSpeedMbps
+		meta.SpeedCapText = fmt.Sprintf("%d Mbps", u.MaxSpeedMbps)
+	}
+	cycle := strings.ToLower(strings.TrimSpace(u.QuotaResetCycle))
+	var label string
+	switch cycle {
+	case store.QuotaResetWeekly:
+		label = "Weekly"
+	case store.QuotaResetMonthly:
+		label = "Monthly"
+	default:
+		return meta
+	}
+	meta.QuotaResetCycle = cycle
+	if u.NextQuotaResetAt.IsZero() {
+		meta.QuotaResetText = label + " · On first connect"
+		return meta
+	}
+	nextUTC := u.NextQuotaResetAt.UTC()
+	meta.NextQuotaResetAt = &nextUTC
+	if !now.IsZero() && !nextUTC.After(now.UTC()) {
+		meta.QuotaResetText = label + " · Due soon"
+	} else {
+		meta.QuotaResetText = fmt.Sprintf("%s · %s UTC", label, nextUTC.Format("2006-01-02 15:04"))
+	}
+	return meta
+}
 
 func (s *Server) serveMachineSub(
 	w http.ResponseWriter,

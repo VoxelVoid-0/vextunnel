@@ -51,6 +51,18 @@ func WriteUserDetail(w io.Writer, cfg config.Config, u *adminapi.UserResponse, n
 	fmt.Fprintf(tw, "Live Usage:\t%s / %s (DB: %s, Pending: +%s)\n",
 		FormatBytes(u.LiveUsedBytes), quota, FormatBytes(u.UsedBytes),
 		FormatBytes(u.PendingUpBytes+u.PendingDnBytes))
+	speedStr := "Unlimited"
+	if u.MaxSpeedMbps > 0 {
+		speedStr = fmt.Sprintf("%d Mbps", u.MaxSpeedMbps)
+	}
+	fmt.Fprintf(tw, "Speed Cap:\t%s\n", speedStr)
+	if u.QuotaResetCycle == store.QuotaResetWeekly || u.QuotaResetCycle == store.QuotaResetMonthly {
+		resetStr := u.QuotaResetCycle + " (starts on first connect)"
+		if u.NextQuotaResetAt != nil && !u.NextQuotaResetAt.IsZero() {
+			resetStr = fmt.Sprintf("%s (next: %s)", u.QuotaResetCycle, u.NextQuotaResetAt.UTC().Format("2006-01-02 15:04 UTC"))
+		}
+		fmt.Fprintf(tw, "Quota Reset:\t%s\n", resetStr)
+	}
 	activeDev := userActiveDevices(*u)
 	if u.ActiveSessions > 0 && u.ActiveSessions != activeDev {
 		fmt.Fprintf(tw, "Devices:\t%d active / %d max (streams: %d)\n", activeDev, u.MaxDevices, u.ActiveSessions)

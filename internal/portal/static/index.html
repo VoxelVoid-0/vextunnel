@@ -1257,6 +1257,14 @@ body {
             <div class="stat-label">Active Devices</div>
             <div id="devices-val" class="stat-value">{{.ActiveSessions}} / {{.MaxDevices}}</div>
           </div>
+          <div id="speed-cap-tile" class="stat-tile{{if not .HasSpeedCap}} is-hidden{{end}}">
+            <div class="stat-label">Speed Limit</div>
+            <div id="speed-cap-val" class="stat-value">{{.SpeedCapText}}</div>
+          </div>
+          <div id="quota-reset-tile" class="stat-tile{{if not .HasQuotaReset}} is-hidden{{end}}">
+            <div class="stat-label">Quota Reset</div>
+            <div id="quota-reset-val" class="stat-value">{{.QuotaResetText}}</div>
+          </div>
         </div>
       </div>
     </div>
@@ -2124,6 +2132,18 @@ body {
           }
           if (data.expires_text) {
             setText('expires-val', data.expires_text);
+          }
+          var speedTile = document.getElementById('speed-cap-tile');
+          if (speedTile) {
+            var speedText = typeof data.speed_cap_text === 'string' ? data.speed_cap_text.trim() : '';
+            setText('speed-cap-val', speedText);
+            speedTile.classList.toggle('is-hidden', !speedText);
+          }
+          var resetTile = document.getElementById('quota-reset-tile');
+          if (resetTile) {
+            var resetText = typeof data.quota_reset_text === 'string' ? data.quota_reset_text.trim() : '';
+            setText('quota-reset-val', resetText);
+            resetTile.classList.toggle('is-hidden', !resetText);
           }
 
           var pill = document.getElementById('status-pill');

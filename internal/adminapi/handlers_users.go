@@ -1,7 +1,6 @@
 package adminapi
 
 import (
-	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
@@ -13,7 +12,6 @@ import (
 	"time"
 
 	"github.com/VoxelVoid-0/vextunnel/internal/accounting"
-	"github.com/VoxelVoid-0/vextunnel/internal/portal"
 	"github.com/VoxelVoid-0/vextunnel/internal/security"
 	"github.com/VoxelVoid-0/vextunnel/internal/store"
 )
@@ -34,7 +32,10 @@ type UserResponse struct {
 	Status             string     `json:"status"`
 	Locked             bool       `json:"locked"`
 	MaxDevices         int        `json:"max_devices"`
+	MaxSpeedMbps       int        `json:"max_speed_mbps"`
 	QuotaBytes         int64      `json:"quota_bytes"`
+	QuotaResetCycle    string     `json:"quota_reset_cycle"`
+	NextQuotaResetAt   *time.Time `json:"next_quota_reset_at,omitempty"`
 	UsedUpBytes        int64      `json:"used_up_bytes"`
 	UsedDownBytes      int64      `json:"used_down_bytes"`
 	UsedBytes          int64      `json:"used_bytes"`
@@ -66,89 +67,14 @@ type CreateUserRequest struct {
 	AllowedInbounds    []string   `json:"allowed_inbounds,omitempty"`
 	GroupName          string     `json:"group_name,omitempty"`
 	MaxDevices         int        `json:"max_devices"`
+	MaxSpeedMbps       int        `json:"max_speed_mbps,omitempty"`
 	QuotaBytes         int64      `json:"quota_bytes"`
+	QuotaResetCycle    string     `json:"quota_reset_cycle,omitempty"`
 	StartAfterFirstUse bool       `json:"start_after_first_use,omitempty"`
 	ExpiryDays         int        `json:"expiry_days,omitempty"`
 	ExpiresAt          *time.Time `json:"expires_at"`
 	Locked             bool       `json:"locked"`
 	Note               string     `json:"note"`
-}
-
-func (s *Server) activePortalTitle(ctx context.Context) string {
-	title, _ := portal.ResolvePortalBranding(ctx, s.opts.Store, s.opts.Portal.Title, "")
-	return title
-}
-
-func (s *Server) toUserResponse(ctx context.Context, u *store.User) UserResponse {
-	var m accounting.UserLiveMetrics
-	if s.opts.Accounting != nil {
-		m = s.opts.Accounting.UserLiveMetrics(u.Username)
-	}
-	return s.toUserResponseWithMetrics(u, m, s.activePortalTitle(ctx))
-}
-
-func (s *Server) toUserResponseWithMetrics(u *store.User, m accounting.UserLiveMetrics, portalTitle string) UserResponse {
-	var exp *time.Time
-	if !u.ExpiresAt.IsZero() {
-		t := u.ExpiresAt.UTC()
-		exp = &t
-	}
-	var lastConn *time.Time
-	if !u.LastConnectedAt.IsZero() {
-		t := u.LastConnectedAt.UTC()
-		lastConn = &t
-	}
-	protos := store.SplitProtocols(u.Protocols)
-	if len(protos) == 0 {
-		protos = []string{store.ProtoSSH}
-	}
-	allowedInbounds := store.SplitInbounds(u.AllowedInbounds)
-	if allowedInbounds == nil {
-		allowedInbounds = []string{}
-	}
-	orphanedInbounds := s.orphanedInboundsFor(allowedInbounds)
-	var vlessURIs []string
-	for _, link := range portal.BuildVLESSURIs(*u, s.opts.Portal.PublicHost, portalTitle, s.opts.VLESS, s.opts.Listeners) {
-		vlessURIs = append(vlessURIs, link.URI)
-	}
-
-	pendingTotal := m.PendingUp + m.PendingDown
-	effectiveStatus := u.EffectiveStatus(time.Now().UTC(), pendingTotal)
-	return UserResponse{
-		Username:           u.Username,
-		UUID:               u.UUID,
-		Protocols:          protos,
-		AllowedInbounds:    allowedInbounds,
-		OrphanedInbounds:   orphanedInbounds,
-		SubToken:           u.SubToken,
-		SubURL:             s.opts.Portal.SubURL(u.SubToken),
-		GroupName:          u.GroupName,
-		Status:             effectiveStatus,
-		Locked:             u.IsLocked(),
-		MaxDevices:         u.MaxDevices,
-		QuotaBytes:         u.QuotaBytes,
-		UsedUpBytes:        u.UsedUpBytes,
-		UsedDownBytes:      u.UsedDownBytes,
-		UsedBytes:          u.UsedBytes,
-		PendingUpBytes:     m.PendingUp,
-		PendingDnBytes:     m.PendingDown,
-		LiveUsedBytes:      u.UsedBytes + pendingTotal,
-		ActiveSessions:     m.ActiveSessions,
-		Online:             m.ActiveSessions > 0,
-		ActiveDevices:      m.ActiveDevices,
-		ActiveStreams:      m.ActiveSessions,
-		LiveUpBPS:          m.LiveUpBPS,
-		LiveDownBPS:        m.LiveDownBPS,
-		StartAfterFirstUse: u.StartAfterFirstUse,
-		ExpiryDays:         u.ExpiryDays,
-		ExpiresAt:          exp,
-		LastConnectedAt:    lastConn,
-		LastClientIP:       u.LastClientIP,
-		VLESSURIs:          vlessURIs,
-		Note:               u.Note,
-		CreatedAt:          u.CreatedAt,
-		UpdatedAt:          u.UpdatedAt,
-	}
 }
 
 func (s *Server) handleListGroups(w http.ResponseWriter, r *http.Request) {
@@ -259,6 +185,15 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "max_devices, quota_bytes, and expiry_days must be non-negative")
 		return
 	}
+	if err := store.ValidateMaxSpeedMbps(req.MaxSpeedMbps); err != nil {
+		writeError(w, http.StatusBadRequest, trimStoreInputErr(err))
+		return
+	}
+	normCycle, err := store.NormalizeQuotaResetCycle(req.QuotaResetCycle)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, trimStoreInputErr(err))
+		return
+	}
 	if req.StartAfterFirstUse && req.ExpiryDays <= 0 {
 		writeError(w, http.StatusBadRequest, "expiry_days must be > 0 when start_after_first_use is enabled")
 		return
@@ -311,7 +246,9 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 		AllowedInbounds:    normInbounds,
 		GroupName:          req.GroupName,
 		MaxDevices:         req.MaxDevices,
+		MaxSpeedMbps:       req.MaxSpeedMbps,
 		QuotaBytes:         req.QuotaBytes,
+		QuotaResetCycle:    normCycle,
 		StartAfterFirstUse: req.StartAfterFirstUse,
 		ExpiryDays:         req.ExpiryDays,
 		ExpiresAt:          exp,
@@ -324,6 +261,7 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 	}
 
 	_ = s.opts.Store.RecordAudit(r.Context(), "admin_user_create", username, auditClientIP(r.Context()),
-		fmt.Sprintf("quota=%d max_devices=%d protocols=%s", created.QuotaBytes, created.MaxDevices, created.Protocols))
+		fmt.Sprintf("quota=%d max_devices=%d max_speed_mbps=%d reset_cycle=%s protocols=%s",
+			created.QuotaBytes, created.MaxDevices, created.MaxSpeedMbps, created.QuotaResetCycle, created.Protocols))
 	writeJSON(w, http.StatusCreated, s.toUserResponse(r.Context(), created))
 }

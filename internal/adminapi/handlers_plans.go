@@ -16,9 +16,11 @@ type PlanResponse struct {
 	ID                 int64     `json:"id"`
 	Name               string    `json:"name"`
 	QuotaBytes         int64     `json:"quota_bytes"`
+	QuotaResetCycle    string    `json:"quota_reset_cycle"`
 	ExpiryDays         int       `json:"expiry_days"`
 	StartAfterFirstUse bool      `json:"start_after_first_use"`
 	MaxDevices         int       `json:"max_devices"`
+	MaxSpeedMbps       int       `json:"max_speed_mbps"`
 	Protocols          []string  `json:"protocols"`
 	AllowedInbounds    []string  `json:"allowed_inbounds"`
 	GroupName          string    `json:"group_name,omitempty"`
@@ -31,9 +33,11 @@ type PlanResponse struct {
 type CreatePlanRequest struct {
 	Name               string   `json:"name"`
 	QuotaBytes         int64    `json:"quota_bytes"`
+	QuotaResetCycle    string   `json:"quota_reset_cycle,omitempty"`
 	ExpiryDays         int      `json:"expiry_days"`
 	StartAfterFirstUse bool     `json:"start_after_first_use"`
 	MaxDevices         int      `json:"max_devices"`
+	MaxSpeedMbps       int      `json:"max_speed_mbps,omitempty"`
 	Protocols          []string `json:"protocols"`
 	AllowedInbounds    []string `json:"allowed_inbounds,omitempty"`
 	GroupName          string   `json:"group_name"`
@@ -44,9 +48,11 @@ type CreatePlanRequest struct {
 type PatchPlanRequest struct {
 	Name               *string   `json:"name"`
 	QuotaBytes         *int64    `json:"quota_bytes"`
+	QuotaResetCycle    *string   `json:"quota_reset_cycle"`
 	ExpiryDays         *int      `json:"expiry_days"`
 	StartAfterFirstUse *bool     `json:"start_after_first_use"`
 	MaxDevices         *int      `json:"max_devices"`
+	MaxSpeedMbps       *int      `json:"max_speed_mbps"`
 	Protocols          *[]string `json:"protocols"`
 	AllowedInbounds    *[]string `json:"allowed_inbounds"`
 	GroupName          *string   `json:"group_name"`
@@ -62,13 +68,19 @@ func toPlanResponse(p *store.UserPlan) PlanResponse {
 	if allowedInbounds == nil {
 		allowedInbounds = []string{}
 	}
+	resetCycle := p.QuotaResetCycle
+	if resetCycle == "" {
+		resetCycle = store.QuotaResetNone
+	}
 	return PlanResponse{
 		ID:                 p.ID,
 		Name:               p.Name,
 		QuotaBytes:         p.QuotaBytes,
+		QuotaResetCycle:    resetCycle,
 		ExpiryDays:         p.ExpiryDays,
 		StartAfterFirstUse: p.StartAfterFirstUse,
 		MaxDevices:         p.MaxDevices,
+		MaxSpeedMbps:       p.MaxSpeedMbps,
 		Protocols:          protos,
 		AllowedInbounds:    allowedInbounds,
 		GroupName:          p.GroupName,
@@ -100,9 +112,11 @@ func (s *Server) planFromCreateRequest(req CreatePlanRequest) (store.UserPlan, e
 	return store.ValidateAndNormalizePlan(store.UserPlan{
 		Name:               req.Name,
 		QuotaBytes:         req.QuotaBytes,
+		QuotaResetCycle:    req.QuotaResetCycle,
 		ExpiryDays:         req.ExpiryDays,
 		StartAfterFirstUse: req.StartAfterFirstUse,
 		MaxDevices:         req.MaxDevices,
+		MaxSpeedMbps:       req.MaxSpeedMbps,
 		Protocols:          normProtos,
 		AllowedInbounds:    normInbounds,
 		GroupName:          req.GroupName,
@@ -178,8 +192,8 @@ func (s *Server) handlePatchPlan(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSONBody(w, r, &req) {
 		return
 	}
-	if req.Name == nil && req.QuotaBytes == nil && req.ExpiryDays == nil &&
-		req.StartAfterFirstUse == nil && req.MaxDevices == nil &&
+	if req.Name == nil && req.QuotaBytes == nil && req.QuotaResetCycle == nil && req.ExpiryDays == nil &&
+		req.StartAfterFirstUse == nil && req.MaxDevices == nil && req.MaxSpeedMbps == nil &&
 		req.Protocols == nil && req.AllowedInbounds == nil && req.GroupName == nil && req.Note == nil {
 		writeError(w, http.StatusBadRequest, "no updatable fields provided")
 		return
@@ -197,6 +211,9 @@ func (s *Server) handlePatchPlan(w http.ResponseWriter, r *http.Request) {
 	if req.QuotaBytes != nil {
 		merged.QuotaBytes = *req.QuotaBytes
 	}
+	if req.QuotaResetCycle != nil {
+		merged.QuotaResetCycle = *req.QuotaResetCycle
+	}
 	if req.ExpiryDays != nil {
 		merged.ExpiryDays = *req.ExpiryDays
 	}
@@ -205,6 +222,9 @@ func (s *Server) handlePatchPlan(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.MaxDevices != nil {
 		merged.MaxDevices = *req.MaxDevices
+	}
+	if req.MaxSpeedMbps != nil {
+		merged.MaxSpeedMbps = *req.MaxSpeedMbps
 	}
 	if req.Protocols != nil {
 		normProtos, err := store.NormalizeProtocols(*req.Protocols)
