@@ -75,6 +75,8 @@ type cfRegResponse struct {
 	Account struct {
 		AccountType string `json:"account_type"`
 		WARPPlus    bool   `json:"warp_plus"`
+		PremiumData int64  `json:"premium_data"`
+		Quota       int64  `json:"quota"`
 		License     string `json:"license"`
 	} `json:"account"`
 	Config struct {
@@ -200,7 +202,9 @@ func applyRegFields(cfg *Config, resp cfRegResponse) {
 	if t := strings.TrimSpace(resp.Account.AccountType); t != "" {
 		cfg.AccountType = strings.ToLower(t)
 	}
-	cfg.WARPPlus = resp.Account.WARPPlus
+	// Cloudflare's /v0a2158/reg sets warp_plus:true as a client feature flag even
+	// on unlicensed "free" accounts; only mark WARPPlus when entitled beyond free.
+	cfg.WARPPlus = resp.Account.WARPPlus && (cfg.AccountType != "free" || resp.Account.PremiumData > 0 || resp.Account.Quota > 0)
 	if cid := strings.TrimSpace(resp.Config.ClientID); cid != "" {
 		cfg.ClientID = cid
 		if r, err := DecodeReserved(cid); err == nil {

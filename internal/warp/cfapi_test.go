@@ -56,7 +56,8 @@ func TestCFClientDualHostFallbackRegisterLicenseAndRotate(t *testing.T) {
 			secondary := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch {
 				case r.Method == http.MethodPost && r.URL.Path == "/reg":
-					_, _ = w.Write([]byte(cfRegJSON("dev-1111-2222", "tok-secret-1111", "n6NK", "free", false)))
+					// Match live Cloudflare /v0a2158/reg which returns warp_plus:true on unlicensed "free" accounts.
+					_, _ = w.Write([]byte(cfRegJSON("dev-1111-2222", "tok-secret-1111", "n6NK", "free", true)))
 				case r.Method == http.MethodPatch && r.URL.Path == "/reg/dev-1111-2222":
 					patchHits.Add(1)
 					var body map[string]bool
@@ -89,7 +90,7 @@ func TestCFClientDualHostFallbackRegisterLicenseAndRotate(t *testing.T) {
 			if primaryHits.Load() == 0 || patchHits.Load() != 1 {
 				t.Fatalf("expected primary fallback + 1 patch, got primary=%d patch=%d", primaryHits.Load(), patchHits.Load())
 			}
-			if cfg.APIBase != secondary.URL || cfg.Reserved != [3]uint8{159, 163, 74} || cfg.IPv4 != "172.16.0.2" {
+			if cfg.APIBase != secondary.URL || cfg.Reserved != [3]uint8{159, 163, 74} || cfg.IPv4 != "172.16.0.2" || cfg.WARPPlus {
 				t.Fatalf("unexpected registered cfg: %+v", cfg)
 			}
 
