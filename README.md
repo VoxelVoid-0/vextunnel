@@ -19,13 +19,14 @@ VexTunnel v2 replaces fragile OS-user, `iptables`, and multi-stack Xray/Nginx/No
 - **Multi-Protocol Single-Binary Engine (Zero Xray/Nginx/Node Bloat):** Built with `CGO_ENABLED=0` (`modernc.org/sqlite`) for `linux/amd64` and `linux/arm64` with `~4–5 MB` idle RAM and zero external runtime dependencies.
   - **Virtual SSH-2 Core (`zero os/exec`):** Powered by `golang.org/x/crypto/ssh` with zero Linux OS users (`/etc/passwd`), zero PAM, and no shell, SFTP, X11, or reverse-tunnel (`-R`) access — full zero-regression support for SSH-WS, SSH-WSS, Direct SSL→SSH, split mobile payloads (`100-continue`, `GET-`, relaxed HTTP-101/unmasked WS framing), and embedded Full-Cone NAT UDPGW (`badvpn-udpgw` over unconnected `udp4` sockets).
   - **Native Pure-Go VLESS v0 Engine:** Supports **VLESS TCP+TLS**, **VLESS WS+TLS** (`?ed=2048` 0-RTT Early Data via `Sec-WebSocket-Protocol`, compatible with both Direct Gray-Cloud custom SNI/Bug-Host and Cloudflare Orange-Cloud CDN), optional opt-in plain WS (global or per-inbound `protocols: ["vless_ws"]`), SSRF-safe **Unconnected `CmdUDP`**, and native **XUDP Full-Cone NAT (`CmdMux = 0x03`)** over `udp4`.
-  - **Named Multi-Port Inbounds & Stealth Control-Plane Isolation:** Configure up to `32` named listeners (`id`, `label`, `ws_path`, `public_host`, `sni`, `protocols`, `expose_portal`, `expose_web_admin`, reserved `egress` hook) so `:443`, Cloudflare CDN ports (`:2053`, `:2083`, `:2087`, `:2096`, `:8443`), plain `:80`/`:8080`, and `direct_ssh` ports coexist cleanly. Secondary `ModeWSS` inbounds automatically inherit the primary WSS certificate via a deduplicated `certReloader` and default to stealth `404` for both WebAdmin secret paths (primary `ModeWSS`-only by default) and `/sub/`. Every listener enforces `SetMultipathTCP(false)`, strict IPv4 (`tcp4`/`udp4`), and bounded pre-auth admission caps.
-- **Embedded Web Admin Panel (`127.0.0.1:8089`) & Private Admin Telegram Bot:** Zero-CDN, strict nonce-CSP 5-view dark/light dashboard (`embed.FS`, zero Node.js/npm) with live CPU/RAM/Disk/Speed gauges, read-only **Named Inbounds** Inventory, inbound selector chips (Create/Edit User, Plans, Bulk `Change Inbounds`, `?inbound=` filter), 1-click VLESS/SSH quick-create + QR share modal, live session kick, backup/restore manager, TOTP 2FA, and an opt-in outbound IPv4 private-DM Admin Telegram Bot (`/new`, `/online`, `/users`, `/backup`). Supports **Loopback Only** (Cloudflare Zero Trust / SSH Tunnel) or **Single-Domain HTTPS Secret Path** (`/vt-panel-<12hex>/` on primary `ModeWSS` ingress) with fail-closed Argon2id credentials, SHA-256 cookie sessions, 2-layer CSRF protection, and Fail2ban (`event=webadmin_auth_failed`).
+  - **Named Multi-Port Inbounds & Stealth Control-Plane Isolation:** Configure up to `32` named listeners (`id`, `label`, `ws_path`, `public_host`, `sni`, `protocols`, `expose_portal`, `expose_web_admin`, `egress`: `"direct"` or `"warp"`) so `:443`, Cloudflare CDN ports (`:2053`, `:2083`, `:2087`, `:2096`, `:8443`), plain `:80`/`:8080`, and `direct_ssh` ports coexist cleanly. Secondary `ModeWSS` inbounds automatically inherit the primary WSS certificate via a deduplicated `certReloader` and default to stealth `404` for both WebAdmin secret paths (primary `ModeWSS`-only by default) and `/sub/`. Every listener enforces `SetMultipathTCP(false)`, strict IPv4 (`tcp4`/`udp4`), and bounded pre-auth admission caps.
+  - **Cloudflare WARP Userspace Egress (`egress: "warp"` & `ai_streaming` Split-Routing):** Optional pure-Go userspace WireGuard + IPv4-only gVisor `netstack` outbound (`0 MiB` RAM & `0` sockets when disabled; zero `/dev/net/tun`, zero `CAP_NET_ADMIN`, zero changes to hardened `vextunnel.service`) with custom IPv4-only `reserved` (`client_id`) wire-header stamping, dual-host 1-click Cloudflare registration / WARP+ license / live IP rotation / manual import, parallel Direct vs WARP `1.1.1.1/cdn-cgi/trace` health comparison, strict fail-closed leak protection, in-tunnel IPv4 DNS, and zero-alloc `ai_streaming` domain split-routing (ChatGPT, Claude, Gemini/`google.com`, Perplexity, Grok, Copilot, Netflix, Disney+, Spotify, YouTube).
+- **Embedded Web Admin Panel (`127.0.0.1:8089`) & Private Admin Telegram Bot:** Zero-CDN, strict nonce-CSP 5-view dark/light dashboard (`embed.FS`, zero Node.js/npm) with live CPU/RAM/Disk/Speed gauges, read-only **Named Inbounds** Inventory (`DIRECT`/`WARP` badges), **Settings → Cloudflare WARP** control center, inbound selector chips (Create/Edit User, Plans, Bulk `Change Inbounds`, `?inbound=` filter), 1-click VLESS/SSH quick-create + QR share modal, live session kick, backup/restore manager, TOTP 2FA, and an opt-in outbound IPv4 private-DM Admin Telegram Bot (`/new`, `/online`, `/users`, `/backup`). Supports **Loopback Only** (Cloudflare Zero Trust / SSH Tunnel) or **Single-Domain HTTPS Secret Path** (`/vt-panel-<12hex>/` on primary `ModeWSS` ingress) with fail-closed Argon2id credentials, SHA-256 cookie sessions, 2-layer CSRF protection, and Fail2ban (`event=webadmin_auth_failed`).
 - **Unified Accounting, Per-User Speed Caps, Recurring Quota Auto-Reset & SQLite `v6`:** Pure-Go SQLite WAL with dedicated single-writer/multi-reader pools, Argon2id + v1 PBKDF2 dual verification, and `CountingConn` exact atomic TCP + UDP byte accounting shared across SSH and VLESS. Includes a lock-free per-user/per-plan GCRA bandwidth speed limiter (`max_speed_mbps` `0..10000`, shared across parallel VLESS/SSH/UDPGW streams with live rate updates and zero disconnects), race-safe 60s recurring quota auto-reset (`weekly` `7d` / `monthly` `30d`, preserving `expires_at` and `expired`/`locked` accounts), shared hard-cap quotas with async instant session cutoff, `start_after_first_use` activation, saved user plans, strict fail-closed per-user/per-plan `allowed_inbounds` anti-port-hopping enforcement (with selective live revocation via `KickDisallowedInbounds`), unique-IP logical `max_devices` limiting + `max_streams_per_user` caps, and lock-free live speed telemetry.
 - **Smart Subscription Portal (`/sub/<token>`):** Loopback-bound (`127.0.0.1:8088`, stealth `404` on `/`) protocol- and inbound-scoped dark-slate HTML dashboard (`embed.FS`, strict CSP, zero external CDNs/fonts) featuring **inline pure-Go SVG QR codes**, live RAM + DB stats, conditional `Speed Limit` & `Quota Reset` tiles/JSON metadata, `?format=json`, and automatic native client profile delivery for **Sing-box** (`SFA`/`SFI`/`SFM`/`sing-box` JSON with `xudp`, `chrome` uTLS, split `?ed=2048`, and offline `ip_is_private` routing), **Clash Meta / Mihomo** (`Clash`/`mihomo`/`Stash` zero-dep offline YAML with zero `GEOIP`/`GEOSITE`), and **V2RayNG / Hiddify / Shadowrocket / NekoBox** (Base64 `vless://` URIs) via `User-Agent` auto-detection or `?format=singbox|clash|v2ray|base64|raw`, with all 5 universal subscription headers (`Subscription-Userinfo`, `Profile-Title`, `Profile-Update-Interval: 12`, config-derived `Profile-Web-Page-Url`, sanitized `Content-Disposition`) strictly filtered to each user's `allowed_inbounds`.
-- **SSRF, Abuse & BitTorrent Guard + Shared Egress Seam:** IPv4-only DNS + `Dialer.Control` anti-rebinding shield blocking private/loopback/link-local/cloud-metadata CIDRs, abuse ports (`25`, `465`, `587`, `2525`, `23`, `135-139`, `445`), configurable `extra_blocked_ports`, per-datagram UDPGW/VLESS UDP/XUDP SSRF & amplification-port blocking, TCP BitTorrent peer-wire + HTTP `/announce?info_hash=` & `/scrape?info_hash=` sniffing, and zero-alloc deterministic UDP BitTorrent protection (BEP-15 tracker connect, BEP-5 KRPC DHT, BEP-14 LSD) routed uniformly through the `router.Outbound` egress seam (`"direct"` today; `"warp"` reserved for `v2.12.0+`).
+- **SSRF, Abuse & BitTorrent Guard + Pluggable Egress Seam (`"direct"` & `"warp"`):** IPv4-only DNS + `Dialer.Control` anti-rebinding shield (and pre-dial in-tunnel IPv4 DNS + `security.IsBlockedIP` validation above WARP `netstack`) blocking private/loopback/link-local/cloud-metadata/WARP-peer CIDRs, abuse ports (`25`, `465`, `587`, `2525`, `23`, `135-139`, `445`), configurable `extra_blocked_ports`, per-datagram UDPGW/VLESS UDP/XUDP SSRF & amplification-port blocking, TCP BitTorrent peer-wire + HTTP `/announce?info_hash=` & `/scrape?info_hash=` sniffing, and zero-alloc deterministic UDP BitTorrent protection (BEP-15 tracker connect, BEP-5 KRPC DHT, BEP-14 LSD) routed uniformly through `router.Outbound` across both `"direct"` and `"warp"`.
 - **Reseller Webhooks & Offline Expiry Sweep:** Live-reload Telegram HTML, Discord embed, and signed generic webhooks (`X-VexTunnel-Event`, `X-VexTunnel-Timestamp`, `X-VexTunnel-Signature`) with enriched user metadata (`group_name`, `used_bytes`, `quota_bytes`, `expires_at_unix`), async `1s`+`3s` retries on `5xx`/transient failures (zero retry on `4xx`/SSRF), and an exact-once 60s offline `user_expired` sweep coordinated with live sessions via `users.alert_flags`.
-- **CLI-Only Adaptive SysOps & Multi-Port Management:** Interactive terminal UI (`sudo vex`, options `1–16`) and scriptable `vextunnel cli` (`inbounds`, `users`, `webadmin`, `sysops`) / `vextunnel doctor` (including per-inbound TLS/SAN & `inbound_bindings` audits) over `/run/vextunnel/admin.sock` (`0660`), Option **15** (with Option `15 → 7` multi-inbound manager, live TCP4 port-conflict detection, and health-verified atomic rollback), Option **16** Web Admin Panel wizard, plus on-demand root `BBR+FQ` / `BBR+CAKE` tuning, `ufw`/`iptables` management, and Cloudflare-aware `fail2ban` setup (`event=(?:ssh|vless|webadmin)_auth_failed`).
+- **CLI-Only Adaptive SysOps, Multi-Port & WARP Management:** Interactive terminal UI (`sudo vex`, options `1–17`) and scriptable `vex` / `vextunnel cli` (`warp`, `inbounds`, `users`, `webadmin`, `sysops`) / `vextunnel doctor` (including per-inbound TLS/SAN, `inbound_bindings`, and fail-closed `warp_egress` audits) over `/run/vextunnel/admin.sock` (`0660`), Option **15** (with Option `15 → 7` multi-inbound manager, live TCP4 port-conflict detection, and health-verified atomic rollback), Option **16** Web Admin Panel wizard, Option **17** Cloudflare WARP Egress manager, plus on-demand root `BBR+FQ` / `BBR+CAKE` tuning, `ufw`/`iptables` management, and Cloudflare-aware `fail2ban` setup (`event=(?:ssh|vless|webadmin)_auth_failed`).
 
 ---
 
@@ -42,7 +43,7 @@ curl -fsSL https://raw.githubusercontent.com/VoxelVoid-0/vextunnel/main/scripts/
 Install a specific release tag:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/VoxelVoid-0/vextunnel/main/scripts/install.sh | sudo bash -s -- --version v2.11.0
+curl -fsSL https://raw.githubusercontent.com/VoxelVoid-0/vextunnel/main/scripts/install.sh | sudo bash -s -- --version v2.12.0
 ```
 
 Install from a locally built binary (for offline or pre-release VPS testing):
@@ -64,6 +65,7 @@ Pass `--no-start` to install the binary, FHS directories, default config, and sy
   - Downloads `vextunnel-linux-<arch>` and `checksums.txt`, verifies SHA-256 before modifying `/usr/local/bin/vextunnel`, takes a best-effort SQLite hot backup, backs up the existing binary to `/var/lib/vextunnel/backups/vextunnel.prev`, atomically swaps the binary, restarts `vextunnel.service`, and **automatically rolls back** if the service fails to stay active.
 - **Installer Upgrade & `--rollback`:**
   - Re-running `install.sh` performs the same atomic backup to `/var/lib/vextunnel/backups/vextunnel.prev`, SHA-256 verification, config/DB preservation, and automatic rollback if `vextunnel.service` fails after restart.
+  - **Zero-Breakage `v2.11.0 → v2.12.0` Upgrade:** SQLite stays at Schema `v6` and `vextunnel.service` is 100% unchanged; Cloudflare WARP egress defaults to unconfigured/disabled (`0 MiB` RAM & `0` extra sockets) until explicitly enabled via `sudo vex warp register`, `sudo vex` Option **17**, or WebAdmin **Settings → Cloudflare WARP**.
   - **Zero-Breakage `v2.10.0 → v2.11.0` Upgrade:** SQLite automatically runs atomic Migration `v6`, preserving all existing users and plans with `max_speed_mbps = 0` (unlimited), `quota_reset_cycle = 'none'`, and `next_quota_reset_at = 0` with zero config or systemd unit changes.
   - **Zero-Breakage `v2.8.0 → v2.9.0` Upgrade:** Existing `/etc/vextunnel/config.json` listeners without an explicit `id` deterministically receive `<mode>-<port>` IDs (`wss-443`, `ws-80`, `ssh-2222`), SQLite automatically migrates to Schema `v5`, existing users and plans default to `allowed_inbounds = ""` (**All Enabled Inbounds**), and the primary `ModeWSS` inbound retains existing WebAdmin/portal ingress behavior while secondary ports default to stealth `404`.
   - To manually roll back via the installer script:
@@ -137,16 +139,32 @@ curl -fsSL https://raw.githubusercontent.com/VoxelVoid-0/vextunnel/main/scripts/
    sudo vextunnel cli users update -speed 25 -reset-cycle weekly carol
    ```
 
-4. **Manage named multi-port inbounds (`v2.9.0+`):**
+4. **Manage named multi-port inbounds & Cloudflare WARP egress (`v2.9.0+` / `v2.12.0+`):**
 
    ```bash
-   # List configured inbounds with live session/user telemetry
-   sudo vextunnel cli inbounds list
+   # List configured inbounds with live session/user telemetry & EGRESS column
+   sudo vex inbounds list
 
    # Add a secondary Cloudflare CDN WSS inbound (inherits primary WSS cert, stealth 404 for portal/WebAdmin)
-   sudo vextunnel cli inbounds add \
+   sudo vex inbounds add \
      -id cf-2053 -port 2053 -mode wss -label "CF CDN 2053" \
      -protocols vless_ws -ws-path /cf-ws -sync-firewall
+
+   # Register pure-Go userspace Cloudflare WARP egress & compare Direct vs WARP exit IPs
+   sudo vex warp register
+   sudo vex warp test
+
+   # Route AI & Streaming domains (ChatGPT, Claude, Gemini/Google, Netflix, YouTube) over WARP on direct inbounds,
+   # OR dedicate a specific fail-closed inbound exclusively to WARP egress:
+   sudo vex warp config -routing ai_streaming
+   sudo vex inbounds add \
+     -id warp-8443 -port 8443 -mode wss -label "WARP Exit 8443" \
+     -protocols ssh,vless_tcp,vless_ws -ws-path /warp-ws -egress warp -sync-firewall
+
+   # Optional: apply WARP+ license, live-rotate WARP IP/keys, or disable/delete (0 MiB idle)
+   sudo vex warp license -key "<WARP_PLUS_LICENSE_KEY>"
+   sudo vex warp rotate
+   sudo vex warp disable
 
    # Restrict an existing user to specific inbounds (or "all" to unrestrict)
    sudo vextunnel cli users update carol -inbounds cf-2053
@@ -352,7 +370,7 @@ sudo vextunnel cli webadmin disable
 }
 ```
 
-To enable TLS (`wss`) on `:443` (or another free HTTPS port), turn on the native VLESS engine, or add extra named inbounds, run `sudo vex` → Option **15 (`Domain, SSL & Access Setup`)** (`15 → 1` / `15 → 5` / `15 → 7`) or `sudo vextunnel cli inbounds add`. Optionally set top-level `"extra_blocked_ports": [...]` (up to `256` ports in `1..65535`) to block additional outbound TCP/UDP ports globally alongside the built-in SMTP/Telnet/SMB/BitTorrent guards. Each `listeners` entry supports optional `id` (defaults to `<mode>-<port>`), `label`, `protocols` (`["ssh"]`, `["vless_tcp", "vless_ws"]`, etc. — explicit `["vless_ws"]` on a `ws` inbound enables plain VLESS WS on that port without global `vless.allow_ws_plain`), `ws_path`, `public_host`, `sni`, `tls_cert_file`/`tls_key_file` (secondary `wss` inbounds inherit the primary `wss` keypair automatically via a deduplicated `certReloader`), `expose_portal` (`false` by default on newly added secondary ports), `expose_web_admin` (`wss`-only; defaults to `true` only on the primary `wss` inbound), and reserved `egress: "direct"` (`"warp"` reserved for `v2.12.0+`). Set `portal.public_host`, `portal.public_port`, and optionally `portal.public_base_url` (which overrides host/port when generating `/sub/<token>` links) plus `portal.expose_via_ingress` (to dispatch `GET /sub/<token>` directly on allowed `ws`/`wss` listeners while keeping `/` as `404`). If `admin_api.listen_addr` is configured on any TCP address (including loopback), a non-empty `admin_api.auth_token` is required.
+To enable TLS (`wss`) on `:443` (or another free HTTPS port), turn on the native VLESS engine, or add extra named inbounds, run `sudo vex` → Option **15 (`Domain, SSL & Access Setup`)** (`15 → 1` / `15 → 5` / `15 → 7`) or `sudo vextunnel cli inbounds add`. Optionally set top-level `"extra_blocked_ports": [...]` (up to `256` ports in `1..65535`) to block additional outbound TCP/UDP ports globally alongside the built-in SMTP/Telnet/SMB/BitTorrent guards. Each `listeners` entry supports optional `id` (defaults to `<mode>-<port>`), `label`, `protocols` (`["ssh"]`, `["vless_tcp", "vless_ws"]`, etc. — explicit `["vless_ws"]` on a `ws` inbound enables plain VLESS WS on that port without global `vless.allow_ws_plain`), `ws_path`, `public_host`, `sni`, `tls_cert_file`/`tls_key_file` (secondary `wss` inbounds inherit the primary `wss` keypair automatically via a deduplicated `certReloader`), `expose_portal` (`false` by default on newly added secondary ports), `expose_web_admin` (`wss`-only; defaults to `true` only on the primary `wss` inbound), and `egress` (`"direct"` default or `"warp"` fail-closed userspace Cloudflare WARP egress). Set `portal.public_host`, `portal.public_port`, and optionally `portal.public_base_url` (which overrides host/port when generating `/sub/<token>` links) plus `portal.expose_via_ingress` (to dispatch `GET /sub/<token>` directly on allowed `ws`/`wss` listeners while keeping `/` as `404`). If `admin_api.listen_addr` is configured on any TCP address (including loopback), a non-empty `admin_api.auth_token` is required.
 
 ### Production Filesystem Layout
 
@@ -374,10 +392,10 @@ Requires Go `1.27.5+` (`go.mod`). No C compiler is needed for release builds (`C
 
 ```bash
 # Build static Linux amd64 binary
-CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w -X main.version=v2.11.0" -o bin/vextunnel-linux-amd64 ./cmd/vextunnel
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w -X main.version=v2.12.0" -o bin/vextunnel-linux-amd64 ./cmd/vextunnel
 
 # Build static Linux arm64 binary (Oracle Cloud ARM64 / Raspberry Pi / AWS Graviton)
-CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w -X main.version=v2.11.0" -o bin/vextunnel-linux-arm64 ./cmd/vextunnel
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w -X main.version=v2.12.0" -o bin/vextunnel-linux-arm64 ./cmd/vextunnel
 ```
 
 Or using `Makefile`:

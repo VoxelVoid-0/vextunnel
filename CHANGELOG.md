@@ -5,6 +5,25 @@ All notable changes to VexTunnel are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## [2.12.0] - 2026-12-31
+
+### Added & Improved
+
+- **Pure-Go Cloudflare WARP Userspace Egress Engine (`internal/warp`, `go.mod`):**
+  - Added pure-Go `CGO_ENABLED=0` userspace WireGuard + gVisor `netstack` Cloudflare WARP egress (`golang.zx2c4.com/wireguard` + `gvisor.dev/gvisor@go`, `+4.18 MiB` stripped `linux/amd64` static binary delta with zero `-checklinkname=0` overrides) running inside the **100% unchanged** hardened `deploy/vextunnel.service` sandbox (`User=vextunnel`, `ProtectSystem=strict`, `RestrictAddressFamilies=AF_INET AF_UNIX`, `SystemCallErrorNumber=EPERM`) with zero `/dev/net/tun`, zero `CAP_NET_ADMIN`, zero `os/exec`, and **SQLite Schema `v6` unchanged** (`settings` key `"warp.config"`).
+  - Implemented custom IPv4-only `ipv4ReservedBind` (`internal/warp/bind.go`) over `net.ListenUDP("udp4", :0)` (avoiding upstream `StdNetBind`'s `AF_INET6`, `AF_NETLINK`, and `SO_MARK` syscalls) that stamps Cloudflare's 3-byte `reserved` (`client_id`) wire header into `pkt[1:4]` on `Send` and zeroes `pkt[1:4]` on `ReceiveFunc` without forking `wireguard-go`, paired with an IPv4-only `ipv4NetTUN` (`internal/warp/nettun.go`, `MTU` `1280..1420`, default `1280`) with TCP SACK and race-free teardown.
+  - Implemented lazy singleton lifecycle management (`internal/warp/manager.go`) keeping `active == nil` (`0 MiB` extra heap, `0` background goroutines, `0` UDP sockets) whenever WARP is unconfigured or disabled, and atomically hot-swapping active tunnels (`dev.Close()` + `<-dev.Wait()`) across live registration, WARP+ license updates, credential rotation, config edits, and daemon shutdown.
+  - Enforced pre-dial in-tunnel IPv4 DNS resolution (`1.1.1.1:53` / `1.0.0.1:53` over `tnet.DialContext`) and full SSRF, abuse-port (`25`, `465`, `587`, etc.), `extra_blocked_ports`, and TCP/UDP BitTorrent protection above `gVisor` `netstack` (`internal/warp/outbound.go`), deterministically blocking private/loopback/metadata targets (`169.254.169.254`, `127.0.0.1`, and WARP internal `172.16.0.0/12` peers) prior to `tnet` dial.
+  - Added dual-host SSRF-safe Cloudflare device registration, WARP+ license binding, and rotation (`internal/warp/cfapi.go`: `api.devices.cloudflare.com/v0a2158` → `api.cloudflareclient.com/v0a2158`, normalizing unlicensed `account_type: "free"` `warp_plus` feature flags), manual WireGuard credentials import, `slog.LogValuer` secret redaction, and parallel `6s` Direct vs WARP `https://1.1.1.1/cdn-cgi/trace` (fallback `1.0.0.1`) dual-trace probing (`internal/warp/trace.go`).
+- **Fail-Closed `egress: "warp"` Inbounds & `ai_streaming` Split-Routing (`internal/config`, `internal/router`, `internal/vless`, `cmd/vextunnel`):**
+  - Unlocked `egress: "warp"` on named inbounds (`internal/config/inbounds_validate.go`) with strict fail-closed semantics (`warp.ErrUnavailable` with zero silent fallback to the VPS origin IP when WARP is disabled or unconfigured, and instant zero-restart self-healing upon `vex warp enable`).
+  - Added atomic `Router.SetHostRouter` / `ResolveEgress` dispatch (`internal/router/router.go` + domain-addressed VLESS `CmdUDP` in `internal/vless/udp.go`) supporting 3 global WARP routing modes (`inbounds` default, `all`, and `ai_streaming` backed by zero-alloc label-boundary `warp.MatchesAIStreamingDomain` for OpenAI/ChatGPT, Anthropic/Claude, Google Gemini/AI Studio/`google.com`, Perplexity, Grok/xAI, Copilot, Netflix, Disney+, Spotify, and YouTube).
+- **Admin API, CLI (`vex warp` & `inbounds -egress`), Doctor & Strict-CSP WebAdmin (`internal/adminapi`, `internal/cli`, `internal/webadmin`):**
+  - Added 8 serialized `/v1/warp/*` Admin API endpoints (`status`, `register`, `license`, `rotate`, `manual`, `config`, `account`, `test`) + typed `adminapi.Client` methods (`handlers_warp.go`, `client_warp.go`) with `admin_warp_*` audit logs, zero raw secret serialization, and automatic WebAdmin `/api/v1/warp/*` bridging with zero `internal/webadmin/server.go` modifications.
+  - Added top-level `vex warp` / `vex inbounds` CLI shortcuts (`cmd/vextunnel/main.go`), `vex warp {status|register|license|rotate|manual|enable|disable|config|test|delete}` (`-json` on all subcommands), `-egress direct|warp` + `EGRESS` column on `inbounds`, interactive `sudo vex` **Option 17 (`Cloudflare WARP Egress`)** + Option `15 → 7` egress prompts, and `vextunnel doctor` `warp_egress` auditing.
+  - Added the strict-CSP WebAdmin **Settings → Cloudflare WARP** subtab (`#panel-settings-warp`, live `#settings-warp-pill` status badge, Direct vs WARP dual-trace comparison cards, 1-click Register / WARP+ License / Rotate / Delete actions, and collapsible manual WireGuard import) plus `DIRECT` / `WARP` badges in Overview's `Named Inbounds` table (`0` external CDNs, `0` unsafe DOM sinks).
+
+
 ## [2.11.0] - 2026-12-30
 
 ### Added & Improved
