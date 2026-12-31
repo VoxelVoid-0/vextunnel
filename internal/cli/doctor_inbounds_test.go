@@ -191,7 +191,7 @@ func TestMenuOption15MultiInboundAddAndDeleteWithUFWPrompt(t *testing.T) {
 		ConfigPath: cfgPath,
 		SystemdDir: filepath.Join(tmp, "systemd"),
 		Runner:     runner,
-		// 15 -> 7 (Manage Named Inbounds) -> 1 (Add) -> game-8443 -> 1 (wss) -> 8443 -> Gaming -> vless_ws,ssh -> /game -> "" -> "" -> y (inherit cert) -> y (apply fw)
+		// 15 -> 7 (Manage Named Inbounds) -> 1 (Add) -> game-8443 -> 1 (wss) -> 8443 -> Gaming -> vless_ws,ssh -> /game -> "" -> "" -> y (inherit cert) -> 1 (direct egress) -> y (apply fw)
 		// 15 -> 7 -> 4 (Delete) -> game-8443 -> y (confirm delete) -> y (apply fw) -> y (prune UFW 8443)
 		// 0 (exit)
 		In: strings.NewReader(strings.Join([]string{
@@ -205,6 +205,7 @@ func TestMenuOption15MultiInboundAddAndDeleteWithUFWPrompt(t *testing.T) {
 			"",
 			"",
 			"y",
+			"1",
 			"y",
 			"15", "7", "4",
 			"game-8443",

@@ -21,6 +21,7 @@ import (
 	"github.com/VoxelVoid-0/vextunnel/internal/notify"
 	"github.com/VoxelVoid-0/vextunnel/internal/store"
 	"github.com/VoxelVoid-0/vextunnel/internal/telemetry"
+	"github.com/VoxelVoid-0/vextunnel/internal/warp"
 )
 
 const (
@@ -65,6 +66,7 @@ type Options struct {
 	Accounting *accounting.Manager
 	Notifier   *notify.Dispatcher
 	Bot        BotController
+	WARP       *warp.Manager
 	LogBuffer  *LogBuffer
 	Portal     config.PortalConfig
 	VLESS      config.VLESSConfig
@@ -100,6 +102,10 @@ type Server struct {
 	restoreStaged   bool
 
 	notifyMu sync.Mutex
+
+	warpMu      sync.Mutex
+	warpCF      warpCFAPI
+	warpTraceFn func(ctx context.Context) warp.DualTraceResult
 
 	schedMu     sync.Mutex
 	schedCancel context.CancelFunc

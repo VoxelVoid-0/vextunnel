@@ -77,6 +77,17 @@ func (a *App) menuInboundsEdit(ctx context.Context, sc *bufio.Scanner) error {
 			exposeWebAdmin = boolPtr(isYes(waRaw))
 		}
 	}
+	egressRaw, err := a.promptOptional(sc, fmt.Sprintf("Egress [current: %s] (direct/warp, blank = keep): ", cur.EffectiveEgress()))
+	if err != nil {
+		return nilIfCancelled(err)
+	}
+	var newEgress string
+	if egressRaw != "" {
+		newEgress, err = config.NormalizeEgress(egressRaw)
+		if err != nil {
+			return err
+		}
+	}
 
 	vacatedPort := 0
 	if err := a.applyConfigChange(ctx, func(cfg *config.Config) error {
@@ -111,6 +122,9 @@ func (a *App) menuInboundsEdit(ctx context.Context, sc *bufio.Scanner) error {
 		}
 		if exposeWebAdmin != nil {
 			ln.ExposeWebAdmin = exposeWebAdmin
+		}
+		if newEgress != "" {
+			ln.Egress = newEgress
 		}
 		syncPortalPublicPortIfVacated(cfg)
 		return nil

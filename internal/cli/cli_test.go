@@ -98,7 +98,7 @@ func TestCLIScriptableCommandsEndToEnd(t *testing.T) {
 		Client: env.client,
 		Out:    &out,
 		Err:    &errBuf,
-		Now:    func() time.Time { return time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC) },
+		Now:    func() time.Time { return time.Now().UTC().Truncate(time.Second) },
 	}
 
 	// Create user with generated password.
@@ -290,7 +290,7 @@ func TestCLIInteractiveMenuFlows(t *testing.T) {
 		"Quota reset for bob",
 		"daemon started",
 		"Backup created:",
-		`Invalid choice "99". Please choose 0-16 or r/d/s/q.`,
+		`Invalid choice "99". Please choose 0-17 or r/d/s/q.`,
 		"Deleted user bob",
 		"Goodbye.",
 	} {

@@ -679,6 +679,10 @@
             <span>Alerts &amp; Notifications</span>
             <span class="tab-count mono-num" id="settings-notify-pill">Off</span>
           </button>
+          <button type="button" class="seg-btn settings-tab-btn" data-settings-tab="warp" role="tab" aria-selected="false" aria-controls="panel-settings-warp">
+            <span>Cloudflare WARP</span>
+            <span class="tab-count mono-num" id="settings-warp-pill">Off</span>
+          </button>
         </div>
         <div class="logs-header-actions settings-header-actions">
           <button type="button" class="icon-btn is-icon-only btn-sm settings-refresh-btn" id="settings-refresh-btn" aria-label="Refresh settings view" title="Refresh">
@@ -1285,6 +1289,189 @@
             </div>
           </div>
         </form>
+      </div>
+
+      <!-- Sub-View D: Cloudflare WARP Egress (v2.12.0) -->
+      <div id="panel-settings-warp" class="settings-subpanel is-hidden">
+        <div class="card settings-card" id="warp-status-card">
+          <div class="section-head">
+            <div>
+              <h2 class="section-title">Master Status &amp; Egress Comparison</h2>
+              <div class="section-sub">Userspace WireGuard egress · 0 MiB RAM idle when disabled · fail-closed on WARP inbounds.</div>
+            </div>
+            <div class="warp-head-badges">
+              <span class="pill" id="warp-state-pill">Not Configured</span>
+              <button type="button" class="btn btn-sm" id="warp-test-btn">Test Egress</button>
+            </div>
+          </div>
+
+          <div class="alert alert-err is-hidden" id="warp-error-banner" role="alert"></div>
+          <div class="alert alert-warn is-hidden" id="warp-warning-banner" role="status"></div>
+
+          <form id="warp-config-form" class="warp-config-bar" novalidate>
+            <label class="warp-enable-toggle" for="warp-enabled-toggle">
+              <input type="checkbox" class="notify-toggle-input" id="warp-enabled-toggle">
+              <span>Enable WARP Egress</span>
+            </label>
+            <div class="form-row warp-field-inline">
+              <label class="form-label" for="warp-routing-select">Routing Preset</label>
+              <select class="input" id="warp-routing-select">
+                <option value="inbounds">Per-Inbound Only</option>
+                <option value="all">All Traffic</option>
+                <option value="ai_streaming">AI &amp; Streaming Domains</option>
+              </select>
+            </div>
+            <div class="form-row warp-field-inline">
+              <label class="form-label" for="warp-endpoint-input">Endpoint</label>
+              <input class="input mono-num" id="warp-endpoint-input" type="text" placeholder="engage.cloudflareclient.com:2408" autocomplete="off">
+            </div>
+            <div class="warp-config-save">
+              <button type="submit" class="btn btn-primary btn-sm" id="warp-save-config-btn">Save Config</button>
+            </div>
+          </form>
+
+          <div class="warp-compare-grid" id="warp-compare-grid">
+            <div class="warp-trace-tile" id="warp-tile-direct">
+              <div class="warp-tile-head">
+                <span class="warp-tile-title">Direct Egress (VPS)</span>
+                <span class="pill pill-mono" id="warp-direct-mode">off</span>
+              </div>
+              <div class="warp-tile-ip mono-num" id="warp-direct-ip">—</div>
+              <div class="warp-tile-meta">
+                <span>Country / PoP: <strong class="mono-num" id="warp-direct-loc">—</strong></span>
+                <span>Latency: <strong class="mono-num" id="warp-direct-latency">—</strong></span>
+              </div>
+              <div class="field-hint warp-tile-err is-hidden" id="warp-direct-err"></div>
+            </div>
+
+            <div class="warp-trace-tile warp-trace-tile-cf" id="warp-tile-warp">
+              <div class="warp-tile-head">
+                <span class="warp-tile-title">Cloudflare WARP Egress</span>
+                <span class="pill pill-mono" id="warp-egress-mode">—</span>
+              </div>
+              <div class="warp-tile-ip mono-num" id="warp-egress-ip">—</div>
+              <div class="warp-tile-meta">
+                <span>Country / PoP: <strong class="mono-num" id="warp-egress-loc">—</strong></span>
+                <span>Latency: <strong class="mono-num" id="warp-egress-latency">—</strong></span>
+              </div>
+              <div class="field-hint warp-tile-err is-hidden" id="warp-egress-err"></div>
+            </div>
+          </div>
+
+          <div class="warp-compare-foot">
+            <span class="pill" id="warp-ip-changed-pill">Not tested yet</span>
+            <span class="field-hint mono-num" id="warp-tested-at">Run Test Egress to probe Direct vs WARP paths.</span>
+          </div>
+        </div>
+
+        <div class="card settings-card" id="warp-account-card">
+          <div class="section-head">
+            <div>
+              <h2 class="section-title">Managed Cloudflare Account</h2>
+              <div class="section-sub">Masked device credentials stored in SQLite settings. Raw keys and tokens are never exposed.</div>
+            </div>
+            <div class="warp-action-bar">
+              <button type="button" class="btn btn-primary btn-sm" id="warp-register-btn">Register Free WARP</button>
+              <button type="button" class="btn btn-sm" id="warp-rotate-btn">Rotate IP</button>
+              <button type="button" class="btn btn-danger btn-sm" id="warp-delete-btn">Delete Account</button>
+            </div>
+          </div>
+
+          <div class="warp-meta-grid" id="warp-meta-grid">
+            <div class="warp-meta-item">
+              <span class="warp-meta-lbl">Account Type</span>
+              <span class="warp-meta-val mono-num" id="warp-meta-account">—</span>
+            </div>
+            <div class="warp-meta-item">
+              <span class="warp-meta-lbl">Device ID</span>
+              <span class="warp-meta-val mono-num" id="warp-meta-device">—</span>
+            </div>
+            <div class="warp-meta-item">
+              <span class="warp-meta-lbl">WARP+ License</span>
+              <span class="warp-meta-val mono-num" id="warp-meta-license">—</span>
+            </div>
+            <div class="warp-meta-item">
+              <span class="warp-meta-lbl">Virtual IPv4</span>
+              <span class="warp-meta-val mono-num" id="warp-meta-ipv4">—</span>
+            </div>
+            <div class="warp-meta-item">
+              <span class="warp-meta-lbl">Endpoint</span>
+              <span class="warp-meta-val mono-num" id="warp-meta-endpoint">—</span>
+            </div>
+            <div class="warp-meta-item">
+              <span class="warp-meta-lbl">Reserved Bytes</span>
+              <span class="warp-meta-val mono-num" id="warp-meta-reserved">—</span>
+            </div>
+            <div class="warp-meta-item warp-meta-wide">
+              <span class="warp-meta-lbl">Public Key</span>
+              <span class="warp-meta-val mono-num" id="warp-meta-pubkey">—</span>
+            </div>
+            <div class="warp-meta-item warp-meta-wide">
+              <span class="warp-meta-lbl">WARP Inbounds</span>
+              <span class="warp-meta-val mono-num" id="warp-meta-inbounds">None</span>
+            </div>
+          </div>
+
+          <form id="warp-license-form" class="warp-license-bar" novalidate>
+            <div class="form-row warp-license-input-wrap">
+              <label class="form-label" for="warp-license-input">Apply WARP+ License Key</label>
+              <input class="input mono-num" id="warp-license-input" type="text" placeholder="xxxxxxxx-xxxxxxxx-xxxxxxxx" autocomplete="off">
+            </div>
+            <button type="submit" class="btn btn-sm" id="warp-license-btn">Apply WARP+ License</button>
+          </form>
+        </div>
+
+        <div class="card settings-card" id="warp-manual-card">
+          <div class="section-head warp-manual-head">
+            <div>
+              <h2 class="section-title">Manual WireGuard Credentials</h2>
+              <div class="section-sub">Import pre-generated Cloudflare WARP keys offline without contacting Cloudflare registration APIs.</div>
+            </div>
+            <button type="button" class="btn btn-sm" id="warp-manual-toggle-btn" aria-expanded="false" aria-controls="warp-manual-body">Show Manual Form</button>
+          </div>
+
+          <div id="warp-manual-body" class="is-hidden">
+            <form id="warp-manual-form" class="stack-form settings-form" novalidate>
+              <div class="form-row">
+                <label class="form-label" for="warp-manual-privkey">Private Key (Base64)</label>
+                <div class="pw-field">
+                  <input class="input pw-input mono-num" id="warp-manual-privkey" type="password" placeholder="32-byte base64 WireGuard private key" autocomplete="off" required>
+                  <button type="button" class="pw-eye-btn" data-pw-toggle="warp-manual-privkey" aria-label="Show WireGuard private key" aria-pressed="false" title="Show key">
+                    <svg class="icon-eye-open" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+                    <svg class="icon-eye-off" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path><line x1="1" y1="1" x2="23" y2="23"></line></svg>
+                  </button>
+                </div>
+              </div>
+              <div class="two-col">
+                <div class="form-row">
+                  <label class="form-label" for="warp-manual-ipv4">Virtual IPv4</label>
+                  <input class="input mono-num" id="warp-manual-ipv4" type="text" placeholder="172.16.0.2" autocomplete="off">
+                </div>
+                <div class="form-row">
+                  <label class="form-label" for="warp-manual-reserved">Reserved (CSV or Base64)</label>
+                  <input class="input mono-num" id="warp-manual-reserved" type="text" placeholder="159,163,74 or n6NK" autocomplete="off">
+                </div>
+              </div>
+              <div class="two-col">
+                <div class="form-row">
+                  <label class="form-label" for="warp-manual-endpoint">Endpoint</label>
+                  <input class="input mono-num" id="warp-manual-endpoint" type="text" placeholder="engage.cloudflareclient.com:2408" autocomplete="off">
+                </div>
+                <div class="form-row">
+                  <label class="form-label" for="warp-manual-peerkey">Peer Public Key</label>
+                  <input class="input mono-num" id="warp-manual-peerkey" type="text" placeholder="bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=" autocomplete="off">
+                </div>
+              </div>
+              <div class="warp-manual-actions">
+                <label class="check-item" for="warp-manual-enable">
+                  <input type="checkbox" id="warp-manual-enable" checked>
+                  <span>Enable tunnel immediately after import</span>
+                </label>
+                <button type="submit" class="btn btn-primary btn-sm" id="warp-manual-submit-btn">Import Credentials</button>
+              </div>
+            </form>
+          </div>
+        </div>
       </div>
     </section>
   </main>

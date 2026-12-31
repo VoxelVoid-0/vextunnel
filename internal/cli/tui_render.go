@@ -32,6 +32,7 @@ var (
 		{14, "System Ops (BBR / FW / F2B)"},
 		{15, "Domain, SSL & Access Setup"},
 		{16, "Web Admin Panel Setup"},
+		{17, "Cloudflare WARP Egress"},
 	}
 )
 

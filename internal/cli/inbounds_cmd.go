@@ -65,6 +65,7 @@ func (a *App) cmdInboundsAdd(ctx context.Context, args []string) error {
 	keyFlag := fs.String("key", "", "optional TLS private key file path")
 	exposePortal := fs.Bool("expose-portal", false, "expose /sub/<token> on this inbound")
 	exposeWebAdmin := fs.Bool("expose-webadmin", false, "expose WebAdmin secret path on this inbound (wss only)")
+	egressFlag := fs.String("egress", config.EgressDirect, "outbound egress backend (direct|warp)")
 	syncFW := fs.Bool("sync-firewall", false, "apply host firewall rules after adding inbound")
 	if err := parseFlagsNoArgs(fs, args); err != nil {
 		return err
@@ -87,6 +88,10 @@ func (a *App) cmdInboundsAdd(ctx context.Context, args []string) error {
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrUsage, err)
 	}
+	egress, err := config.NormalizeEgress(*egressFlag)
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrUsage, err)
+	}
 
 	if conflict := sysops.CheckInboundPortAvailable(ctx, a.runner(), a.Config, *portFlag, ""); conflict.InUse {
 		return formatInboundConflictError(conflict)
@@ -106,6 +111,7 @@ func (a *App) cmdInboundsAdd(ctx context.Context, args []string) error {
 		TLSKeyFile:     strings.TrimSpace(*keyFlag),
 		ExposePortal:   boolPtr(*exposePortal),
 		ExposeWebAdmin: boolPtr(*exposeWebAdmin),
+		Egress:         egress,
 	}
 
 	if err := a.applyConfigChange(ctx, func(cfg *config.Config) error {
@@ -136,6 +142,7 @@ func (a *App) cmdInboundsUpdate(ctx context.Context, args []string) error {
 	keyFlag := fs.String("key", "", "TLS private key file path")
 	exposePortal := fs.Bool("expose-portal", false, "expose /sub/<token> on this inbound")
 	exposeWebAdmin := fs.Bool("expose-webadmin", false, "expose WebAdmin secret path on this inbound")
+	egressFlag := fs.String("egress", "", "outbound egress backend (direct|warp)")
 	syncFW := fs.Bool("sync-firewall", false, "apply host firewall rules after update")
 	pruneUFW := fs.Bool("prune-ufw", false, "delete vacated TCP port from UFW on ufw-active hosts")
 
@@ -156,6 +163,13 @@ func (a *App) cmdInboundsUpdate(ctx context.Context, args []string) error {
 	var newProtos []string
 	if setFlags["protocols"] {
 		newProtos, err = parseInboundProtocolsCSV(*protosFlag)
+		if err != nil {
+			return fmt.Errorf("%w: %v", ErrUsage, err)
+		}
+	}
+	var newEgress string
+	if setFlags["egress"] {
+		newEgress, err = config.NormalizeEgress(*egressFlag)
 		if err != nil {
 			return fmt.Errorf("%w: %v", ErrUsage, err)
 		}
@@ -210,6 +224,9 @@ func (a *App) cmdInboundsUpdate(ctx context.Context, args []string) error {
 		}
 		if setFlags["expose-webadmin"] {
 			ln.ExposeWebAdmin = boolPtr(*exposeWebAdmin)
+		}
+		if setFlags["egress"] {
+			ln.Egress = newEgress
 		}
 		syncPortalPublicPortIfVacated(cfg)
 		return nil
@@ -278,47 +295,5 @@ func (a *App) cmdInboundsSetEnabled(ctx context.Context, args []string, enabled 
 		verb = "Enabled"
 	}
 	fmt.Fprintf(a.out(), "%s inbound %s\n", verb, canonID)
-	return nil
-}
-
-func (a *App) cmdInboundsRemove(ctx context.Context, args []string) error {
-	fs := a.newFlagSet("inbounds remove")
-	syncFW := fs.Bool("sync-firewall", false, "apply host firewall rules after removal")
-	pruneUFW := fs.Bool("prune-ufw", false, "delete vacated TCP port from UFW on ufw-active hosts")
-
-	id, ok, err := parseInboundTargetAndFlags(fs, args)
-	if err != nil || !ok {
-		return err
-	}
-	idx, canonID, found := resolveInboundIndex(a.Config, id)
-	if !found {
-		return fmt.Errorf("inbound %q not found", id)
-	}
-	if a.Config.Listeners[idx].Enabled && enabledInboundCount(a.Config.Listeners) <= 1 {
-		return fmt.Errorf("cannot remove inbound %q: it is the last enabled inbound", canonID)
-	}
-
-	var vacatedPort int
-	if err := a.applyConfigChange(ctx, func(cfg *config.Config) error {
-		i, _, ok := resolveInboundIndex(*cfg, canonID)
-		if !ok {
-			return fmt.Errorf("inbound %q not found", canonID)
-		}
-		if cfg.Listeners[i].Enabled && enabledInboundCount(cfg.Listeners) <= 1 {
-			return fmt.Errorf("cannot remove inbound %q: it is the last enabled inbound", canonID)
-		}
-		if cfg.Listeners[i].Enabled {
-			vacatedPort = listenerPortInt(cfg.Listeners[i].Addr)
-		}
-		cfg.Listeners = append(cfg.Listeners[:i], cfg.Listeners[i+1:]...)
-		syncPortalPublicPortIfVacated(cfg)
-		return nil
-	}); err != nil {
-		return err
-	}
-	if err := a.syncInboundPostChange(ctx, *syncFW, *pruneUFW, vacatedPort); err != nil {
-		return err
-	}
-	fmt.Fprintf(a.out(), "Removed inbound %s\n", canonID)
 	return nil
 }

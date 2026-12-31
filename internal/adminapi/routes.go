@@ -38,4 +38,12 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/settings/notifications", s.handleGetNotifySettings)
 	mux.HandleFunc("PUT /v1/settings/notifications", s.handlePutNotifySettings)
 	mux.HandleFunc("POST /v1/notifications/test", s.handleTestNotification)
+	mux.HandleFunc("GET /v1/warp/status", s.handleWARPStatus)
+	mux.HandleFunc("POST /v1/warp/register", s.handleWARPRegister)
+	mux.HandleFunc("POST /v1/warp/license", s.handleWARPLicense)
+	mux.HandleFunc("POST /v1/warp/rotate", s.handleWARPRotate)
+	mux.HandleFunc("POST /v1/warp/manual", s.handleWARPManual)
+	mux.HandleFunc("PATCH /v1/warp/config", s.handleWARPConfig)
+	mux.HandleFunc("DELETE /v1/warp/account", s.handleWARPDelete)
+	mux.HandleFunc("POST /v1/warp/test", s.handleWARPTest)
 }

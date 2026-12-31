@@ -176,7 +176,7 @@ func runServeWithContext(ctx context.Context, args []string, stderr io.Writer) i
 		cancelServe()
 	}
 	adminSrv, webAdminSrv, webAdminHandler, webAdminBasePath, err = initAdminAndWebAdmin(
-		serveCtx, cfg, version, st, acctMgr, notifier, tgBot, telCollector, logBuf, requestRestart, logger,
+		serveCtx, cfg, version, st, acctMgr, notifier, tgBot, warpMgr, telCollector, logBuf, requestRestart, logger,
 	)
 	if err != nil {
 		logger.Error("failed to initialize admin services", "err", err)

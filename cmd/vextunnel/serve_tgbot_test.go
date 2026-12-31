@@ -75,7 +75,7 @@ func TestServeTelegramBotAdminAPILiveReconfigure(t *testing.T) {
 	}
 	defer func() { _ = bot.Stop(context.Background()) }()
 
-	adminSrv, err := newAdminAPIServer(cfg, "v2.7.0-test", st, acct, disp, bot, tel, adminapi.NewLogBuffer(16), nil, logger)
+	adminSrv, err := newAdminAPIServer(cfg, "v2.7.0-test", st, acct, disp, bot, nil, tel, adminapi.NewLogBuffer(16), nil, logger)
 	if err != nil {
 		t.Fatalf("newAdminAPIServer: %v", err)
 	}

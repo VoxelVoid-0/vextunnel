@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/VoxelVoid-0/vextunnel/internal/adminapi"
 	"github.com/VoxelVoid-0/vextunnel/internal/config"
@@ -118,9 +119,17 @@ func checkInboundBindings(ctx context.Context, report *DoctorReport, cfg config.
 	report.add("inbound_bindings", StatusWARN, fmt.Sprintf("orphaned or all-disabled inbound bindings on %s", strings.Join(parts, "; ")))
 }
 
-func checkWARPEgress(ctx context.Context, report *DoctorReport, cfg config.Config, _ *adminapi.Client) {
+func checkWARPEgress(ctx context.Context, report *DoctorReport, cfg config.Config, adminClient *adminapi.Client) {
 	warpInbounds := enabledWARPInboundIDs(cfg)
 	wcfg, found, loadErr := loadWARPConfigForDoctor(ctx, cfg.DBPath)
+	var liveSt *warp.Status
+	if adminClient != nil {
+		apiCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		if st, err := adminClient.WARPStatus(apiCtx); err == nil {
+			liveSt = st
+		}
+		cancel()
+	}
 
 	if loadErr != nil {
 		if len(warpInbounds) > 0 {
@@ -136,6 +145,9 @@ func checkWARPEgress(ctx context.Context, report *DoctorReport, cfg config.Confi
 
 	if !found {
 		if len(warpInbounds) == 0 {
+			if liveSt != nil && liveSt.State == warp.StateError {
+				report.add("warp_egress", StatusWARN, fmt.Sprintf("live WARP daemon error: %s", fallbackDash(liveSt.LastError)))
+			}
 			return
 		}
 		report.add("warp_egress", StatusFAIL, fmt.Sprintf(
@@ -178,14 +190,29 @@ func checkWARPEgress(ctx context.Context, report *DoctorReport, cfg config.Confi
 			report.add("warp_egress", StatusFAIL, fmt.Sprintf("warp enabled with invalid config: %s", reason))
 			return
 		}
+		if liveSt != nil && liveSt.State == warp.StateError {
+			sev := StatusWARN
+			if len(warpInbounds) > 0 {
+				sev = StatusFAIL
+			}
+			report.add("warp_egress", sev, fmt.Sprintf("live WARP tunnel error: %s", fallbackDash(liveSt.LastError)))
+			return
+		}
 		stView := wcfg.ToStatus(warp.StateActive, "", "", nil, warpInbounds)
+		if liveSt != nil && liveSt.ResolvedEndpoint != "" {
+			stView.ResolvedEndpoint = liveSt.ResolvedEndpoint
+		}
 		inboundsSummary := "none"
 		if len(stView.WARPInbounds) > 0 {
 			inboundsSummary = strings.Join(stView.WARPInbounds, ",")
 		}
+		extra := ""
+		if stView.ResolvedEndpoint != "" {
+			extra = ", resolved=" + stView.ResolvedEndpoint
+		}
 		report.add("warp_egress", StatusPASS, fmt.Sprintf(
-			"enabled (mode=%s, endpoint=%s, warp_inbounds=%s)",
-			stView.RoutingMode, stView.Endpoint, inboundsSummary,
+			"enabled (mode=%s, endpoint=%s%s, warp_inbounds=%s)",
+			stView.RoutingMode, stView.Endpoint, extra, inboundsSummary,
 		))
 		return
 	}

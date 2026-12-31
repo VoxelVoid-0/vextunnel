@@ -45,6 +45,7 @@ type SessionResponse struct {
 type Client struct {
 	baseURL   string
 	authToken string
+	timeout   time.Duration
 	httpCli   *http.Client
 }
 
@@ -88,8 +89,8 @@ func NewClient(opts ClientOptions) (*Client, error) {
 	return &Client{
 		baseURL:   baseURL,
 		authToken: opts.AuthToken,
+		timeout:   timeout,
 		httpCli: &http.Client{
-			Timeout:   timeout,
 			Transport: transport,
 		},
 	}, nil
@@ -270,6 +271,18 @@ func (c *Client) ResetQuota(ctx context.Context, username string) (*UserResponse
 }
 
 func (c *Client) doJSON(ctx context.Context, method, path string, reqBody, dst any) error {
+	return c.doJSONWithTimeout(ctx, c.timeout, method, path, reqBody, dst)
+}
+
+func (c *Client) doJSONWithTimeout(ctx context.Context, timeout time.Duration, method, path string, reqBody, dst any) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
 	var bodyReader io.Reader
 	if reqBody != nil {
 		data, err := json.Marshal(reqBody)

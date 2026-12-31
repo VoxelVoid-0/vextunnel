@@ -282,3 +282,20 @@ func fallbackDash(s string) string {
 	}
 	return s
 }
+
+func (a *App) printCLIUsage(w io.Writer) {
+	fmt.Fprintln(w, "VexTunnel Admin CLI Commands:")
+	fmt.Fprintln(w, "  (no args)                 Launch interactive management menu")
+	fmt.Fprintln(w, "  health [-json]            Show server health and DB totals")
+	fmt.Fprintln(w, "  logs [-limit 50] [-json]  Show recent daemon logs")
+	fmt.Fprintln(w, "  sessions [-json]          List active VPN sessions")
+	fmt.Fprintln(w, "  users <action>            Manage users (list|create|get|update|lock|unlock|reset-quota|kick|delete)")
+	fmt.Fprintln(w, "  inbounds <action>         Manage named multi-port inbounds (list|add|update|enable|disable|remove)")
+	fmt.Fprintln(w, "  warp <action>             Manage Cloudflare WARP egress (status|register|license|rotate|manual|enable|disable|config|test|delete)")
+	fmt.Fprintln(w, "  usage [-username u]       Show daily traffic usage")
+	fmt.Fprintln(w, "  audit [-username u]       Show recent audit logs")
+	fmt.Fprintln(w, "  backup [-filename f.db]   Trigger online SQLite VACUUM INTO backup")
+	fmt.Fprintln(w, "  update [-version v] [-force] Self-update VexTunnel release binary")
+	fmt.Fprintln(w, "  sysops <action>           Host network tuning, firewall, fail2ban, and unit helpers")
+	fmt.Fprintln(w, "  webadmin <action>         Configure embedded Web Admin Panel (setup|status|reset-password|reset-2fa|2fa-status|disable)")
+}

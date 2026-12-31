@@ -188,14 +188,18 @@ func WriteInboundsTable(w io.Writer, items []adminapi.InboundSummary, live bool)
 	}
 	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
 	if live {
-		fmt.Fprintln(tw, "ID\tLABEL\tPORT\tMODE\tPROTOCOLS\tWS PATH\tPORTAL/ADMIN\tENABLED\tSESSIONS")
+		fmt.Fprintln(tw, "ID\tLABEL\tPORT\tMODE\tPROTOCOLS\tEGRESS\tWS PATH\tPORTAL/ADMIN\tENABLED\tSESSIONS")
 	} else {
-		fmt.Fprintln(tw, "ID\tLABEL\tPORT\tMODE\tPROTOCOLS\tWS PATH\tPORTAL/ADMIN\tENABLED")
+		fmt.Fprintln(tw, "ID\tLABEL\tPORT\tMODE\tPROTOCOLS\tEGRESS\tWS PATH\tPORTAL/ADMIN\tENABLED")
 	}
 	for _, it := range items {
 		protos := strings.Join(it.Protocols, ",")
 		if protos == "" {
 			protos = "-"
+		}
+		egress := it.Egress
+		if strings.TrimSpace(egress) == "" {
+			egress = config.EgressDirect
 		}
 		pa := formatPortalAdminExposure(it.ExposePortal, it.ExposeWebAdmin)
 		en := "no"
@@ -203,12 +207,12 @@ func WriteInboundsTable(w io.Writer, items []adminapi.InboundSummary, live bool)
 			en = "yes"
 		}
 		if live {
-			fmt.Fprintf(tw, "%s\t%s\t%d\t%s\t%s\t%s\t%s\t%s\t%d (%d users)\n",
-				it.ID, fallbackDash(it.Label), it.Port, it.Mode, protos,
+			fmt.Fprintf(tw, "%s\t%s\t%d\t%s\t%s\t%s\t%s\t%s\t%s\t%d (%d users)\n",
+				it.ID, fallbackDash(it.Label), it.Port, it.Mode, protos, egress,
 				fallbackDash(it.WSPath), pa, en, it.ActiveSessions, it.OnlineUsers)
 		} else {
-			fmt.Fprintf(tw, "%s\t%s\t%d\t%s\t%s\t%s\t%s\t%s\n",
-				it.ID, fallbackDash(it.Label), it.Port, it.Mode, protos,
+			fmt.Fprintf(tw, "%s\t%s\t%d\t%s\t%s\t%s\t%s\t%s\t%s\n",
+				it.ID, fallbackDash(it.Label), it.Port, it.Mode, protos, egress,
 				fallbackDash(it.WSPath), pa, en)
 		}
 	}
@@ -281,4 +285,46 @@ func parseInboundTargetAndFlags(fs *flag.FlagSet, args []string) (string, bool, 
 		return "", false, fmt.Errorf("%w: inbound id must not be empty", ErrUsage)
 	}
 	return id, true, nil
+}
+
+func (a *App) cmdInboundsRemove(ctx context.Context, args []string) error {
+	fs := a.newFlagSet("inbounds remove")
+	syncFW := fs.Bool("sync-firewall", false, "apply host firewall rules after removal")
+	pruneUFW := fs.Bool("prune-ufw", false, "delete vacated TCP port from UFW on ufw-active hosts")
+
+	id, ok, err := parseInboundTargetAndFlags(fs, args)
+	if err != nil || !ok {
+		return err
+	}
+	idx, canonID, found := resolveInboundIndex(a.Config, id)
+	if !found {
+		return fmt.Errorf("inbound %q not found", id)
+	}
+	if a.Config.Listeners[idx].Enabled && enabledInboundCount(a.Config.Listeners) <= 1 {
+		return fmt.Errorf("cannot remove inbound %q: it is the last enabled inbound", canonID)
+	}
+
+	var vacatedPort int
+	if err := a.applyConfigChange(ctx, func(cfg *config.Config) error {
+		i, _, ok := resolveInboundIndex(*cfg, canonID)
+		if !ok {
+			return fmt.Errorf("inbound %q not found", canonID)
+		}
+		if cfg.Listeners[i].Enabled && enabledInboundCount(cfg.Listeners) <= 1 {
+			return fmt.Errorf("cannot remove inbound %q: it is the last enabled inbound", canonID)
+		}
+		if cfg.Listeners[i].Enabled {
+			vacatedPort = listenerPortInt(cfg.Listeners[i].Addr)
+		}
+		cfg.Listeners = append(cfg.Listeners[:i], cfg.Listeners[i+1:]...)
+		syncPortalPublicPortIfVacated(cfg)
+		return nil
+	}); err != nil {
+		return err
+	}
+	if err := a.syncInboundPostChange(ctx, *syncFW, *pruneUFW, vacatedPort); err != nil {
+		return err
+	}
+	fmt.Fprintf(a.out(), "Removed inbound %s\n", canonID)
+	return nil
 }

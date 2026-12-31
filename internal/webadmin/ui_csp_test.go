@@ -297,6 +297,13 @@ func TestAuthenticatedSPAAndConstantBasePathRedirect(t *testing.T) {
 		`id="audit-clear-btn"`,
 		`.pill-violet`,
 		`#modal-user-info`,
+		// v2.12.0 Cloudflare WARP Settings sub-tab & egress badge
+		`data-settings-tab="warp"`,
+		`id="panel-settings-warp"`,
+		`id="settings-warp-pill"`,
+		`id="warp-config-form"`,
+		`id="warp-manual-form"`,
+		`.pill-warp`,
 	} {
 		if !strings.Contains(appHTML, requiredID) {
 			t.Fatalf("authenticated SPA missing %s", requiredID)

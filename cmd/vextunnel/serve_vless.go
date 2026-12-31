@@ -112,6 +112,7 @@ func newAdminAPIServer(
 	acctMgr *accounting.Manager,
 	notifier *notify.Dispatcher,
 	bot adminapi.BotController,
+	warpMgr *warp.Manager,
 	telCollector *telemetry.Collector,
 	logBuf *adminapi.LogBuffer,
 	requestRestart func(reason string),
@@ -144,6 +145,7 @@ func newAdminAPIServer(
 		Accounting:     acctMgr,
 		Notifier:       notifier,
 		Bot:            bot,
+		WARP:           warpMgr,
 		LogBuffer:      logBuf,
 		Portal:         cfg.Portal,
 		VLESS:          cfg.VLESS,
@@ -163,6 +165,7 @@ func initAdminAndWebAdmin(
 	acctMgr *accounting.Manager,
 	notifier *notify.Dispatcher,
 	bot adminapi.BotController,
+	warpMgr *warp.Manager,
 	telCollector *telemetry.Collector,
 	logBuf *adminapi.LogBuffer,
 	requestRestart func(reason string),
@@ -178,7 +181,7 @@ func initAdminAndWebAdmin(
 		return nil, nil, nil, "", errors.New("admin_api requires db_path to be configured")
 	}
 
-	adminSrv, err := newAdminAPIServer(cfg, ver, st, acctMgr, notifier, bot, telCollector, logBuf, requestRestart, logger)
+	adminSrv, err := newAdminAPIServer(cfg, ver, st, acctMgr, notifier, bot, warpMgr, telCollector, logBuf, requestRestart, logger)
 	if err != nil {
 		return nil, nil, nil, "", fmt.Errorf("initialize admin api: %w", err)
 	}

@@ -128,7 +128,7 @@
       state.sessionsView = savedSessView;
     }
     var savedSettingsTab = localStorage.getItem('vex_settings_tab');
-    if (savedSettingsTab === 'security' || savedSettingsTab === 'backups' || savedSettingsTab === 'notifications') {
+    if (savedSettingsTab === 'security' || savedSettingsTab === 'backups' || savedSettingsTab === 'notifications' || savedSettingsTab === 'warp') {
       state.settingsTab = savedSettingsTab;
     }
   } catch (e) {}
@@ -387,6 +387,7 @@
       loadAdminSessions();
       loadBackups();
       loadNotifySettings();
+      loadWARPStatus();
     }
   }
 
@@ -1094,7 +1095,7 @@
     var tbl = el('table', 'inbounds-table');
     var thead = el('thead');
     var hr = el('tr');
-    var cols = ['Inbound', 'Port / Mode', 'Protocols', 'WS Path', 'Host / SNI', 'Exposure', 'Live Traffic', 'Bound Users', 'Status'];
+    var cols = ['Inbound', 'Port / Mode', 'Protocols', 'Egress', 'WS Path', 'Host / SNI', 'Exposure', 'Live Traffic', 'Bound Users', 'Status'];
     for (var c = 0; c < cols.length; c++) hr.appendChild(el('th', '', cols[c]));
     thead.appendChild(hr);
     tbl.appendChild(thead);
@@ -1130,6 +1131,11 @@
       }
       tdProtos.appendChild(prWrap);
       tr.appendChild(tdProtos);
+
+      var tdEgress = el('td');
+      var egVal = String(inb.egress || 'direct').toLowerCase();
+      tdEgress.appendChild(el('span', 'pill pill-mono' + (egVal === 'warp' ? ' pill-warp' : ''), egVal === 'warp' ? 'WARP' : 'DIRECT'));
+      tr.appendChild(tdEgress);
 
       tr.appendChild(el('td', 'mono-num', inb.ws_path || '—'));
 
@@ -5150,7 +5156,7 @@
   var VALID_BACKUP_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\.db$/;
 
   function syncSettingsSubTabUI() {
-    var active = (state.settingsTab === 'backups' || state.settingsTab === 'notifications')
+    var active = (state.settingsTab === 'backups' || state.settingsTab === 'notifications' || state.settingsTab === 'warp')
       ? state.settingsTab
       : 'security';
     state.settingsTab = active;
@@ -5163,19 +5169,23 @@
     var secPanel = byId('panel-settings-security');
     var bkpPanel = byId('panel-settings-backups');
     var ntfPanel = byId('panel-settings-notifications');
+    var wrpPanel = byId('panel-settings-warp');
     if (secPanel) secPanel.classList.toggle('is-hidden', active !== 'security');
     if (bkpPanel) bkpPanel.classList.toggle('is-hidden', active !== 'backups');
     if (ntfPanel) ntfPanel.classList.toggle('is-hidden', active !== 'notifications');
+    if (wrpPanel) wrpPanel.classList.toggle('is-hidden', active !== 'warp');
   }
 
   function switchSettingsTab(tab) {
-    state.settingsTab = (tab === 'backups' || tab === 'notifications') ? tab : 'security';
+    state.settingsTab = (tab === 'backups' || tab === 'notifications' || tab === 'warp') ? tab : 'security';
     try { localStorage.setItem('vex_settings_tab', state.settingsTab); } catch (e) {}
     syncSettingsSubTabUI();
     if (state.settingsTab === 'backups') {
       loadBackups();
     } else if (state.settingsTab === 'notifications') {
       loadNotifySettings();
+    } else if (state.settingsTab === 'warp') {
+      loadWARPStatus();
     } else {
       loadSecuritySettings();
       loadPortalBranding();
@@ -5197,8 +5207,10 @@
       p = loadBackups();
     } else if (state.settingsTab === 'notifications') {
       p = loadNotifySettings();
+    } else if (state.settingsTab === 'warp') {
+      p = loadWARPStatus();
     } else {
-      p = Promise.all([loadSecuritySettings(), loadPortalBranding(), loadAdminSessions(), loadBackups(), loadNotifySettings()]);
+      p = Promise.all([loadSecuritySettings(), loadPortalBranding(), loadAdminSessions(), loadBackups(), loadNotifySettings(), loadWARPStatus()]);
     }
     var finish = function () {
       var elapsed = Date.now() - startedAt;
@@ -5661,6 +5673,7 @@
       try { localStorage.setItem('vt-privacy-mask', state.privacyMasked ? '1' : '0'); } catch (e) {}
       renderEndpointsCard();
       renderOverviewInbounds();
+      renderWARPTraceComparison();
     });
 
     var ovCopyInbBtn = byId('ov-copy-inbounds-cmd-btn');
@@ -6752,6 +6765,7 @@
     }
 
     bindNotifyEvents();
+    bindWARPEvents();
   }
 
   /* 5C. ALERTS & NOTIFICATIONS SUB-TAB (v2.6.0) */
@@ -7202,6 +7216,401 @@
         node.addEventListener('change', syncNotifyMonitorBadges);
         node.addEventListener('input', syncNotifyMonitorBadges);
       }
+    }
+  }
+
+  /* 5D. CLOUDFLARE WARP SUB-TAB (v2.12.0) */
+  function updateWARPSubtabPill(st) {
+    var pill = byId('settings-warp-pill');
+    if (!pill) return;
+    var s = st || {};
+    var label = 'Off';
+    if (s.state === 'error') label = 'Error';
+    else if (s.state === 'active') label = s.warp_plus ? 'WARP+' : 'Active';
+    pill.textContent = label;
+  }
+
+  function renderWARPTraceComparison() {
+    var st = state.warp || {};
+    var test = st.last_test || null;
+    var masked = state.privacyMasked;
+
+    function applyTile(prefix, res) {
+      var ipEl = byId(prefix + '-ip');
+      var locEl = byId(prefix + '-loc');
+      var latEl = byId(prefix + '-latency');
+      var modeEl = byId(prefix + '-mode');
+      var errEl = byId(prefix + '-err');
+      if (!res) {
+        if (ipEl) ipEl.textContent = '—';
+        if (locEl) locEl.textContent = '—';
+        if (latEl) latEl.textContent = '—';
+        if (modeEl) {
+          modeEl.textContent = prefix === 'warp-direct' ? 'off' : '—';
+          modeEl.className = 'pill pill-mono';
+        }
+        if (errEl) {
+          errEl.textContent = '';
+          errEl.classList.add('is-hidden');
+        }
+        return;
+      }
+      var rawIP = res.ip || '';
+      if (ipEl) ipEl.textContent = rawIP ? (masked ? '•••.•••.•••.•••' : rawIP) : '—';
+      var locParts = [];
+      if (res.country) locParts.push(res.country);
+      if (res.colo) locParts.push(res.colo);
+      if (locEl) locEl.textContent = locParts.length ? locParts.join(' / ') : '—';
+      if (latEl) latEl.textContent = res.latency_ms ? (res.latency_ms + ' ms') : '—';
+      if (modeEl) {
+        var wm = String(res.warp || 'off').toLowerCase();
+        modeEl.textContent = wm;
+        modeEl.className = 'pill pill-mono' + (wm === 'plus' ? ' pill-warp' : (wm === 'on' ? ' pill-ok' : ''));
+      }
+      if (errEl) {
+        if (res.error) {
+          errEl.textContent = res.error;
+          errEl.classList.remove('is-hidden');
+        } else {
+          errEl.textContent = '';
+          errEl.classList.add('is-hidden');
+        }
+      }
+    }
+
+    applyTile('warp-direct', test ? test.direct : null);
+    applyTile('warp-egress', test ? test.warp : null);
+
+    var chgPill = byId('warp-ip-changed-pill');
+    var testedEl = byId('warp-tested-at');
+    if (!test) {
+      if (chgPill) {
+        chgPill.textContent = 'Not tested yet';
+        chgPill.className = 'pill';
+      }
+      if (testedEl) testedEl.textContent = 'Run Test Egress to probe Direct vs WARP paths.';
+      return;
+    }
+    if (chgPill) {
+      if (test.ip_changed) {
+        chgPill.textContent = 'Egress IP Changed';
+        chgPill.className = 'pill pill-ok';
+      } else if (test.warp && test.warp.error) {
+        chgPill.textContent = 'WARP Probe Failed';
+        chgPill.className = 'pill pill-err';
+      } else {
+        chgPill.textContent = 'Same Egress IP';
+        chgPill.className = 'pill pill-warn';
+      }
+    }
+    if (testedEl) {
+      testedEl.textContent = test.tested_at ? ('Last tested ' + formatCompactUTC(test.tested_at)) : 'Probe completed.';
+    }
+  }
+
+  function renderWARPUI(st, warningMsg) {
+    state.warp = st || {};
+    var s = state.warp;
+    updateWARPSubtabPill(s);
+
+    var statePill = byId('warp-state-pill');
+    if (statePill) {
+      var stName = String(s.state || 'not_configured');
+      if (stName === 'active' && s.warp_plus) {
+        statePill.textContent = 'WARP+';
+        statePill.className = 'pill pill-warp';
+      } else if (stName === 'active') {
+        statePill.textContent = 'Active';
+        statePill.className = 'pill pill-ok';
+      } else if (stName === 'error') {
+        statePill.textContent = 'Error';
+        statePill.className = 'pill pill-err';
+      } else if (stName === 'disabled') {
+        statePill.textContent = 'Disabled';
+        statePill.className = 'pill pill-warn';
+      } else {
+        statePill.textContent = 'Not Configured';
+        statePill.className = 'pill';
+      }
+    }
+
+    var errBanner = byId('warp-error-banner');
+    if (errBanner) {
+      if (s.last_error) {
+        errBanner.textContent = s.last_error;
+        errBanner.classList.remove('is-hidden');
+      } else {
+        errBanner.textContent = '';
+        errBanner.classList.add('is-hidden');
+      }
+    }
+
+    var warnBanner = byId('warp-warning-banner');
+    if (warnBanner) {
+      if (warningMsg) {
+        warnBanner.textContent = warningMsg;
+        warnBanner.classList.remove('is-hidden');
+      } else {
+        warnBanner.textContent = '';
+        warnBanner.classList.add('is-hidden');
+      }
+    }
+
+    var enEl = byId('warp-enabled-toggle');
+    if (enEl) {
+      enEl.checked = Boolean(s.enabled);
+      enEl.disabled = !s.configured;
+    }
+    var rtEl = byId('warp-routing-select');
+    if (rtEl) rtEl.value = s.routing_mode || 'inbounds';
+    var epEl = byId('warp-endpoint-input');
+    if (epEl) epEl.value = s.endpoint || '';
+
+    var acctText = '—';
+    if (s.configured) {
+      if (s.source === 'manual') acctText = 'Manual WireGuard';
+      else acctText = (s.warp_plus ? 'WARP+ (' : 'Free (') + (s.account_type || 'managed') + ')';
+    }
+    setText('warp-meta-account', acctText);
+    setText('warp-meta-device', s.device_id_masked || '—');
+    setText('warp-meta-license', s.license_key_set ? (s.license_key_masked || 'Configured') : 'None');
+    setText('warp-meta-ipv4', s.ipv4 || '—');
+    var epDisplay = s.endpoint || '—';
+    if (s.resolved_endpoint && s.resolved_endpoint !== s.endpoint) {
+      epDisplay += ' (' + s.resolved_endpoint + ')';
+    }
+    setText('warp-meta-endpoint', epDisplay);
+    var resArr = Array.isArray(s.reserved) ? s.reserved : [0, 0, 0];
+    var resText = '[' + resArr.join(', ') + ']';
+    if (s.client_id) resText += ' · ' + s.client_id;
+    setText('warp-meta-reserved', s.configured ? resText : '—');
+    setText('warp-meta-pubkey', s.public_key || '—');
+    var wInb = Array.isArray(s.warp_inbounds) ? s.warp_inbounds : [];
+    setText('warp-meta-inbounds', wInb.length ? wInb.join(', ') : 'None');
+
+    var rotBtn = byId('warp-rotate-btn');
+    if (rotBtn) rotBtn.disabled = !s.configured;
+    var delBtn = byId('warp-delete-btn');
+    if (delBtn) delBtn.disabled = !s.configured;
+    var licBtn = byId('warp-license-btn');
+    if (licBtn) licBtn.disabled = !(s.configured && s.source === 'managed');
+
+    renderWARPTraceComparison();
+  }
+
+  function loadWARPStatus() {
+    return apiFetch('/api/v1/warp/status')
+      .then(function (data) {
+        renderWARPUI(data || {}, '');
+      })
+      .catch(function (err) {
+        if (state.settingsTab === 'warp') {
+          showToast(err.message || 'Failed to load WARP status', true);
+        }
+      });
+  }
+
+  function setWARPActionBusy(btn, busy, busyLabel) {
+    if (!btn) return;
+    if (busy) {
+      btn.setAttribute('data-orig-label', btn.textContent);
+      btn.textContent = busyLabel;
+      btn.disabled = true;
+    } else {
+      var orig = btn.getAttribute('data-orig-label');
+      if (orig) btn.textContent = orig;
+      btn.disabled = false;
+    }
+  }
+
+  function submitWARPConfig(ev) {
+    ev.preventDefault();
+    var btn = byId('warp-save-config-btn');
+    var payload = {
+      routing_mode: (byId('warp-routing-select') || {}).value || 'inbounds'
+    };
+    var epVal = ((byId('warp-endpoint-input') || {}).value || '').trim();
+    if (epVal) payload.endpoint = epVal;
+    var st = state.warp || {};
+    if (st.configured) {
+      payload.enabled = Boolean((byId('warp-enabled-toggle') || {}).checked);
+    }
+    setWARPActionBusy(btn, true, 'Saving…');
+    apiFetch('/api/v1/warp/config', { method: 'PATCH', body: payload })
+      .then(function (data) {
+        renderWARPUI(data, '');
+        showToast('Cloudflare WARP config saved', false);
+      })
+      .catch(function (err) {
+        showToast(err.message || 'Failed to update WARP config', true);
+      })
+      .finally(function () {
+        setWARPActionBusy(btn, false);
+      });
+  }
+
+  function triggerWARPRegister() {
+    var btn = byId('warp-register-btn');
+    setWARPActionBusy(btn, true, 'Registering…');
+    apiFetch('/api/v1/warp/register', { method: 'POST', body: { enable: true } })
+      .then(function (data) {
+        renderWARPUI(data, '');
+        showToast('Cloudflare WARP device registered and active', false);
+      })
+      .catch(function (err) {
+        showToast(err.message || 'WARP registration failed', true);
+      })
+      .finally(function () {
+        setWARPActionBusy(btn, false);
+      });
+  }
+
+  function triggerWARPRotate() {
+    var btn = byId('warp-rotate-btn');
+    setWARPActionBusy(btn, true, 'Rotating…');
+    apiFetch('/api/v1/warp/rotate', { method: 'POST', body: {} })
+      .then(function (data) {
+        var warn = (data && data.warning) ? data.warning : '';
+        renderWARPUI(data, warn);
+        showToast(warn ? ('WARP rotated with warning: ' + warn) : 'Cloudflare WARP keys and IP rotated', Boolean(warn));
+      })
+      .catch(function (err) {
+        showToast(err.message || 'WARP rotation failed', true);
+      })
+      .finally(function () {
+        setWARPActionBusy(btn, false);
+      });
+  }
+
+  function submitWARPLicense(ev) {
+    ev.preventDefault();
+    var inp = byId('warp-license-input');
+    var key = ((inp || {}).value || '').trim();
+    if (!key) {
+      showToast('Enter a WARP+ license key first', true);
+      return;
+    }
+    var btn = byId('warp-license-btn');
+    setWARPActionBusy(btn, true, 'Applying…');
+    apiFetch('/api/v1/warp/license', { method: 'POST', body: { license_key: key } })
+      .then(function (data) {
+        if (inp) inp.value = '';
+        renderWARPUI(data, '');
+        showToast('WARP+ license applied', false);
+      })
+      .catch(function (err) {
+        showToast(err.message || 'Failed to apply WARP+ license', true);
+      })
+      .finally(function () {
+        setWARPActionBusy(btn, false);
+      });
+  }
+
+  function triggerWARPDelete() {
+    askConfirm(
+      'Delete Cloudflare WARP Account',
+      'Tear down the active userspace WireGuard tunnel (0 MiB) and remove stored WARP credentials? Any inbound configured with egress=warp will fail closed until reconfigured.',
+      function () {
+        closeModals(true);
+        var btn = byId('warp-delete-btn');
+        setWARPActionBusy(btn, true, 'Deleting…');
+        apiFetch('/api/v1/warp/account', { method: 'DELETE' })
+          .then(function (data) {
+            var aff = (data && Array.isArray(data.warp_inbounds_affected)) ? data.warp_inbounds_affected : [];
+            var warn = aff.length ? ('WARP inbounds now fail-closed: ' + aff.join(', ')) : '';
+            renderWARPUI((data && data.status) ? data.status : {}, warn);
+            showToast('Cloudflare WARP account deleted', false);
+          })
+          .catch(function (err) {
+            showToast(err.message || 'Failed to delete WARP account', true);
+          })
+          .finally(function () {
+            setWARPActionBusy(btn, false);
+          });
+      }
+    );
+  }
+
+  function triggerWARPTest() {
+    var btn = byId('warp-test-btn');
+    setWARPActionBusy(btn, true, 'Probing…');
+    apiFetch('/api/v1/warp/test', { method: 'POST', body: {} })
+      .then(function (data) {
+        if (!state.warp) state.warp = {};
+        state.warp.last_test = data;
+        renderWARPTraceComparison();
+        if (data && data.ip_changed) {
+          showToast('Egress probe passed: WARP IP differs from VPS IP', false);
+        } else if (data && data.warp && data.warp.error) {
+          showToast('WARP probe error: ' + data.warp.error, true);
+        } else {
+          showToast('Egress probe completed', false);
+        }
+      })
+      .catch(function (err) {
+        showToast(err.message || 'Egress probe failed', true);
+      })
+      .finally(function () {
+        setWARPActionBusy(btn, false);
+      });
+  }
+
+  function submitWARPManual(ev) {
+    ev.preventDefault();
+    var privKey = ((byId('warp-manual-privkey') || {}).value || '').trim();
+    if (!privKey) {
+      showToast('WireGuard private key is required', true);
+      return;
+    }
+    var payload = {
+      private_key: privKey,
+      ipv4: ((byId('warp-manual-ipv4') || {}).value || '').trim(),
+      reserved_raw: ((byId('warp-manual-reserved') || {}).value || '').trim(),
+      endpoint: ((byId('warp-manual-endpoint') || {}).value || '').trim(),
+      peer_public_key: ((byId('warp-manual-peerkey') || {}).value || '').trim(),
+      enable: Boolean((byId('warp-manual-enable') || {}).checked)
+    };
+    var btn = byId('warp-manual-submit-btn');
+    setWARPActionBusy(btn, true, 'Importing…');
+    apiFetch('/api/v1/warp/manual', { method: 'POST', body: payload })
+      .then(function (data) {
+        var pkEl = byId('warp-manual-privkey');
+        if (pkEl) pkEl.value = '';
+        renderWARPUI(data, '');
+        showToast('Manual WireGuard credentials imported', false);
+      })
+      .catch(function (err) {
+        showToast(err.message || 'Manual credential import failed', true);
+      })
+      .finally(function () {
+        setWARPActionBusy(btn, false);
+      });
+  }
+
+  function bindWARPEvents() {
+    var cfgForm = byId('warp-config-form');
+    if (cfgForm) cfgForm.addEventListener('submit', submitWARPConfig);
+    var regBtn = byId('warp-register-btn');
+    if (regBtn) regBtn.addEventListener('click', triggerWARPRegister);
+    var rotBtn = byId('warp-rotate-btn');
+    if (rotBtn) rotBtn.addEventListener('click', triggerWARPRotate);
+    var delBtn = byId('warp-delete-btn');
+    if (delBtn) delBtn.addEventListener('click', triggerWARPDelete);
+    var testBtn = byId('warp-test-btn');
+    if (testBtn) testBtn.addEventListener('click', triggerWARPTest);
+    var licForm = byId('warp-license-form');
+    if (licForm) licForm.addEventListener('submit', submitWARPLicense);
+    var manForm = byId('warp-manual-form');
+    if (manForm) manForm.addEventListener('submit', submitWARPManual);
+
+    var manToggle = byId('warp-manual-toggle-btn');
+    var manBody = byId('warp-manual-body');
+    if (manToggle && manBody) {
+      manToggle.addEventListener('click', function () {
+        var hidden = manBody.classList.toggle('is-hidden');
+        manToggle.setAttribute('aria-expanded', hidden ? 'false' : 'true');
+        manToggle.textContent = hidden ? 'Show Manual Form' : 'Hide Manual Form';
+      });
     }
   }
 

@@ -135,6 +135,21 @@ func (a *App) menuInboundsAdd(ctx context.Context, sc *bufio.Scanner) error {
 		}
 	}
 
+	egressRaw, err := a.promptOptional(sc, "Egress [1=direct, 2=warp] (default 1): ")
+	if err != nil {
+		return nilIfCancelled(err)
+	}
+	egress := config.EgressDirect
+	switch strings.ToLower(strings.TrimSpace(egressRaw)) {
+	case "", "1", config.EgressDirect:
+		egress = config.EgressDirect
+	case "2", config.EgressWARP:
+		egress = config.EgressWARP
+		fmt.Fprintln(out, "  Note: egress=warp fails closed if Cloudflare WARP is not registered & enabled (Option 17 or 'vex warp register').")
+	default:
+		return fmt.Errorf("invalid egress %q (use direct or warp)", egressRaw)
+	}
+
 	newLn := config.ListenerConfig{
 		ID:             id,
 		Label:          strings.TrimSpace(label),
@@ -149,6 +164,7 @@ func (a *App) menuInboundsAdd(ctx context.Context, sc *bufio.Scanner) error {
 		TLSKeyFile:     strings.TrimSpace(keyPath),
 		ExposePortal:   boolPtr(false),
 		ExposeWebAdmin: boolPtr(false),
+		Egress:         egress,
 	}
 
 	if err := a.applyConfigChange(ctx, func(cfg *config.Config) error {
