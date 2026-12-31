@@ -44,6 +44,8 @@ type Options struct {
 type Router struct {
 	outboundsMu         sync.RWMutex
 	outbounds           map[string]Outbound
+	hostRouterMu        sync.RWMutex
+	hostRouter          func(requestedEgress, host string) string
 	policy              Policy
 	dialTimeout         time.Duration
 	idleTimeout         time.Duration
@@ -121,6 +123,28 @@ func (r *Router) RegisterOutbound(egress string, ob Outbound) {
 	r.outbounds[key] = ob
 }
 
+// SetHostRouter installs an optional dynamic egress resolver callback used to
+// resolve effective egress from the requested egress and destination host.
+// Passing nil clears the callback.
+func (r *Router) SetHostRouter(fn func(egress, host string) string) {
+	r.hostRouterMu.Lock()
+	r.hostRouter = fn
+	r.hostRouterMu.Unlock()
+}
+
+// ResolveEgress returns the effective normalized egress backend for
+// requestedEgress and host using the installed hostRouter, if any.
+func (r *Router) ResolveEgress(requestedEgress, host string) string {
+	req := NormalizeEgress(requestedEgress)
+	r.hostRouterMu.RLock()
+	fn := r.hostRouter
+	r.hostRouterMu.RUnlock()
+	if fn == nil {
+		return req
+	}
+	return NormalizeEgress(fn(req, host))
+}
+
 func (r *Router) lookupOutbound(egress string) (Outbound, error) {
 	key := NormalizeEgress(egress)
 	r.outboundsMu.RLock()
@@ -135,7 +159,7 @@ func (r *Router) lookupOutbound(egress string) (Outbound, error) {
 // DialTCP enforces outbound TCP port/P2P policies and dials address over the
 // selected egress backend.
 func (r *Router) DialTCP(ctx context.Context, egress, address string) (net.Conn, error) {
-	_, portStr, err := net.SplitHostPort(address)
+	host, portStr, err := net.SplitHostPort(address)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", security.ErrInvalidTarget, err)
 	}
@@ -146,7 +170,8 @@ func (r *Router) DialTCP(ctx context.Context, egress, address string) (net.Conn,
 	if err := r.policy.CheckTCPPort(uint16(portNum)); err != nil {
 		return nil, err
 	}
-	ob, err := r.lookupOutbound(egress)
+	effectiveEgress := r.ResolveEgress(egress, host)
+	ob, err := r.lookupOutbound(effectiveEgress)
 	if err != nil {
 		return nil, err
 	}
@@ -164,7 +189,8 @@ func (r *Router) DialContext(ctx context.Context, network, address string) (net.
 
 // ListenUDP opens an unconnected IPv4 UDP socket on the selected egress backend.
 func (r *Router) ListenUDP(ctx context.Context, egress string) (UDPConn, error) {
-	ob, err := r.lookupOutbound(egress)
+	effectiveEgress := r.ResolveEgress(egress, "")
+	ob, err := r.lookupOutbound(effectiveEgress)
 	if err != nil {
 		return nil, err
 	}

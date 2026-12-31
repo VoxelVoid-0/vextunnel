@@ -14,7 +14,7 @@ import (
 const (
 	// EgressDirect routes traffic directly through the host IPv4 network stack.
 	EgressDirect = "direct"
-	// EgressWARP is reserved for v2.12.0+ userspace WireGuard netstack egress.
+	// EgressWARP routes traffic through the userspace WireGuard netstack egress (v2.12.0+).
 	EgressWARP = "warp"
 )
 
@@ -25,7 +25,7 @@ var ErrUnsupportedEgress = errors.New("router: unsupported outbound egress")
 // UDPConn abstracts an unconnected IPv4 UDP socket using netip.AddrPort for
 // zero-allocation datagram reads and writes. *net.UDPConn satisfies UDPConn
 // directly with zero wrapper overhead on "direct" egress, while userspace
-// netstack adapters can implement UDPConn cleanly in v2.12.0 ("warp").
+// netstack adapters implement UDPConn cleanly for "warp" egress.
 type UDPConn interface {
 	ReadFromUDPAddrPort(b []byte) (n int, addr netip.AddrPort, err error)
 	WriteToUDPAddrPort(b []byte, addr netip.AddrPort) (n int, err error)
@@ -38,8 +38,8 @@ type UDPConn interface {
 
 var _ UDPConn = (*net.UDPConn)(nil)
 
-// Outbound abstracts an egress network stack ("direct" host network today;
-// "warp" userspace WireGuard in v2.12.0). Policy/abuse checks run in Router
+// Outbound abstracts an egress network stack ("direct" host network or
+// "warp" userspace WireGuard). Policy/abuse checks run in Router
 // above Outbound so every egress inherits identical port & P2P protections.
 type Outbound interface {
 	Name() string

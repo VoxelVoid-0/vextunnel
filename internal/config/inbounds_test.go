@@ -435,13 +435,40 @@ func TestPerInboundFieldsAndEgressValidation(t *testing.T) {
 		}
 	}
 
-	// Egress "warp" reserved for v2.12.0+; unknown rejected.
+	// Egress "warp" unlocked in v2.12.0; unknown egress rejected.
 	cWarp := cfg
 	cWarp.Listeners = []ListenerConfig{ln}
-	cWarp.Listeners[0].Egress = EgressWARP
-	err := cWarp.Validate()
-	if !errors.Is(err, ErrInvalidConfig) || !strings.Contains(err.Error(), "v2.12.0+") {
-		t.Fatalf("egress=warp error = %v, want ErrInvalidConfig with v2.12.0+ message", err)
+	cWarp.Listeners[0].Egress = " WARP "
+	if err := cWarp.Validate(); err != nil {
+		t.Fatalf("egress=warp unexpected Validate() error: %v", err)
+	}
+	if got := cWarp.Listeners[0].EffectiveEgress(); got != EgressWARP {
+		t.Fatalf("EffectiveEgress() = %q, want %q", got, EgressWARP)
+	}
+
+	for _, tc := range []struct {
+		raw     string
+		want    string
+		wantErr bool
+	}{
+		{"", EgressDirect, false},
+		{"direct", EgressDirect, false},
+		{" DIRECT ", EgressDirect, false},
+		{"warp", EgressWARP, false},
+		{" WARP ", EgressWARP, false},
+		{"socks5", "", true},
+		{"tor", "", true},
+	} {
+		got, err := NormalizeEgress(tc.raw)
+		if (err != nil) != tc.wantErr {
+			t.Errorf("NormalizeEgress(%q) err=%v, wantErr=%v", tc.raw, err, tc.wantErr)
+		}
+		if err == nil && got != tc.want {
+			t.Errorf("NormalizeEgress(%q) = %q, want %q", tc.raw, got, tc.want)
+		}
+		if verr := ValidateEgress(tc.raw); (verr != nil) != tc.wantErr {
+			t.Errorf("ValidateEgress(%q) err=%v, wantErr=%v", tc.raw, verr, tc.wantErr)
+		}
 	}
 
 	cBadEgress := cfg

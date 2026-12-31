@@ -109,6 +109,7 @@ func RunDoctor(ctx context.Context, opts DoctorOptions) DoctorReport {
 	checkWSSListeners(&report, cfg.Listeners, now)
 	checkTLSHostname(&report, cfg)
 	checkInboundBindings(ctx, &report, cfg)
+	checkWARPEgress(ctx, &report, cfg, opts.AdminClient)
 	checkAdminAPI(ctx, &report, cfg, opts.AdminClient)
 	checkPortal(&report, cfg)
 	checkVLESSConfig(&report, cfg)

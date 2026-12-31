@@ -23,6 +23,7 @@ import (
 	"github.com/VoxelVoid-0/vextunnel/internal/store"
 	"github.com/VoxelVoid-0/vextunnel/internal/telemetry"
 	"github.com/VoxelVoid-0/vextunnel/internal/tgbot"
+	"github.com/VoxelVoid-0/vextunnel/internal/warp"
 	"github.com/VoxelVoid-0/vextunnel/internal/webadmin"
 )
 
@@ -75,13 +76,14 @@ func runServeWithContext(ctx context.Context, args []string, stderr io.Writer) i
 		adminSrv      *adminapi.Server
 		webAdminSrv   *webadmin.Server
 		portalSrv     *portal.Server
+		warpMgr       *warp.Manager
 		srvWG         sync.WaitGroup
 	)
 
 	shutdownAll := func() {
 		shutdownDaemonServices(
 			cfg.AdminAPI.Enabled, webAdminSrv, portalSrv, adminSrv,
-			&srvWG, tgBot, acctMgr, notifyMonitor, notifier, st, logger,
+			&srvWG, tgBot, acctMgr, notifyMonitor, notifier, warpMgr, st, logger,
 		)
 	}
 	defer shutdownAll()
@@ -138,6 +140,7 @@ func runServeWithContext(ctx context.Context, args []string, stderr io.Writer) i
 		time.Duration(cfg.AuthBanSec)*time.Second,
 	)
 	rtr := buildRouter(cfg)
+	warpMgr = initWARPManager(serveCtx, st, rtr, logger)
 	udpgwPort, udpgwHandler := buildUDPGWHandler(cfg, rtr, logger)
 	sshSrv, err := buildSSHServer(cfg, auth, rateLimiter, acctMgr, rtr, udpgwPort, udpgwHandler, st, notifier, logger)
 	if err != nil {

@@ -3,8 +3,10 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -17,9 +19,12 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/VoxelVoid-0/vextunnel/internal/config"
 	"github.com/VoxelVoid-0/vextunnel/internal/notify"
+	"github.com/VoxelVoid-0/vextunnel/internal/router"
 	"github.com/VoxelVoid-0/vextunnel/internal/security"
 	"github.com/VoxelVoid-0/vextunnel/internal/store"
+	"github.com/VoxelVoid-0/vextunnel/internal/warp"
 )
 
 func TestRunServeWithPhase4ComponentsEnabled(t *testing.T) {
@@ -344,5 +349,137 @@ func TestRunServeMultiLoginPolicyAndFastShutdown(t *testing.T) {
 				t.Fatalf("serve shutdown took %v, want < 2s", elapsed)
 			}
 		})
+	}
+}
+
+func TestWARPStartupDisabledFailClosedAndServeCleanShutdown(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	tmp := t.TempDir()
+	dbPath := filepath.Join(tmp, "vextunnel.db")
+	st, err := store.Open(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+
+	privKey, pubKey, err := warp.GenerateKeypair()
+	if err != nil {
+		t.Fatalf("GenerateKeypair: %v", err)
+	}
+	seedCfg := warp.Config{
+		Enabled:       false,
+		RoutingMode:   warp.RoutingModeInbounds,
+		Source:        warp.SourceManual,
+		PrivateKey:    privKey,
+		PublicKey:     pubKey,
+		PeerPublicKey: warp.DefaultPeerPublicKey,
+		Endpoint:      warp.DefaultEndpoint,
+		IPv4:          warp.DefaultLocalIPv4,
+		MTU:           warp.DefaultMTU,
+	}
+	mgrSeed := warp.NewManager(nil, nil)
+	if err := mgrSeed.SaveToStore(ctx, st, seedCfg); err != nil {
+		_ = st.Close()
+		t.Fatalf("SaveToStore: %v", err)
+	}
+	_ = mgrSeed.Close()
+
+	// 1) Unit check on initWARPManager: disabled config keeps 0 active tunnel
+	//    while registering fail-closed "warp" outbound on router.
+	var initLogs syncBuffer
+	initLogger := slog.New(slog.NewTextHandler(&initLogs, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	rtr := buildRouter(config.Default())
+	warpMgr := initWARPManager(ctx, st, rtr, initLogger)
+
+	status := warpMgr.Status(nil)
+	if status.State != warp.StateDisabled || !status.Configured || status.Enabled {
+		_ = warpMgr.Close()
+		_ = st.Close()
+		t.Fatalf("unexpected warp status: %+v", status)
+	}
+	if _, err := rtr.DialTCP(ctx, router.EgressWARP, "93.184.216.34:443"); !errors.Is(err, warp.ErrUnavailable) {
+		_ = warpMgr.Close()
+		_ = st.Close()
+		t.Fatalf("DialTCP(warp) when disabled = %v, want warp.ErrUnavailable", err)
+	}
+	if _, err := rtr.ListenUDP(ctx, router.EgressWARP); !errors.Is(err, warp.ErrUnavailable) {
+		_ = warpMgr.Close()
+		_ = st.Close()
+		t.Fatalf("ListenUDP(warp) when disabled = %v, want warp.ErrUnavailable", err)
+	}
+	if err := warpMgr.Close(); err != nil {
+		_ = st.Close()
+		t.Fatalf("warpMgr.Close: %v", err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatalf("st.Close: %v", err)
+	}
+
+	// 2) Full daemon serve startup & clean shutdown with an enabled egress="warp"
+	//    inbound and disabled SQLite warp.config (never crash-loops).
+	hostKeyDir := filepath.ToSlash(filepath.Join(tmp, "hostkeys"))
+	cfgPath := filepath.Join(tmp, "config.json")
+	cfgJSON := fmt.Sprintf(`{
+		"listeners": [
+			{"id": "ws-direct", "addr": "127.0.0.1:0", "mode": "ws", "enabled": true, "egress": "direct"},
+			{"id": "ws-warp", "addr": "127.0.0.1:0", "mode": "ws", "enabled": true, "egress": "warp"}
+		],
+		"hostkey_dir": %q,
+		"db_path": %q
+	}`, hostKeyDir, filepath.ToSlash(dbPath))
+	if err := os.WriteFile(cfgPath, []byte(cfgJSON), 0o600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+
+	serveCtx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var stdout, stderr syncBuffer
+	exitCh := make(chan int, 1)
+	go func() {
+		exitCh <- runWithContext(serveCtx, []string{"serve", "-config", cfgPath}, &stdout, &stderr)
+	}()
+
+	deadline := time.Now().Add(15 * time.Second)
+	for time.Now().Before(deadline) {
+		logs := stderr.String()
+		if strings.Contains(logs, "cloudflare warp egress configured (disabled, 0 MiB idle)") &&
+			strings.Count(logs, "vextunnel ingress listening") >= 2 {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if logs := stderr.String(); !strings.Contains(logs, "cloudflare warp egress configured (disabled, 0 MiB idle)") {
+		cancel()
+		<-exitCh
+		t.Fatalf("missing warp idle startup log in:\n%s", logs)
+	}
+
+	cancel()
+	if code := <-exitCh; code != exitOK {
+		t.Fatalf("serve exit code = %d, want %d (stderr=%s)", code, exitOK, stderr.String())
+	}
+
+	// 3) Invalid warp.config JSON in SQLite is non-fatal (warns and registers fail-closed).
+	badDBPath := filepath.Join(tmp, "bad_warp.db")
+	badSt, err := store.Open(ctx, badDBPath)
+	if err != nil {
+		t.Fatalf("store.Open(bad): %v", err)
+	}
+	defer badSt.Close()
+	if err := badSt.UpsertSetting(ctx, warp.SettingKey, "{corrupt-json"); err != nil {
+		t.Fatalf("UpsertSetting: %v", err)
+	}
+	var warnLogs syncBuffer
+	warnLogger := slog.New(slog.NewTextHandler(&warnLogs, &slog.HandlerOptions{Level: slog.LevelWarn}))
+	badRtr := buildRouter(config.Default())
+	badMgr := initWARPManager(ctx, badSt, badRtr, warnLogger)
+	defer func() { _ = badMgr.Close() }()
+
+	if !strings.Contains(warnLogs.String(), "warp traffic will fail closed") {
+		t.Fatalf("expected non-fatal warp init warning, got:\n%s", warnLogs.String())
+	}
+	if _, err := badRtr.DialTCP(ctx, router.EgressWARP, "93.184.216.34:443"); !errors.Is(err, warp.ErrUnavailable) {
+		t.Fatalf("DialTCP(warp) after corrupt setting = %v, want warp.ErrUnavailable", err)
 	}
 }

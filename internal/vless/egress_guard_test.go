@@ -16,6 +16,7 @@ import (
 
 	"github.com/VoxelVoid-0/vextunnel/internal/accounting"
 	"github.com/VoxelVoid-0/vextunnel/internal/router"
+	"github.com/VoxelVoid-0/vextunnel/internal/warp"
 )
 
 type syncLogBuf struct {
@@ -36,9 +37,10 @@ func (b *syncLogBuf) String() string {
 }
 
 type recordingOutbound struct {
-	name     string
-	tcpCalls atomic.Int32
-	udpCalls atomic.Int32
+	name      string
+	tcpCalls  atomic.Int32
+	udpCalls  atomic.Int32
+	listenErr atomic.Value
 }
 
 func (o *recordingOutbound) Name() string { return o.name }
@@ -51,6 +53,11 @@ func (o *recordingOutbound) DialTCP(ctx context.Context, address string) (net.Co
 
 func (o *recordingOutbound) ListenUDP(_ context.Context) (router.UDPConn, error) {
 	o.udpCalls.Add(1)
+	if v := o.listenErr.Load(); v != nil {
+		if err, ok := v.(error); ok && err != nil {
+			return nil, err
+		}
+	}
 	conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 0})
 	if err != nil {
 		return nil, err
@@ -264,4 +271,109 @@ func TestVLESSEgressDispatchAndXUDPPoolIsolation(t *testing.T) {
 	_ = c2.Close()
 	<-done1
 	<-done2
+}
+
+type staticUDPResolver struct {
+	ip netip.Addr
+}
+
+func (r staticUDPResolver) LookupIPv4(_ context.Context, _ string) (netip.Addr, error) {
+	return r.ip, nil
+}
+
+func TestVLESSUDPDomainResolvesAIStreamingEgress(t *testing.T) {
+	t.Parallel()
+
+	directOB := &recordingOutbound{name: router.EgressDirect}
+	warpOB := &recordingOutbound{name: router.EgressWARP}
+	rtr := router.New(router.Options{
+		BlockTorrent: true,
+		Outbounds: map[string]router.Outbound{
+			router.EgressDirect: directOB,
+			router.EgressWARP:   warpOB,
+		},
+	})
+	rtr.SetHostRouter(func(egress, host string) string {
+		req := router.NormalizeEgress(egress)
+		if req == router.EgressWARP {
+			return router.EgressWARP
+		}
+		if req == router.EgressDirect && warp.MatchesAIStreamingDomain(host) {
+			return router.EgressWARP
+		}
+		return req
+	})
+
+	udpAddr := startEchoUDP(t)
+	env := newXUDPTestEnv(t, func(opts *Options) {
+		opts.Router = rtr
+		opts.Resolver = staticUDPResolver{ip: netip.MustParseAddr("127.0.0.1")}
+	})
+	uid := env.createUser(t, "udp_domain_warp", 0)
+
+	runDomainUDP := func(domain, payload string, expectEcho bool) {
+		t.Helper()
+		domainWire := append([]byte{byte(len(domain))}, []byte(domain)...)
+		hdr := buildVLESSRequest(uid, nil, CmdUDP, uint16(udpAddr.Port), AtypDomain, domainWire)
+		s, c := net.Pipe()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			env.srv.HandleStreamWithInboundAndEgress(
+				context.Background(), s, netip.MustParseAddr("198.51.100.74"),
+				accounting.ProtoVLESSTCP, "wss-443", router.EgressDirect,
+			)
+		}()
+		_, _ = c.Write(hdr)
+		_, _ = c.Write(frameUDP([]byte(payload)))
+
+		if !expectEcho {
+			out, _ := io.ReadAll(c)
+			_ = c.Close()
+			<-done
+			if len(out) != 0 {
+				t.Fatalf("domain=%s expected fail-closed 0 bytes, got %x", domain, out)
+			}
+			return
+		}
+
+		_ = c.SetReadDeadline(time.Now().Add(2 * time.Second))
+		var respHdr [4]byte
+		if _, err := io.ReadFull(c, respHdr[:]); err != nil {
+			_ = c.Close()
+			<-done
+			t.Fatalf("domain=%s read resp hdr: %v", domain, err)
+		}
+		gotLen := int(binary.BigEndian.Uint16(respHdr[2:4]))
+		got := make([]byte, gotLen)
+		if _, err := io.ReadFull(c, got); err != nil {
+			_ = c.Close()
+			<-done
+			t.Fatalf("domain=%s read payload: %v", domain, err)
+		}
+		if string(got) != payload {
+			t.Fatalf("domain=%s echoed %q, want %q", domain, got, payload)
+		}
+		_ = c.Close()
+		<-done
+	}
+
+	// Matching AI/streaming domain upgrades direct -> warp.
+	runDomainUDP("chatgpt.com", "quic-ai", true)
+	if warpOB.udpCalls.Load() != 1 || directOB.udpCalls.Load() != 0 {
+		t.Fatalf("after chatgpt.com UDP: warp=%d direct=%d, want (1, 0)", warpOB.udpCalls.Load(), directOB.udpCalls.Load())
+	}
+
+	// Non-matching domain stays on direct.
+	runDomainUDP("example.com", "quic-direct", true)
+	if directOB.udpCalls.Load() != 1 || warpOB.udpCalls.Load() != 1 {
+		t.Fatalf("after example.com UDP: direct=%d warp=%d, want (1, 1)", directOB.udpCalls.Load(), warpOB.udpCalls.Load())
+	}
+
+	// When WARP outbound is unavailable, matching domain fails closed without falling back to direct.
+	warpOB.listenErr.Store(warp.ErrUnavailable)
+	runDomainUDP("netflix.com", "quic-fail-closed", false)
+	if warpOB.udpCalls.Load() != 2 || directOB.udpCalls.Load() != 1 {
+		t.Fatalf("after fail-closed netflix.com UDP: warp=%d direct=%d, want (2, 1)", warpOB.udpCalls.Load(), directOB.udpCalls.Load())
+	}
 }

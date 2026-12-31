@@ -2,13 +2,17 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
 
+	"github.com/VoxelVoid-0/vextunnel/internal/adminapi"
 	"github.com/VoxelVoid-0/vextunnel/internal/config"
 	"github.com/VoxelVoid-0/vextunnel/internal/store"
 	"github.com/VoxelVoid-0/vextunnel/internal/sysops"
+	"github.com/VoxelVoid-0/vextunnel/internal/warp"
 )
 
 func checkTLSHostname(report *DoctorReport, cfg config.Config) {
@@ -112,4 +116,133 @@ func checkInboundBindings(ctx context.Context, report *DoctorReport, cfg config.
 		parts = append(parts, fmt.Sprintf("%d plan(s): %s", len(audit.Plans), strings.Join(names, ", ")))
 	}
 	report.add("inbound_bindings", StatusWARN, fmt.Sprintf("orphaned or all-disabled inbound bindings on %s", strings.Join(parts, "; ")))
+}
+
+func checkWARPEgress(ctx context.Context, report *DoctorReport, cfg config.Config, _ *adminapi.Client) {
+	warpInbounds := enabledWARPInboundIDs(cfg)
+	wcfg, found, loadErr := loadWARPConfigForDoctor(ctx, cfg.DBPath)
+
+	if loadErr != nil {
+		if len(warpInbounds) > 0 {
+			report.add("warp_egress", StatusFAIL, fmt.Sprintf(
+				"enabled warp inbound(s) [%s] fail-closed: could not load warp.config (%v)",
+				strings.Join(warpInbounds, ", "), loadErr,
+			))
+			return
+		}
+		report.add("warp_egress", StatusWARN, fmt.Sprintf("could not inspect warp.config: %v", loadErr))
+		return
+	}
+
+	if !found {
+		if len(warpInbounds) == 0 {
+			return
+		}
+		report.add("warp_egress", StatusFAIL, fmt.Sprintf(
+			"enabled warp inbound(s) [%s] fail-closed: warp is not configured (register and enable WARP)",
+			strings.Join(warpInbounds, ", "),
+		))
+		return
+	}
+
+	wcfg.Normalize()
+	valErr := wcfg.Validate()
+	hasCreds := wcfg.HasCredentials()
+	if len(warpInbounds) > 0 {
+		switch {
+		case !hasCreds || valErr != nil:
+			reason := "incomplete credentials"
+			if valErr != nil {
+				reason = valErr.Error()
+			}
+			report.add("warp_egress", StatusFAIL, fmt.Sprintf(
+				"enabled warp inbound(s) [%s] fail-closed: invalid warp.config (%s)",
+				strings.Join(warpInbounds, ", "), reason,
+			))
+			return
+		case !wcfg.Enabled:
+			report.add("warp_egress", StatusFAIL, fmt.Sprintf(
+				"enabled warp inbound(s) [%s] fail-closed: warp is disabled (enable WARP to restore traffic)",
+				strings.Join(warpInbounds, ", "),
+			))
+			return
+		}
+	}
+
+	if wcfg.Enabled {
+		if !hasCreds || valErr != nil {
+			reason := "incomplete credentials"
+			if valErr != nil {
+				reason = valErr.Error()
+			}
+			report.add("warp_egress", StatusFAIL, fmt.Sprintf("warp enabled with invalid config: %s", reason))
+			return
+		}
+		stView := wcfg.ToStatus(warp.StateActive, "", "", nil, warpInbounds)
+		inboundsSummary := "none"
+		if len(stView.WARPInbounds) > 0 {
+			inboundsSummary = strings.Join(stView.WARPInbounds, ",")
+		}
+		report.add("warp_egress", StatusPASS, fmt.Sprintf(
+			"enabled (mode=%s, endpoint=%s, warp_inbounds=%s)",
+			stView.RoutingMode, stView.Endpoint, inboundsSummary,
+		))
+		return
+	}
+
+	if !hasCreds {
+		return
+	}
+	if valErr != nil {
+		report.add("warp_egress", StatusWARN, fmt.Sprintf("configured but invalid (disabled): %v", valErr))
+		return
+	}
+	report.add("warp_egress", StatusPASS, "configured (disabled, 0 MiB idle)")
+}
+
+func enabledWARPInboundIDs(cfg config.Config) []string {
+	resolvedIDs, _ := cfg.ResolveInboundIDs()
+	var ids []string
+	for i, ln := range cfg.Listeners {
+		if !ln.Enabled || ln.EffectiveEgress() != config.EgressWARP {
+			continue
+		}
+		id := ln.EffectiveID()
+		if i < len(resolvedIDs) && resolvedIDs[i] != "" {
+			id = resolvedIDs[i]
+		}
+		ids = append(ids, id)
+	}
+	return ids
+}
+
+func loadWARPConfigForDoctor(ctx context.Context, rawDBPath string) (warp.Config, bool, error) {
+	dbPath := strings.TrimSpace(rawDBPath)
+	if dbPath == "" {
+		return warp.Config{}, false, nil
+	}
+	if _, err := os.Stat(dbPath); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return warp.Config{}, false, nil
+		}
+		return warp.Config{}, false, err
+	}
+	st, err := store.Open(ctx, dbPath)
+	if err != nil {
+		return warp.Config{}, false, err
+	}
+	defer st.Close()
+
+	raw, err := st.GetSetting(ctx, warp.SettingKey)
+	if err != nil {
+		if errors.Is(err, store.ErrSettingNotFound) {
+			return warp.Config{}, false, nil
+		}
+		return warp.Config{}, false, err
+	}
+	var wcfg warp.Config
+	if err := json.Unmarshal([]byte(raw), &wcfg); err != nil {
+		return warp.Config{}, true, fmt.Errorf("decode json: %w", err)
+	}
+	return wcfg, true, nil
 }

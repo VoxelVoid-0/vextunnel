@@ -124,16 +124,30 @@ func (c Config) validateControlPlanePortCollisions(listeners []boundTCP4Endpoint
 	return nil
 }
 
-func validateListenerEgress(idx int, raw string) error {
-	egress := strings.ToLower(strings.TrimSpace(raw))
-	switch egress {
+// NormalizeEgress trims, lowercases, and validates an inbound egress backend,
+// defaulting empty values to EgressDirect ("direct").
+func NormalizeEgress(raw string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "", EgressDirect:
-		return nil
+		return EgressDirect, nil
 	case EgressWARP:
-		return fmt.Errorf("%w: listener[%d] egress %q is reserved for v2.12.0+", ErrInvalidConfig, idx, raw)
+		return EgressWARP, nil
 	default:
+		return "", fmt.Errorf("%w: unsupported egress %q", ErrInvalidConfig, raw)
+	}
+}
+
+// ValidateEgress reports whether raw is empty or a supported inbound egress backend.
+func ValidateEgress(raw string) error {
+	_, err := NormalizeEgress(raw)
+	return err
+}
+
+func validateListenerEgress(idx int, raw string) error {
+	if err := ValidateEgress(raw); err != nil {
 		return fmt.Errorf("%w: listener[%d] unsupported egress %q", ErrInvalidConfig, idx, raw)
 	}
+	return nil
 }
 
 func validateHostOrSNI(raw, field string) error {

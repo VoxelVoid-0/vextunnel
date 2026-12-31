@@ -117,6 +117,9 @@ func (s *Server) handleUDP(
 	udpCtx, udpCancel := context.WithCancel(ctx)
 	defer udpCancel()
 
+	if req.AddrType == AtypDomain {
+		egress = s.router.ResolveEgress(egress, req.Host)
+	}
 	udpConn, err := s.router.ListenUDP(udpCtx, egress)
 	if err != nil {
 		return err

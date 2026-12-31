@@ -23,6 +23,7 @@ import (
 	"github.com/VoxelVoid-0/vextunnel/internal/telemetry"
 	"github.com/VoxelVoid-0/vextunnel/internal/tgbot"
 	"github.com/VoxelVoid-0/vextunnel/internal/vless"
+	"github.com/VoxelVoid-0/vextunnel/internal/warp"
 	"github.com/VoxelVoid-0/vextunnel/internal/webadmin"
 )
 
@@ -254,6 +255,7 @@ func shutdownDaemonServices(
 	acctMgr *accounting.Manager,
 	notifyMonitor *notify.Monitor,
 	notifier *notify.Dispatcher,
+	warpMgr *warp.Manager,
 	st *store.Store,
 	logger *slog.Logger,
 ) {
@@ -296,6 +298,11 @@ func shutdownDaemonServices(
 	if notifier != nil {
 		if err := notifier.Close(shutCtx); err != nil {
 			logger.Warn("notify dispatcher close incomplete", "err", err)
+		}
+	}
+	if warpMgr != nil {
+		if err := warpMgr.Close(); err != nil {
+			logger.Error("failed to close warp manager", "err", err)
 		}
 	}
 	if st != nil {

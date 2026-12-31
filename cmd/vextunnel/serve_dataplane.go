@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"log/slog"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/VoxelVoid-0/vextunnel/internal/sshserver"
 	"github.com/VoxelVoid-0/vextunnel/internal/store"
 	"github.com/VoxelVoid-0/vextunnel/internal/udpgw"
+	"github.com/VoxelVoid-0/vextunnel/internal/warp"
 )
 
 func buildRouter(cfg config.Config) *router.Router {
@@ -19,6 +21,37 @@ func buildRouter(cfg config.Config) *router.Router {
 		BlockTorrent:      cfg.BlockTorrent,
 		ExtraBlockedPorts: cfg.ExtraBlockedPorts,
 	})
+}
+
+func initWARPManager(ctx context.Context, st *store.Store, rtr *router.Router, logger *slog.Logger) *warp.Manager {
+	if logger == nil {
+		logger = slog.New(slog.DiscardHandler)
+	}
+	warpMgr := warp.NewManager(logger, nil)
+	if st != nil {
+		if err := warpMgr.LoadFromStore(ctx, st); err != nil {
+			logger.Warn("failed to initialize cloudflare warp egress; warp traffic will fail closed", "err", err)
+		} else {
+			status := warpMgr.Status(nil)
+			if status.Enabled {
+				logger.Info("cloudflare warp egress initialized",
+					"state", status.State,
+					"routing_mode", string(status.RoutingMode),
+					"endpoint", status.Endpoint,
+					"resolved_endpoint", status.ResolvedEndpoint,
+				)
+			} else if status.Configured {
+				logger.Info("cloudflare warp egress configured (disabled, 0 MiB idle)",
+					"routing_mode", string(status.RoutingMode),
+				)
+			}
+		}
+	}
+	if rtr != nil {
+		rtr.RegisterOutbound(router.EgressWARP, warpMgr.Outbound())
+		rtr.SetHostRouter(warpMgr.ResolveEgress)
+	}
+	return warpMgr
 }
 
 func buildUDPGWHandler(cfg config.Config, rtr *router.Router, logger *slog.Logger) (uint16, sshserver.UDPGWHandler) {
