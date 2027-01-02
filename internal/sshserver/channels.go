@@ -25,7 +25,7 @@ type directTCPIPExtra struct {
 	OriginPort uint32
 }
 
-func (s *Server) handleDirectTCPIP(ctx context.Context, newCh ssh.NewChannel, egress string) {
+func (s *Server) handleDirectTCPIP(ctx context.Context, newCh ssh.NewChannel, egress, userEgressMode string) {
 	var extra directTCPIPExtra
 	if err := ssh.Unmarshal(newCh.ExtraData(), &extra); err != nil {
 		_ = newCh.Reject(ssh.Prohibited, "invalid direct-tcpip payload")
@@ -37,13 +37,13 @@ func (s *Server) handleDirectTCPIP(ctx context.Context, newCh ssh.NewChannel, eg
 	}
 
 	if s.isUDPGWTarget(extra.DestAddr, extra.DestPort) {
-		s.handleUDPGWChannel(ctx, newCh, egress)
+		s.handleUDPGWChannel(ctx, newCh, egress, userEgressMode)
 		return
 	}
 
 	target := net.JoinHostPort(extra.DestAddr, strconv.FormatUint(uint64(extra.DestPort), 10))
 	dialCtx, dialCancel := context.WithTimeout(ctx, s.dialTimeout)
-	targetConn, err := s.router.DialTCP(dialCtx, egress, target)
+	targetConn, err := s.router.DialTCPForUser(dialCtx, egress, userEgressMode, target)
 	dialCancel()
 	if err != nil {
 		if errors.Is(err, security.ErrBlockedTorrent) {
@@ -110,7 +110,7 @@ func (s *Server) isUDPGWTarget(host string, port uint32) bool {
 	}
 }
 
-func (s *Server) handleUDPGWChannel(ctx context.Context, newCh ssh.NewChannel, egress string) {
+func (s *Server) handleUDPGWChannel(ctx context.Context, newCh ssh.NewChannel, egress, userEgressMode string) {
 	ch, chReqs, err := newCh.Accept()
 	if err != nil {
 		return
@@ -126,8 +126,9 @@ func (s *Server) handleUDPGWChannel(ctx context.Context, newCh ssh.NewChannel, e
 		rejectAllChannelRequests(chReqs)
 	}()
 
+	effectiveEgress := s.router.ResolveUserEgress(egress, userEgressMode, "")
 	if eh, ok := s.udpgwHandler.(egressUDPGWHandler); ok {
-		_ = eh.ServeChannelWithEgress(chCtx, ch, egress)
+		_ = eh.ServeChannelWithEgress(chCtx, ch, effectiveEgress)
 	} else {
 		_ = s.udpgwHandler.ServeChannel(chCtx, ch)
 	}

@@ -92,8 +92,8 @@ func TestMigrationV5ToV6AndBackupValidation(t *testing.T) {
 	if err := st.readDB.QueryRowContext(ctx, `SELECT MAX(version) FROM schema_migrations`).Scan(&maxVer); err != nil {
 		t.Fatalf("query max version: %v", err)
 	}
-	if maxVer != 6 || LatestSchemaVersion() != 6 {
-		t.Fatalf("schema version = %d (latest=%d), want 6", maxVer, LatestSchemaVersion())
+	if maxVer != 7 || LatestSchemaVersion() != 7 {
+		t.Fatalf("schema version = %d (latest=%d), want 7", maxVer, LatestSchemaVersion())
 	}
 
 	// Verify partial index idx_users_next_quota_reset exists.
@@ -135,8 +135,8 @@ func TestMigrationV5ToV6AndBackupValidation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ValidateBackupFile(v6): %v", err)
 	}
-	if metaV6.SchemaVersion != 6 || metaV6.UserCount != 1 {
-		t.Fatalf("unexpected v6 meta: %+v", metaV6)
+	if metaV6.SchemaVersion != 7 || metaV6.UserCount != 1 {
+		t.Fatalf("unexpected v7 meta: %+v", metaV6)
 	}
 
 	// 2. ValidateBackupFile + ApplyPendingRestore migrates a v5 backup cleanly to v6.
@@ -173,8 +173,8 @@ func TestMigrationV5ToV6AndBackupValidation(t *testing.T) {
 	if !res.Applied || res.RolledBack || res.SchemaVersion != 5 {
 		t.Fatalf("unexpected restore result: %+v", res)
 	}
-	if err := restored.readDB.QueryRowContext(ctx, `SELECT MAX(version) FROM schema_migrations`).Scan(&maxVer); err != nil || maxVer != 6 {
-		t.Fatalf("post-restore schema version = %d err=%v, want 6", maxVer, err)
+	if err := restored.readDB.QueryRowContext(ctx, `SELECT MAX(version) FROM schema_migrations`).Scan(&maxVer); err != nil || maxVer != 7 {
+		t.Fatalf("post-restore schema version = %d err=%v, want 7", maxVer, err)
 	}
 	restoredUser, err := restored.GetUser(ctx, "v5_alice")
 	if err != nil || restoredUser.MaxSpeedMbps != 0 || restoredUser.QuotaResetCycle != QuotaResetNone {

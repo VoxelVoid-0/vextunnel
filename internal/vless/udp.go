@@ -85,6 +85,7 @@ func (s *Server) handleUDP(
 	clientIP netip.Addr,
 	inboundID string,
 	egress string,
+	userEgressMode string,
 ) error {
 	dstIP, err := s.resolveUDPIPv4(ctx, req)
 	if err != nil {
@@ -117,10 +118,12 @@ func (s *Server) handleUDP(
 	udpCtx, udpCancel := context.WithCancel(ctx)
 	defer udpCancel()
 
+	var targetHost string
 	if req.AddrType == AtypDomain {
-		egress = s.router.ResolveEgress(egress, req.Host)
+		targetHost = req.Host
 	}
-	udpConn, err := s.router.ListenUDP(udpCtx, egress)
+	egress = s.router.ResolveUserEgress(egress, userEgressMode, targetHost)
+	udpConn, err := s.router.ListenUDPResolved(udpCtx, egress)
 	if err != nil {
 		return err
 	}

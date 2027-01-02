@@ -48,6 +48,9 @@ type UserState struct {
 	nextUpFreeNano   atomic.Int64
 	nextDownFreeNano atomic.Int64
 
+	// Atomic per-user egress mode (0=inherit, 1=direct, 2=warp, 3=ai_streaming).
+	egressMode atomic.Int32
+
 	// Protected by Manager.mu.
 	configUpdatedUnix       int64
 	lastDisconnectFlushUnix int64
@@ -258,6 +261,14 @@ func (c *CountingRWC) CloseWrite() error {
 		return cw.CloseWrite()
 	}
 	return nil
+}
+
+// EgressMode returns the live per-user egress mode for s without taking locks.
+func (s *Session) EgressMode() string {
+	if s == nil || s.user == nil {
+		return decodeEgressModeCode(egressModeCodeInherit)
+	}
+	return s.user.EgressMode()
 }
 
 // AddBytes atomically increments upload/download counters and live speed windows

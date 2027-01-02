@@ -59,7 +59,7 @@ func (p *xudpUserPool) newBoundEntry(sess *accounting.Session, hasGlobalID bool,
 	if err != nil {
 		return nil, err
 	}
-	udpConn, err := p.srv.router.ListenUDP(p.reaperCtx, p.egress)
+	udpConn, err := p.srv.router.ListenUDPResolved(p.reaperCtx, p.egress)
 	if err != nil {
 		releaseAcct()
 		releaseGlobal()

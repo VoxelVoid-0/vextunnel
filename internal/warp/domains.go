@@ -67,17 +67,50 @@ var aiStreamingSuffixes = [...]string{
 	"youtube-nocookie.com",
 }
 
+var aiBuiltInSet = buildBuiltInAISet()
+
+func buildBuiltInAISet() map[string]struct{} {
+	m := make(map[string]struct{}, len(aiStreamingSuffixes))
+	for _, d := range aiStreamingSuffixes {
+		m[d] = struct{}{}
+	}
+	return m
+}
+
 // MatchesAIStreamingDomain reports whether host matches a curated AI or
 // streaming domain suffix using zero allocations and strict label boundaries.
 // It normalizes surrounding whitespace, optional ":port", and trailing dots.
 func MatchesAIStreamingDomain(host string) bool {
-	host = normalizeDomainHost(host)
-	if host == "" {
+	return matchDomainSet(host, aiBuiltInSet)
+}
+
+// matchDomainSet checks whether host equals or is a subdomain of any canonical
+// lowercase domain in set using stack storage and O(labels) map probes (0 allocs/op).
+func matchDomainSet(host string, set map[string]struct{}) bool {
+	if len(set) == 0 {
 		return false
 	}
-	for i := range aiStreamingSuffixes {
-		if hasDomainSuffixFold(host, aiStreamingSuffixes[i]) {
-			return true
+	host = normalizeDomainHost(host)
+	if host == "" || len(host) > maxDomainLen {
+		return false
+	}
+	var buf [maxDomainLen]byte
+	n := len(host)
+	for i := 0; i < n; i++ {
+		c := host[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		buf[i] = c
+	}
+	if _, ok := set[string(buf[:n])]; ok {
+		return true
+	}
+	for i := 0; i < n; i++ {
+		if buf[i] == '.' && i+1 < n {
+			if _, ok := set[string(buf[i+1:n])]; ok {
+				return true
+			}
 		}
 	}
 	return false
@@ -116,28 +149,6 @@ func normalizeDomainHost(s string) string {
 		return ""
 	}
 	return s
-}
-
-func hasDomainSuffixFold(host, suffix string) bool {
-	hl := len(host)
-	sl := len(suffix)
-	if hl < sl {
-		return false
-	}
-	if hl > sl && host[hl-sl-1] != '.' {
-		return false
-	}
-	offset := hl - sl
-	for i := 0; i < sl; i++ {
-		c := host[offset+i]
-		if c >= 'A' && c <= 'Z' {
-			c += 'a' - 'A'
-		}
-		if c != suffix[i] {
-			return false
-		}
-	}
-	return true
 }
 
 func isASCIIWhitespace(b byte) bool {

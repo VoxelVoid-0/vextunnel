@@ -49,7 +49,7 @@ func initWARPManager(ctx context.Context, st *store.Store, rtr *router.Router, l
 	}
 	if rtr != nil {
 		rtr.RegisterOutbound(router.EgressWARP, warpMgr.Outbound())
-		rtr.SetHostRouter(warpMgr.ResolveEgress)
+		rtr.SetUserHostRouter(warpMgr.ResolveUserEgress)
 	}
 	return warpMgr
 }
@@ -63,7 +63,7 @@ func buildUDPGWHandler(cfg config.Config, rtr *router.Router, logger *slog.Logge
 		MaxConnsPerClient: cfg.UDPGWMaxConnsPerClient,
 		IdleTimeout:       time.Duration(cfg.UDPGWIdleTimeoutSec) * time.Second,
 		DNSTimeout:        time.Duration(cfg.UDPGWDNSTimeoutSec) * time.Second,
-		ListenUDP:         rtr.ListenUDP,
+		ListenUDP:         rtr.ListenUDPResolved,
 		ValidateTarget:    rtr.ValidateUDPTarget,
 		ValidatePayload:   rtr.ValidateUDPPayload,
 		Logger:            logger,

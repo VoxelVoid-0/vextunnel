@@ -3,8 +3,11 @@ package accounting
 import (
 	"math"
 	"net"
+	"strings"
 	"sync"
 	"time"
+
+	"github.com/VoxelVoid-0/vextunnel/internal/store"
 )
 
 const (
@@ -13,6 +16,11 @@ const (
 	paceMaxDebtNano  int64 = int64(500 * time.Millisecond)
 	minPaceChunkSize int   = 4096
 	maxPaceChunkSize int   = 32768
+
+	egressModeCodeInherit     int32 = 0
+	egressModeCodeDirect      int32 = 1
+	egressModeCodeWARP        int32 = 2
+	egressModeCodeAIStreaming int32 = 3
 )
 
 // paceEpoch anchors monotonic nanosecond timestamps via time.Since(paceEpoch),
@@ -235,4 +243,88 @@ func (m *Manager) SetUserSpeedLimit(username string, mbps int) {
 		}
 	}
 	m.mu.Unlock()
+}
+
+func encodeEgressModeCode(mode string) int32 {
+	switch mode {
+	case "", store.EgressModeInherit:
+		return egressModeCodeInherit
+	case store.EgressModeDirect:
+		return egressModeCodeDirect
+	case store.EgressModeWARP:
+		return egressModeCodeWARP
+	case store.EgressModeAIStreaming:
+		return egressModeCodeAIStreaming
+	}
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case store.EgressModeDirect:
+		return egressModeCodeDirect
+	case store.EgressModeWARP:
+		return egressModeCodeWARP
+	case store.EgressModeAIStreaming:
+		return egressModeCodeAIStreaming
+	default:
+		return egressModeCodeInherit
+	}
+}
+
+func decodeEgressModeCode(code int32) string {
+	switch code {
+	case egressModeCodeDirect:
+		return store.EgressModeDirect
+	case egressModeCodeWARP:
+		return store.EgressModeWARP
+	case egressModeCodeAIStreaming:
+		return store.EgressModeAIStreaming
+	default:
+		return store.EgressModeInherit
+	}
+}
+
+// EgressMode returns the live canonical egress mode stored on u.
+func (u *UserState) EgressMode() string {
+	if u == nil {
+		return store.EgressModeInherit
+	}
+	return decodeEgressModeCode(u.egressMode.Load())
+}
+
+// SetEgressMode atomically updates the user's live egress mode in RAM.
+func (u *UserState) SetEgressMode(mode string) {
+	if u == nil {
+		return
+	}
+	u.egressMode.Store(encodeEgressModeCode(mode))
+}
+
+// SetUserEgressMode applies a live egress_mode change for username in RAM
+// without disconnecting active sessions.
+func (m *Manager) SetUserEgressMode(username, mode string) {
+	if m == nil || username == "" {
+		return
+	}
+	nowUnix := m.now().UTC().Unix()
+	m.mu.Lock()
+	if uState := m.users[username]; uState != nil {
+		uState.SetEgressMode(mode)
+		if nowUnix > uState.configUpdatedUnix {
+			uState.configUpdatedUnix = nowUnix
+		}
+	}
+	m.mu.Unlock()
+}
+
+// UserEgressMode returns the live in-RAM egress mode for username, defaulting
+// to "inherit" when not cached.
+func (m *Manager) UserEgressMode(username string) string {
+	if m == nil || username == "" {
+		return store.EgressModeInherit
+	}
+	m.mu.Lock()
+	uState := m.users[username]
+	m.mu.Unlock()
+	if uState == nil {
+		return store.EgressModeInherit
+	}
+	return uState.EgressMode()
 }

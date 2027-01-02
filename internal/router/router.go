@@ -45,7 +45,7 @@ type Router struct {
 	outboundsMu         sync.RWMutex
 	outbounds           map[string]Outbound
 	hostRouterMu        sync.RWMutex
-	hostRouter          func(requestedEgress, host string) string
+	userHostRouter      func(inboundEgress, userEgressMode, host string) string
 	policy              Policy
 	dialTimeout         time.Duration
 	idleTimeout         time.Duration
@@ -128,21 +128,41 @@ func (r *Router) RegisterOutbound(egress string, ob Outbound) {
 // Passing nil clears the callback.
 func (r *Router) SetHostRouter(fn func(egress, host string) string) {
 	r.hostRouterMu.Lock()
-	r.hostRouter = fn
+	if fn == nil {
+		r.userHostRouter = nil
+	} else {
+		r.userHostRouter = func(inboundEgress, _ string, host string) string {
+			return fn(inboundEgress, host)
+		}
+	}
 	r.hostRouterMu.Unlock()
 }
 
-// ResolveEgress returns the effective normalized egress backend for
-// requestedEgress and host using the installed hostRouter, if any.
-func (r *Router) ResolveEgress(requestedEgress, host string) string {
-	req := NormalizeEgress(requestedEgress)
+// SetUserHostRouter installs a user-aware dynamic egress resolver callback.
+// Passing nil clears the callback.
+func (r *Router) SetUserHostRouter(fn func(inboundEgress, userEgressMode, host string) string) {
+	r.hostRouterMu.Lock()
+	r.userHostRouter = fn
+	r.hostRouterMu.Unlock()
+}
+
+// ResolveUserEgress returns the effective normalized egress backend for
+// inboundEgress, userEgressMode, and host using the installed resolver, if any.
+func (r *Router) ResolveUserEgress(inboundEgress, userEgressMode, host string) string {
+	req := NormalizeEgress(inboundEgress)
 	r.hostRouterMu.RLock()
-	fn := r.hostRouter
+	fn := r.userHostRouter
 	r.hostRouterMu.RUnlock()
 	if fn == nil {
 		return req
 	}
-	return NormalizeEgress(fn(req, host))
+	return NormalizeEgress(fn(req, userEgressMode, host))
+}
+
+// ResolveEgress returns the effective normalized egress backend for
+// requestedEgress and host using the installed resolver, if any.
+func (r *Router) ResolveEgress(requestedEgress, host string) string {
+	return r.ResolveUserEgress(requestedEgress, "", host)
 }
 
 func (r *Router) lookupOutbound(egress string) (Outbound, error) {
@@ -156,9 +176,9 @@ func (r *Router) lookupOutbound(egress string) (Outbound, error) {
 	return ob, nil
 }
 
-// DialTCP enforces outbound TCP port/P2P policies and dials address over the
-// selected egress backend.
-func (r *Router) DialTCP(ctx context.Context, egress, address string) (net.Conn, error) {
+// DialTCPForUser enforces outbound TCP port/P2P policies, resolves effective
+// egress once with user context, and dials address over that outbound backend.
+func (r *Router) DialTCPForUser(ctx context.Context, inboundEgress, userEgressMode, address string) (net.Conn, error) {
 	host, portStr, err := net.SplitHostPort(address)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", security.ErrInvalidTarget, err)
@@ -170,12 +190,18 @@ func (r *Router) DialTCP(ctx context.Context, egress, address string) (net.Conn,
 	if err := r.policy.CheckTCPPort(uint16(portNum)); err != nil {
 		return nil, err
 	}
-	effectiveEgress := r.ResolveEgress(egress, host)
+	effectiveEgress := r.ResolveUserEgress(inboundEgress, userEgressMode, host)
 	ob, err := r.lookupOutbound(effectiveEgress)
 	if err != nil {
 		return nil, err
 	}
 	return ob.DialTCP(ctx, address)
+}
+
+// DialTCP enforces outbound TCP port/P2P policies and dials address over the
+// selected egress backend.
+func (r *Router) DialTCP(ctx context.Context, egress, address string) (net.Conn, error) {
+	return r.DialTCPForUser(ctx, egress, "", address)
 }
 
 // DialContext enforces outbound TCP port/P2P policies and dials target via
@@ -187,14 +213,26 @@ func (r *Router) DialContext(ctx context.Context, network, address string) (net.
 	return r.DialTCP(ctx, EgressDirect, address)
 }
 
-// ListenUDP opens an unconnected IPv4 UDP socket on the selected egress backend.
-func (r *Router) ListenUDP(ctx context.Context, egress string) (UDPConn, error) {
-	effectiveEgress := r.ResolveEgress(egress, "")
+// ListenUDPResolved opens an unconnected IPv4 UDP socket directly on
+// effectiveEgress without re-running dynamic host/user egress resolution.
+func (r *Router) ListenUDPResolved(ctx context.Context, effectiveEgress string) (UDPConn, error) {
 	ob, err := r.lookupOutbound(effectiveEgress)
 	if err != nil {
 		return nil, err
 	}
 	return ob.ListenUDP(ctx)
+}
+
+// ListenUDPForUser resolves effective egress once with user/host context and
+// opens an unconnected IPv4 UDP socket on that outbound backend.
+func (r *Router) ListenUDPForUser(ctx context.Context, inboundEgress, userEgressMode, host string) (UDPConn, error) {
+	effectiveEgress := r.ResolveUserEgress(inboundEgress, userEgressMode, host)
+	return r.ListenUDPResolved(ctx, effectiveEgress)
+}
+
+// ListenUDP opens an unconnected IPv4 UDP socket on the selected egress backend.
+func (r *Router) ListenUDP(ctx context.Context, egress string) (UDPConn, error) {
+	return r.ListenUDPForUser(ctx, egress, "", "")
 }
 
 // ValidateUDPTarget validates outbound UDP destinations against SSRF,

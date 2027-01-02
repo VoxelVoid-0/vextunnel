@@ -2,15 +2,11 @@ package store
 
 import (
 	"context"
-	"crypto/rand"
 	"database/sql"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
 	"time"
-
-	"github.com/VoxelVoid-0/vextunnel/internal/security"
 )
 
 const (
@@ -57,6 +53,7 @@ type User struct {
 	MaxSpeedMbps       int
 	QuotaResetCycle    string
 	NextQuotaResetAt   time.Time
+	EgressMode         string
 	CreatedAt          time.Time
 	UpdatedAt          time.Time
 }
@@ -109,21 +106,6 @@ func (u *User) EffectiveStatus(now time.Time, pendingBytes int64) string {
 	return StatusActive
 }
 
-// HashPassword hashes password using the v1-compatible PBKDF2-SHA256 format.
-func HashPassword(password string) (string, error) {
-	return security.HashPasswordPBKDF2(password)
-}
-
-// VerifyPassword verifies password against encodedHash in constant time.
-func VerifyPassword(encodedHash string, password []byte) bool {
-	return security.VerifyPassword(encodedHash, password)
-}
-
-// DummyVerifyPassword performs a constant-cost hash check for nonexistent users.
-func DummyVerifyPassword(password []byte) {
-	security.DummyVerifyPassword(password)
-}
-
 // CreateUser inserts a new VPN user into SQLite and returns the persisted record.
 func (s *Store) CreateUser(ctx context.Context, u User) (*User, error) {
 	if s == nil {
@@ -144,6 +126,11 @@ func (s *Store) CreateUser(ctx context.Context, u User) (*User, error) {
 		return nil, err
 	}
 	u.QuotaResetCycle = normCycle
+	normEgress, err := NormalizeEgressMode(u.EgressMode)
+	if err != nil {
+		return nil, err
+	}
+	u.EgressMode = normEgress
 	if u.MaxDevices == 0 {
 		u.MaxDevices = 1
 	}
@@ -218,13 +205,13 @@ func (s *Store) CreateUser(ctx context.Context, u User) (*User, error) {
 			status, locked, max_devices, quota_bytes, used_up_bytes, used_down_bytes, used_bytes,
 			alert_flags, expires_at, start_after_first_use, expiry_days,
 			last_connected_at, last_client_ip, note, created_at, updated_at,
-			max_speed_mbps, quota_reset_cycle, next_quota_reset_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			max_speed_mbps, quota_reset_cycle, next_quota_reset_at, egress_mode
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		u.Username, u.PasswordHash, u.SubToken, u.UUID, u.Protocols, u.AllowedInbounds, u.GroupName,
 		u.Status, boolToInt(u.Locked), u.MaxDevices, u.QuotaBytes, u.UsedUpBytes, u.UsedDownBytes, u.UsedBytes,
 		u.AlertFlags, expUnix, boolToInt(u.StartAfterFirstUse), u.ExpiryDays,
 		lastConnUnix, u.LastClientIP, u.Note, u.CreatedAt.Unix(), u.UpdatedAt.Unix(),
-		u.MaxSpeedMbps, u.QuotaResetCycle, nextResetUnix,
+		u.MaxSpeedMbps, u.QuotaResetCycle, nextResetUnix, u.EgressMode,
 	)
 	if err != nil {
 		if isSQLiteUniqueErr(err) {
@@ -312,19 +299,4 @@ func (s *Store) DeleteUser(ctx context.Context, username string) error {
 		return fmt.Errorf("store: delete user %q: %w", username, err)
 	}
 	return ensureOneRowAffected(res, username)
-}
-
-func generateSubToken() (string, error) {
-	b := make([]byte, 16)
-	if _, err := rand.Read(b); err != nil {
-		return "", fmt.Errorf("store: generate sub_token: %w", err)
-	}
-	return hex.EncodeToString(b), nil
-}
-
-func isSQLiteUniqueErr(err error) bool {
-	if err == nil {
-		return false
-	}
-	return strings.Contains(err.Error(), "UNIQUE constraint failed")
 }

@@ -13,6 +13,17 @@ type InboundLiveStats struct {
 	OnlineUsers    int
 }
 
+// RegisterSession registers a ProtoSSH session, preserving 100% backward compatibility.
+func (m *Manager) RegisterSession(user *store.User, clientIP netip.Addr, cancel context.CancelFunc, closeFn func()) (*Session, error) {
+	return m.RegisterSessionWithInbound(user, clientIP, "", cancel, closeFn)
+}
+
+// RegisterSessionWithProto enforces account status, expiry, quota, logical device
+// slots, and per-user VLESS stream caps before registering a tracked Session.
+func (m *Manager) RegisterSessionWithProto(user *store.User, clientIP string, proto SessionProto, cancel context.CancelFunc, closeFn func()) (*Session, error) {
+	return m.RegisterSessionWithProtoAndInbound(user, clientIP, proto, "", cancel, closeFn)
+}
+
 // RegisterSessionWithInbound registers a ProtoSSH session associated with inboundID.
 func (m *Manager) RegisterSessionWithInbound(
 	user *store.User,

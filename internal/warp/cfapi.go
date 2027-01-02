@@ -187,6 +187,12 @@ func (c *CFClient) Rotate(ctx context.Context, current Config) (cfg Config, lice
 	if current.MTU >= MinMTU && current.MTU <= MaxMTU {
 		fresh.MTU = current.MTU
 	}
+	if len(current.CustomDomains) > 0 {
+		fresh.CustomDomains = append([]string(nil), current.CustomDomains...)
+	}
+	if len(current.ExcludeDomains) > 0 {
+		fresh.ExcludeDomains = append([]string(nil), current.ExcludeDomains...)
+	}
 	if strings.TrimSpace(current.LicenseKey) != "" {
 		if licensed, licErr := c.ApplyLicense(ctx, fresh, current.LicenseKey); licErr != nil {
 			licenseWarning = fmt.Sprintf("rotated to free account (license re-apply failed: %v)", licErr)

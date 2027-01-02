@@ -14,7 +14,7 @@ const userSelectColumns = `
 	status, locked, max_devices, quota_bytes, used_up_bytes, used_down_bytes, used_bytes,
 	alert_flags, expires_at, start_after_first_use, expiry_days,
 	last_connected_at, last_client_ip, note, created_at, updated_at,
-	max_speed_mbps, quota_reset_cycle, next_quota_reset_at`
+	max_speed_mbps, quota_reset_cycle, next_quota_reset_at, egress_mode`
 
 // AddUsageBytes atomically increments a user's RX/TX usage and daily stats.
 func (s *Store) AddUsageBytes(ctx context.Context, username string, upBytes, downBytes int64) error {
@@ -147,7 +147,7 @@ func scanUser(sc rowScanner) (User, error) {
 		&u.Status, &lockedInt, &u.MaxDevices, &u.QuotaBytes, &u.UsedUpBytes, &u.UsedDownBytes, &u.UsedBytes,
 		&u.AlertFlags, &expUnix, &startFirstInt, &u.ExpiryDays,
 		&lastConnUnix, &u.LastClientIP, &u.Note, &createUnix, &updateUnix,
-		&u.MaxSpeedMbps, &u.QuotaResetCycle, &nextResetUnix,
+		&u.MaxSpeedMbps, &u.QuotaResetCycle, &nextResetUnix, &u.EgressMode,
 	)
 	if err != nil {
 		return User{}, err
@@ -162,6 +162,9 @@ func scanUser(sc rowScanner) (User, error) {
 	}
 	if u.QuotaResetCycle == "" {
 		u.QuotaResetCycle = QuotaResetNone
+	}
+	if u.EgressMode == "" {
+		u.EgressMode = EgressModeInherit
 	}
 	if nextResetUnix > 0 {
 		u.NextQuotaResetAt = time.Unix(nextResetUnix, 0).UTC()

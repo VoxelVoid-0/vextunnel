@@ -136,6 +136,14 @@ var schemaMigrations = []migration{
 			`CREATE INDEX IF NOT EXISTS idx_users_next_quota_reset ON users(next_quota_reset_at) WHERE next_quota_reset_at > 0;`,
 		},
 	},
+	{
+		version: 7,
+		stmts: []string{
+			`ALTER TABLE users ADD COLUMN egress_mode TEXT NOT NULL DEFAULT 'inherit';`,
+			`ALTER TABLE user_plans ADD COLUMN egress_mode TEXT NOT NULL DEFAULT 'inherit';`,
+			`CREATE INDEX IF NOT EXISTS idx_users_egress_mode ON users(egress_mode, username) WHERE egress_mode != 'inherit';`,
+		},
+	},
 }
 
 // LatestSchemaVersion returns the highest embedded SQLite schema migration version.

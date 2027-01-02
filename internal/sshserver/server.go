@@ -259,6 +259,17 @@ func (s *Server) HandleConnWithInboundAndEgress(ctx context.Context, conn net.Co
 		_ = sshConn.Close()
 	}()
 
+	fallbackUserEgress := ""
+	if sshConn.Permissions != nil {
+		fallbackUserEgress = sshConn.Permissions.Extensions["egress_mode"]
+	}
+	liveUserEgress := func() string {
+		if sess := countedConn.Session(); sess != nil {
+			return sess.EgressMode()
+		}
+		return fallbackUserEgress
+	}
+
 	var wg sync.WaitGroup
 	wg.Add(1)
 	go func() {
@@ -290,7 +301,7 @@ func (s *Server) HandleConnWithInboundAndEgress(ctx context.Context, conn net.Co
 			go func(nc ssh.NewChannel) {
 				defer wg.Done()
 				defer func() { <-sem }()
-				s.handleDirectTCPIP(connCtx, nc, egress)
+				s.handleDirectTCPIP(connCtx, nc, egress, liveUserEgress())
 			}(newCh)
 		case "session":
 			select {

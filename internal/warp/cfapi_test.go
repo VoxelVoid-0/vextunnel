@@ -172,15 +172,20 @@ func TestCFClientNoRedirectBodyCapAndRotateWarning(t *testing.T) {
 
 	rotClient := newTestCFClient(t, []string{srv.URL + "/rot"}, srv.Client())
 	fresh, warn, err := rotClient.Rotate(context.Background(), Config{
-		Enabled:     true,
-		RoutingMode: RoutingModeAIStreaming,
-		LicenseKey:  "SLOT-FULL-LICENSE-KEY",
+		Enabled:        true,
+		RoutingMode:    RoutingModeAIStreaming,
+		CustomDomains:  []string{"custom.example.com"},
+		ExcludeDomains: []string{"drive.google.com"},
+		LicenseKey:     "SLOT-FULL-LICENSE-KEY",
 	})
 	if err != nil {
 		t.Fatalf("Rotate with failing license should still succeed: %v", err)
 	}
 	if warn == "" || !fresh.Enabled || fresh.RoutingMode != RoutingModeAIStreaming {
 		t.Fatalf("unexpected Rotate result: warn=%q enabled=%v mode=%q", warn, fresh.Enabled, fresh.RoutingMode)
+	}
+	if len(fresh.CustomDomains) != 1 || fresh.CustomDomains[0] != "custom.example.com" || len(fresh.ExcludeDomains) != 1 || fresh.ExcludeDomains[0] != "drive.google.com" {
+		t.Fatalf("Rotate did not preserve domain lists: custom=%v exclude=%v", fresh.CustomDomains, fresh.ExcludeDomains)
 	}
 }
 

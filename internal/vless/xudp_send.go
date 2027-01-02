@@ -23,7 +23,7 @@ func (ms *muxStream) warnTorrentBlocked(target netip.AddrPort, reason string, no
 		"username", ms.username,
 		"ip", ms.clientIP.String(),
 		"inbound", ms.inboundID,
-		"egress", ms.egress,
+		"egress", ms.inboundEgress,
 		"reason", reason,
 		"target", target.String(),
 	)
@@ -115,10 +115,25 @@ func (ms *muxStream) closeSubSession(sessionID uint16) {
 	}
 }
 
+func (ms *muxStream) rebindSubPoolIfChanged(sub *muxSubSession, target MuxTarget) {
+	desired := ms.resolveTargetEgress(target)
+	if desired == sub.egress && sub.pool != nil {
+		return
+	}
+	ms.detachSub(sub)
+	sub.entry = nil
+	sub.egress = desired
+	sub.pool = ms.getOrAcquirePool(desired)
+}
+
 func (ms *muxStream) cleanup() {
 	for sid, sub := range ms.subs {
 		delete(ms.subs, sid)
 		ms.detachSub(sub)
+	}
+	for egress, pool := range ms.pools {
+		delete(ms.pools, egress)
+		ms.srv.xudpReg.releaseUserPool(ms.username, egress, pool)
 	}
 }
 

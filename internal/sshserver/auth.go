@@ -226,9 +226,10 @@ func (s *Server) authenticateConn(
 	)
 	return &ssh.Permissions{
 		Extensions: map[string]string{
-			"username":  username,
-			"client_ip": clientIP.String(),
-			"inbound":   inboundID,
+			"username":    username,
+			"client_ip":   clientIP.String(),
+			"inbound":     inboundID,
+			"egress_mode": user.EgressMode,
 		},
 	}, nil
 }

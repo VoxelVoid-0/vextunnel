@@ -19,6 +19,8 @@ const maxMuxSessionsPerStream = 128
 type muxSubSession struct {
 	sessionID   uint16
 	target      MuxTarget
+	egress      string
+	pool        *xudpUserPool
 	hasGlobalID bool
 	globalID    [8]byte
 	entry       *xudpNATEntry
@@ -27,19 +29,20 @@ type muxSubSession struct {
 }
 
 type muxStream struct {
-	srv             *Server
-	pool            *xudpUserPool
-	sess            *accounting.Session
-	username        string
-	clientIP        netip.Addr
-	inboundID       string
-	egress          string
-	clientConn      net.Conn
-	lazyConn        *lazyResponseConn
-	ctx             context.Context
-	cancel          context.CancelFunc
-	idleTimeout     time.Duration
-	refreshInterval time.Duration
+	srv                *Server
+	pools              map[string]*xudpUserPool
+	sess               *accounting.Session
+	username           string
+	clientIP           netip.Addr
+	inboundID          string
+	inboundEgress      string
+	fallbackUserEgress string
+	clientConn         net.Conn
+	lazyConn           *lazyResponseConn
+	ctx                context.Context
+	cancel             context.CancelFunc
+	idleTimeout        time.Duration
+	refreshInterval    time.Duration
 
 	lastDeadlineNano    atomic.Int64
 	lastTorrentWarnNano int64
@@ -56,6 +59,7 @@ func (s *Server) handleMux(
 	clientIP netip.Addr,
 	inboundID string,
 	egress string,
+	fallbackUserEgress string,
 ) error {
 	egress = router.NormalizeEgress(egress)
 	muxCtx, muxCancel := context.WithCancel(ctx)
@@ -64,16 +68,14 @@ func (s *Server) handleMux(
 	stopClose := context.AfterFunc(muxCtx, func() { _ = clientConn.Close() })
 	defer stopClose()
 
-	pool := s.xudpReg.acquireUserPool(username, egress)
-	defer s.xudpReg.releaseUserPool(username, egress, pool)
-
 	wallNow := time.Now()
 	idleTimeout := s.udpIdleTimeout
 	_ = clientConn.SetReadDeadline(wallNow.Add(idleTimeout))
 
 	ms := &muxStream{
-		srv: s, pool: pool, sess: sess, username: username, clientIP: clientIP,
-		inboundID: inboundID, egress: egress,
+		srv: s, pools: make(map[string]*xudpUserPool, 2),
+		sess: sess, username: username, clientIP: clientIP,
+		inboundID: inboundID, inboundEgress: egress, fallbackUserEgress: fallbackUserEgress,
 		clientConn: clientConn, lazyConn: newLazyResponseConn(clientConn),
 		ctx: muxCtx, cancel: muxCancel, idleTimeout: idleTimeout,
 		refreshInterval: min(udpDeadlineRefreshInterval, idleTimeout/4),
@@ -146,6 +148,31 @@ func (ms *muxStream) ensureHeaderSent() {
 	}
 }
 
+func (ms *muxStream) liveUserEgressMode() string {
+	if ms.sess != nil {
+		return ms.sess.EgressMode()
+	}
+	return ms.fallbackUserEgress
+}
+
+func (ms *muxStream) resolveTargetEgress(target MuxTarget) string {
+	var host string
+	if target.AddrType == AtypDomain {
+		host = target.Host
+	}
+	return ms.srv.router.ResolveUserEgress(ms.inboundEgress, ms.liveUserEgressMode(), host)
+}
+
+func (ms *muxStream) getOrAcquirePool(egress string) *xudpUserPool {
+	egress = router.NormalizeEgress(egress)
+	if p, ok := ms.pools[egress]; ok {
+		return p
+	}
+	p := ms.srv.xudpReg.acquireUserPool(ms.username, egress)
+	ms.pools[egress] = p
+	return p
+}
+
 func (ms *muxStream) handleNew(frame MuxFrame, nowNano int64) error {
 	ms.closeSubSession(frame.SessionID)
 	if frame.Network != MuxNetUDP || frame.TargetErr != nil {
@@ -164,7 +191,9 @@ func (ms *muxStream) handleNew(frame MuxFrame, nowNano int64) error {
 		ms.evictOldestSubSession()
 	}
 
-	entry, err := ms.bindEntry(frame.HasGlobalID, frame.GlobalID, dstAddrPort.Port() == 53)
+	effectiveEgress := ms.resolveTargetEgress(frame.Target)
+	pool := ms.getOrAcquirePool(effectiveEgress)
+	entry, err := ms.bindEntry(pool, frame.HasGlobalID, frame.GlobalID, dstAddrPort.Port() == 53)
 	if err != nil {
 		if ms.ctx.Err() != nil {
 			return ms.ctx.Err()
@@ -178,6 +207,7 @@ func (ms *muxStream) handleNew(frame MuxFrame, nowNano int64) error {
 
 	sub := &muxSubSession{
 		sessionID: frame.SessionID, target: frame.Target,
+		egress: effectiveEgress, pool: pool,
 		hasGlobalID: frame.HasGlobalID, globalID: frame.GlobalID, entry: entry,
 	}
 	ms.subs[frame.SessionID] = sub
@@ -214,6 +244,7 @@ func (ms *muxStream) handleKeep(frame MuxFrame, nowNano int64) error {
 		sub.target = target
 	}
 
+	ms.rebindSubPoolIfChanged(sub, target)
 	if err := ms.ensureSubEntry(sub, dstAddrPort, nowNano); err != nil {
 		if ms.ctx.Err() != nil {
 			return ms.ctx.Err()
@@ -237,25 +268,28 @@ func (ms *muxStream) touchSubRoute(sub *muxSubSession, dst netip.AddrPort, nowNa
 	if dst.Port() != 53 {
 		sub.entry.isDNS.Store(false)
 	}
-	ms.pool.touchEntry(sub.entry, nowNano)
+	sub.pool.touchEntry(sub.entry, nowNano)
 }
 
 func (ms *muxStream) ensureSubEntry(sub *muxSubSession, dst netip.AddrPort, nowNano int64) error {
 	if sub.entry != nil && !sub.entry.closed.Load() {
 		return nil
 	}
-	entry, err := ms.bindEntry(sub.hasGlobalID, sub.globalID, dst.Port() == 53)
+	if sub.pool == nil {
+		sub.pool = ms.getOrAcquirePool(sub.egress)
+	}
+	entry, err := ms.bindEntry(sub.pool, sub.hasGlobalID, sub.globalID, dst.Port() == 53)
 	if err != nil {
 		return err
 	}
 	sub.entry = entry
-	ms.pool.touchEntry(sub.entry, nowNano)
+	sub.pool.touchEntry(sub.entry, nowNano)
 	return nil
 }
 
-func (ms *muxStream) bindEntry(hasGlobalID bool, gid [8]byte, isDNS bool) (*xudpNATEntry, error) {
+func (ms *muxStream) bindEntry(pool *xudpUserPool, hasGlobalID bool, gid [8]byte, isDNS bool) (*xudpNATEntry, error) {
 	if hasGlobalID {
-		return ms.pool.getOrCreateGlobal(ms.sess, gid, isDNS)
+		return pool.getOrCreateGlobal(ms.sess, gid, isDNS)
 	}
-	return ms.pool.createIsolated(ms.sess, isDNS)
+	return pool.createIsolated(ms.sess, isDNS)
 }

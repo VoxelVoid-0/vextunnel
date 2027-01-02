@@ -185,6 +185,146 @@ func TestManagerResolveEgressRules(t *testing.T) {
 	}
 }
 
+func TestManagerResolveUserEgressTruthTable(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	priv, _, err := GenerateKeypair()
+	if err != nil {
+		t.Fatalf("GenerateKeypair: %v", err)
+	}
+
+	// Verify ApplyConfig pre-compiles rules even when Enabled == false.
+	mgr := NewManager(nil, nil)
+	defer mgr.Close()
+
+	baseCfg := Config{
+		Enabled:        false,
+		RoutingMode:    RoutingModeInbounds,
+		Source:         SourceManual,
+		PrivateKey:     priv,
+		Endpoint:       "162.159.192.1:2408",
+		IPv4:           "172.16.0.2",
+		CustomDomains:  []string{"custom.ai", "mygame.unlock.example"},
+		ExcludeDomains: []string{"drive.google.com", "mail.google.com", "sub.custom.ai"},
+	}
+	if err := mgr.ApplyConfig(ctx, baseCfg); err != nil {
+		t.Fatalf("ApplyConfig disabled: %v", err)
+	}
+
+	setState := func(enabled bool, mode RoutingMode) {
+		t.Helper()
+		mgr.mu.Lock()
+		mgr.cfg.Enabled = enabled
+		mgr.cfg.RoutingMode = mode
+		mgr.mu.Unlock()
+	}
+
+	// 1. Inbound "warp" hard override: NEVER downgraded by user.egress_mode or exclude_domains.
+	for _, enabled := range []bool{false, true} {
+		for _, mode := range []RoutingMode{RoutingModeInbounds, RoutingModeAIStreaming, RoutingModeCustom, RoutingModeAll} {
+			setState(enabled, mode)
+			for _, uMode := range []string{"", store.EgressModeInherit, store.EgressModeDirect, store.EgressModeWARP, store.EgressModeAIStreaming} {
+				for _, host := range []string{"", "example.com", "drive.google.com", "chatgpt.com", "custom.ai"} {
+					if got := mgr.ResolveUserEgress(router.EgressWARP, uMode, host); got != router.EgressWARP {
+						t.Fatalf("inbound=warp enabled=%v mode=%s user=%q host=%q -> %q, want warp", enabled, mode, uMode, host, got)
+					}
+				}
+			}
+		}
+	}
+
+	// 2. Inbound "direct" / "" full matrix across user modes, WARP enabled, and routing modes.
+	cases := []struct {
+		name     string
+		enabled  bool
+		mode     RoutingMode
+		userMode string
+		host     string
+		want     string
+	}{
+		// user=direct always stays direct, even when global routing_mode=all.
+		{"user_direct_global_all_example", true, RoutingModeAll, store.EgressModeDirect, "example.com", router.EgressDirect},
+		{"user_direct_global_all_chatgpt", true, RoutingModeAll, store.EgressModeDirect, "chatgpt.com", router.EgressDirect},
+		{"user_direct_global_all_rawip", true, RoutingModeAll, store.EgressModeDirect, "", router.EgressDirect},
+
+		// user=warp always forces warp (fail-closed even if WARP disabled, ignores exclude_domains).
+		{"user_warp_disabled_example", false, RoutingModeInbounds, store.EgressModeWARP, "example.com", router.EgressWARP},
+		{"user_warp_disabled_excluded", false, RoutingModeInbounds, store.EgressModeWARP, "drive.google.com", router.EgressWARP},
+		{"user_warp_enabled_inbounds", true, RoutingModeInbounds, store.EgressModeWARP, "drive.google.com", router.EgressWARP},
+
+		// user=ai_streaming: matched (built-in U custom) \ exclude -> warp EVEN WHEN WARP DISABLED.
+		{"user_ai_disabled_builtin", false, RoutingModeInbounds, store.EgressModeAIStreaming, "api.openai.com:443", router.EgressWARP},
+		{"user_ai_disabled_google_search", false, RoutingModeInbounds, store.EgressModeAIStreaming, "www.google.com", router.EgressWARP},
+		{"user_ai_disabled_custom", false, RoutingModeInbounds, store.EgressModeAIStreaming, "app.custom.ai", router.EgressWARP},
+		{"user_ai_disabled_excluded_google", false, RoutingModeInbounds, store.EgressModeAIStreaming, "drive.google.com", router.EgressDirect},
+		{"user_ai_disabled_excluded_custom", false, RoutingModeInbounds, store.EgressModeAIStreaming, "sub.custom.ai", router.EgressDirect},
+		{"user_ai_disabled_unmatched", false, RoutingModeInbounds, store.EgressModeAIStreaming, "example.com", router.EgressDirect},
+		{"user_ai_disabled_rawip", false, RoutingModeInbounds, store.EgressModeAIStreaming, "", router.EgressDirect},
+		{"user_ai_enabled_inbounds_builtin", true, RoutingModeInbounds, store.EgressModeAIStreaming, "claude.ai", router.EgressWARP},
+		{"user_ai_enabled_all_unmatched_stays_direct", true, RoutingModeAll, store.EgressModeAIStreaming, "example.com", router.EgressDirect},
+
+		// user=inherit with WARP disabled -> always direct.
+		{"inherit_disabled_all", false, RoutingModeAll, store.EgressModeInherit, "chatgpt.com", router.EgressDirect},
+		{"inherit_disabled_ai", false, RoutingModeAIStreaming, "", "custom.ai", router.EgressDirect},
+
+		// user=inherit with WARP enabled + inbounds -> always direct.
+		{"inherit_inbounds_chatgpt", true, RoutingModeInbounds, store.EgressModeInherit, "chatgpt.com", router.EgressDirect},
+
+		// user=inherit with WARP enabled + ai_streaming -> (AI U custom) \ exclude.
+		{"inherit_ai_builtin", true, RoutingModeAIStreaming, store.EgressModeInherit, "www.google.com", router.EgressWARP},
+		{"inherit_ai_custom", true, RoutingModeAIStreaming, store.EgressModeInherit, "api.mygame.unlock.example", router.EgressWARP},
+		{"inherit_ai_excluded_drive", true, RoutingModeAIStreaming, store.EgressModeInherit, "drive.google.com", router.EgressDirect},
+		{"inherit_ai_excluded_sub_custom", true, RoutingModeAIStreaming, store.EgressModeInherit, "x.sub.custom.ai", router.EgressDirect},
+		{"inherit_ai_unmatched", true, RoutingModeAIStreaming, store.EgressModeInherit, "github.com", router.EgressDirect},
+
+		// user=inherit with WARP enabled + custom -> custom \ exclude (built-in AI stays direct).
+		{"inherit_custom_match", true, RoutingModeCustom, store.EgressModeInherit, "custom.ai", router.EgressWARP},
+		{"inherit_custom_excluded", true, RoutingModeCustom, store.EgressModeInherit, "sub.custom.ai", router.EgressDirect},
+		{"inherit_custom_builtin_direct", true, RoutingModeCustom, store.EgressModeInherit, "chatgpt.com", router.EgressDirect},
+
+		// user=inherit with WARP enabled + all -> all \ exclude.
+		{"inherit_all_example", true, RoutingModeAll, store.EgressModeInherit, "example.com", router.EgressWARP},
+		{"inherit_all_rawip", true, RoutingModeAll, store.EgressModeInherit, "", router.EgressWARP},
+		{"inherit_all_excluded_drive", true, RoutingModeAll, store.EgressModeInherit, "drive.google.com", router.EgressDirect},
+		{"inherit_all_excluded_mail", true, RoutingModeAll, store.EgressModeInherit, "mail.google.com:443", router.EgressDirect},
+	}
+
+	for _, tc := range cases {
+		setState(tc.enabled, tc.mode)
+		for _, inEgress := range []string{router.EgressDirect, ""} {
+			if got := mgr.ResolveUserEgress(inEgress, tc.userMode, tc.host); got != tc.want {
+				t.Errorf("%s (in=%q): got %q, want %q", tc.name, inEgress, got, tc.want)
+			}
+		}
+	}
+}
+
+func TestManagerResolveUserEgressZeroAlloc(t *testing.T) {
+	mgr := NewManager(nil, nil)
+	defer mgr.Close()
+
+	mgr.mu.Lock()
+	mgr.cfg.Enabled = true
+	mgr.cfg.RoutingMode = RoutingModeAIStreaming
+	mgr.rules = compileDomainRules([]string{"custom.ai"}, []string{"drive.google.com"})
+	mgr.mu.Unlock()
+
+	for _, sample := range []struct{ uMode, host string }{
+		{store.EgressModeInherit, "api.openai.com:443"},
+		{store.EgressModeAIStreaming, "drive.google.com:443"},
+		{store.EgressModeDirect, "example.com:443"},
+		{store.EgressModeWARP, "example.com:443"},
+	} {
+		allocs := testing.AllocsPerRun(200, func() {
+			_ = mgr.ResolveUserEgress(router.EgressDirect, sample.uMode, sample.host)
+		})
+		if allocs != 0 {
+			t.Fatalf("ResolveUserEgress(%q, %q) allocated %.2f times, want 0", sample.uMode, sample.host, allocs)
+		}
+	}
+}
+
 func TestManagerConcurrentHotSwapAndCloseRace(t *testing.T) {
 	ctx := context.Background()
 	baselineG := runtime.NumGoroutine()

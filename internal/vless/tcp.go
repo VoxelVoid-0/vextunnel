@@ -7,8 +7,28 @@ import (
 	"net/netip"
 	"strconv"
 
+	"github.com/VoxelVoid-0/vextunnel/internal/accounting"
+	"github.com/VoxelVoid-0/vextunnel/internal/router"
 	"github.com/VoxelVoid-0/vextunnel/internal/security"
 )
+
+// HandleStream parses the VLESS v0 header, authenticates the user UUID, enforces
+// quota/device/protocol policies, and relays TCP or UDP traffic until closed.
+func (s *Server) HandleStream(ctx context.Context, conn net.Conn, clientIP netip.Addr, proto accounting.SessionProto) {
+	s.HandleStreamWithInboundAndEgress(ctx, conn, clientIP, proto, "", router.EgressDirect)
+}
+
+// HandleStreamWithInbound parses the VLESS v0 header, authenticates the user
+// UUID, enforces protocol and per-user inbound policies, and relays traffic.
+func (s *Server) HandleStreamWithInbound(
+	ctx context.Context,
+	conn net.Conn,
+	clientIP netip.Addr,
+	proto accounting.SessionProto,
+	inboundID string,
+) {
+	s.HandleStreamWithInboundAndEgress(ctx, conn, clientIP, proto, inboundID, router.EgressDirect)
+}
 
 func (s *Server) handleTCP(
 	ctx context.Context,
@@ -18,6 +38,7 @@ func (s *Server) handleTCP(
 	clientIP netip.Addr,
 	inboundID string,
 	egress string,
+	userEgressMode string,
 ) {
 	targetAddr := net.JoinHostPort(req.Host, strconv.Itoa(int(req.Port)))
 	if req.AddrType == AtypIPv4 || req.AddrType == AtypIPv6 {
@@ -37,7 +58,7 @@ func (s *Server) handleTCP(
 	}
 
 	dialCtx, cancel := context.WithTimeout(ctx, s.dialTimeout)
-	targetConn, err := s.router.DialTCP(dialCtx, egress, targetAddr)
+	targetConn, err := s.router.DialTCPForUser(dialCtx, egress, userEgressMode, targetAddr)
 	cancel()
 	if err != nil {
 		if errors.Is(err, security.ErrBlockedTorrent) {

@@ -3,8 +3,6 @@ package warp
 import (
 	"context"
 	"encoding/hex"
-	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -19,15 +17,7 @@ import (
 
 	"github.com/VoxelVoid-0/vextunnel/internal/router"
 	"github.com/VoxelVoid-0/vextunnel/internal/security"
-	"github.com/VoxelVoid-0/vextunnel/internal/store"
 )
-
-// SettingStore abstracts SQLite settings KV persistence for WARP config.
-type SettingStore interface {
-	GetSetting(ctx context.Context, key string) (string, error)
-	UpsertSetting(ctx context.Context, key, value string) error
-	DeleteSetting(ctx context.Context, key string) error
-}
 
 type tunnelInstance struct {
 	dev              *device.Device
@@ -54,6 +44,7 @@ type Manager struct {
 
 	mu        sync.RWMutex
 	cfg       Config
+	rules     *compiledDomainRules
 	active    *tunnelInstance
 	lastError string
 	lastTest  *DualTraceResult
@@ -84,8 +75,15 @@ func (m *Manager) Outbound() router.Outbound { return &WarpOutbound{mgr: m} }
 // Config returns a copy of the current WARP configuration.
 func (m *Manager) Config() Config {
 	m.mu.RLock()
-	defer m.mu.RUnlock()
-	return m.cfg
+	cfg := m.cfg
+	if len(cfg.CustomDomains) > 0 {
+		cfg.CustomDomains = append([]string(nil), cfg.CustomDomains...)
+	}
+	if len(cfg.ExcludeDomains) > 0 {
+		cfg.ExcludeDomains = append([]string(nil), cfg.ExcludeDomains...)
+	}
+	m.mu.RUnlock()
+	return cfg
 }
 
 // Status returns a secret-safe diagnostic snapshot of WARP state.
@@ -117,69 +115,21 @@ func (m *Manager) SetLastTest(res DualTraceResult) {
 	m.mu.Unlock()
 }
 
-// LoadFromStore loads SettingKey from st and applies it to the Manager.
-func (m *Manager) LoadFromStore(ctx context.Context, st SettingStore) error {
-	if st == nil {
-		return nil
-	}
-	raw, err := st.GetSetting(ctx, SettingKey)
-	if err != nil {
-		if errors.Is(err, store.ErrSettingNotFound) {
-			return nil
-		}
-		return fmt.Errorf("warp: load setting: %w", err)
-	}
-	var cfg Config
-	if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
-		return fmt.Errorf("warp: decode setting: %w", err)
-	}
-	return m.ApplyConfig(ctx, cfg)
-}
-
-// SaveToStore validates and persists cfg into st under SettingKey.
-func (m *Manager) SaveToStore(ctx context.Context, st SettingStore, cfg Config) error {
-	if st == nil {
-		return errors.New("warp: nil store")
-	}
-	cfg.Normalize()
-	if err := cfg.Validate(); err != nil {
-		return err
-	}
-	if cfg.UpdatedAt == "" {
-		cfg.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
-	}
-	payload, err := json.Marshal(cfg)
-	if err != nil {
-		return fmt.Errorf("warp: encode setting: %w", err)
-	}
-	return st.UpsertSetting(ctx, SettingKey, string(payload))
-}
-
-// DeleteFromStore removes SettingKey from st and tears down any active tunnel.
-func (m *Manager) DeleteFromStore(ctx context.Context, st SettingStore) error {
-	if st != nil {
-		if err := st.DeleteSetting(ctx, SettingKey); err != nil {
-			return fmt.Errorf("warp: delete setting: %w", err)
-		}
-	}
-	m.mu.Lock()
-	m.lastTest = nil
-	m.mu.Unlock()
-	return m.ApplyConfig(ctx, Config{RoutingMode: RoutingModeInbounds})
-}
-
-// ApplyConfig validates cfg, atomically swaps the singleton tunnel instance,
-// and deterministically tears down the previous instance outside locks.
+// ApplyConfig validates cfg, pre-compiles domain rules, atomically swaps the
+// singleton tunnel instance, and deterministically tears down the previous
+// instance outside locks.
 func (m *Manager) ApplyConfig(ctx context.Context, cfg Config) error {
 	cfg.Normalize()
 	if err := cfg.Validate(); err != nil {
 		return err
 	}
+	rules := compileDomainRules(cfg.CustomDomains, cfg.ExcludeDomains)
+
 	m.applyMu.Lock()
 	defer m.applyMu.Unlock()
 
 	if !cfg.Enabled || !cfg.HasCredentials() {
-		if !m.swapActive(nil, cfg, "") {
+		if !m.swapActive(nil, cfg, rules, "") {
 			return ErrUnavailable
 		}
 		return nil
@@ -192,25 +142,25 @@ func (m *Manager) ApplyConfig(ctx context.Context, cfg Config) error {
 	}
 	inst, err := m.startTunnel(ctx, cfg)
 	if err != nil {
-		m.swapActive(nil, cfg, err.Error())
+		m.swapActive(nil, cfg, rules, err.Error())
 		m.logger.Error("warp tunnel start failed", "config", cfg, "err", err)
 		return err
 	}
-	if !m.swapActive(inst, cfg, "") {
+	if !m.swapActive(inst, cfg, rules, "") {
 		inst.close()
 		return ErrUnavailable
 	}
 	return nil
 }
 
-func (m *Manager) swapActive(next *tunnelInstance, cfg Config, lastErr string) bool {
+func (m *Manager) swapActive(next *tunnelInstance, cfg Config, rules *compiledDomainRules, lastErr string) bool {
 	m.mu.Lock()
 	if m.closed {
 		m.mu.Unlock()
 		return false
 	}
 	old := m.active
-	m.active, m.cfg, m.lastError = next, cfg, lastErr
+	m.active, m.cfg, m.rules, m.lastError = next, cfg, rules, lastErr
 	m.mu.Unlock()
 	old.close()
 	return true
@@ -227,25 +177,6 @@ func (m *Manager) Close() error {
 	m.mu.Unlock()
 	old.close()
 	return nil
-}
-
-// ResolveEgress implements the §1.4 fail-closed and routing_mode rules.
-func (m *Manager) ResolveEgress(requestedEgress, host string) string {
-	req := router.NormalizeEgress(requestedEgress)
-	if req == router.EgressWARP {
-		return router.EgressWARP
-	}
-	m.mu.RLock()
-	enabled, mode := m.cfg.Enabled, m.cfg.RoutingMode
-	m.mu.RUnlock()
-
-	if !enabled || req != router.EgressDirect {
-		return req
-	}
-	if mode == RoutingModeAll || (mode == RoutingModeAIStreaming && MatchesAIStreamingDomain(host)) {
-		return router.EgressWARP
-	}
-	return req
 }
 
 func (m *Manager) activeInstance() *tunnelInstance {

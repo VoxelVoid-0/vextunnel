@@ -452,3 +452,111 @@ func TestRelayDownlinkEOFRespectsActiveUplinkAndReapsWhenIdle(t *testing.T) {
 		}
 	})
 }
+
+type recordingOutbound struct {
+	name      string
+	tcpCalls  []string
+	udpCalls  int
+	dialErr   error
+	listenErr error
+}
+
+func (o *recordingOutbound) Name() string { return o.name }
+
+func (o *recordingOutbound) DialTCP(_ context.Context, addr string) (net.Conn, error) {
+	o.tcpCalls = append(o.tcpCalls, addr)
+	if o.dialErr != nil {
+		return nil, o.dialErr
+	}
+	c1, c2 := net.Pipe()
+	_ = c2.Close()
+	return c1, nil
+}
+
+func (o *recordingOutbound) ListenUDP(_ context.Context) (UDPConn, error) {
+	o.udpCalls++
+	if o.listenErr != nil {
+		return nil, o.listenErr
+	}
+	return nil, nil
+}
+
+func TestRouterUserEgressAndNoDoubleResolution(t *testing.T) {
+	t.Parallel()
+
+	directOB := &recordingOutbound{name: EgressDirect}
+	warpOB := &recordingOutbound{name: EgressWARP}
+	r := New(Options{
+		Outbounds: map[string]Outbound{
+			EgressDirect: directOB,
+			EgressWARP:   warpOB,
+		},
+	})
+
+	// Simulate global routing_mode="all" with per-user override:
+	// userMode=="direct" stays direct; userMode==""/"inherit" upgrades to warp.
+	resolveCalls := 0
+	r.SetUserHostRouter(func(inboundEgress, userEgressMode, host string) string {
+		resolveCalls++
+		if inboundEgress == EgressWARP {
+			return EgressWARP
+		}
+		if userEgressMode == "direct" {
+			return EgressDirect
+		}
+		if host == "drive.google.com" {
+			return EgressDirect
+		}
+		return EgressWARP
+	})
+
+	// DialTCPForUser resolves ONCE and routes userMode=="direct" to directOB even under global "all".
+	c, err := r.DialTCPForUser(context.Background(), EgressDirect, "direct", "example.com:443")
+	if err != nil {
+		t.Fatalf("DialTCPForUser(direct): %v", err)
+	}
+	_ = c.Close()
+	if resolveCalls != 1 || len(directOB.tcpCalls) != 1 || len(warpOB.tcpCalls) != 0 {
+		t.Fatalf("DialTCPForUser(direct): resolveCalls=%d direct=%v warp=%v", resolveCalls, directOB.tcpCalls, warpOB.tcpCalls)
+	}
+
+	// ListenUDPForUser resolves ONCE and routes excluded host to directOB (not double-resolved to warp).
+	resolveCalls = 0
+	if _, err := r.ListenUDPForUser(context.Background(), EgressDirect, "inherit", "drive.google.com"); err != nil {
+		t.Fatalf("ListenUDPForUser(excluded): %v", err)
+	}
+	if resolveCalls != 1 || directOB.udpCalls != 1 || warpOB.udpCalls != 0 {
+		t.Fatalf("ListenUDPForUser(excluded): resolveCalls=%d directUDP=%d warpUDP=%d", resolveCalls, directOB.udpCalls, warpOB.udpCalls)
+	}
+
+	// ListenUDPResolved MUST NOT invoke userHostRouter at all (prevents re-upgrading "direct" -> "warp").
+	resolveCalls = 0
+	if _, err := r.ListenUDPResolved(context.Background(), EgressDirect); err != nil {
+		t.Fatalf("ListenUDPResolved(direct): %v", err)
+	}
+	if resolveCalls != 0 || directOB.udpCalls != 2 || warpOB.udpCalls != 0 {
+		t.Fatalf("ListenUDPResolved(direct): resolveCalls=%d directUDP=%d warpUDP=%d", resolveCalls, directOB.udpCalls, warpOB.udpCalls)
+	}
+
+	// Legacy ListenUDP still delegates through resolver -> upgrades to warp under global "all".
+	if _, err := r.ListenUDP(context.Background(), EgressDirect); err != nil {
+		t.Fatalf("ListenUDP(direct): %v", err)
+	}
+	if resolveCalls != 1 || warpOB.udpCalls != 1 {
+		t.Fatalf("ListenUDP(direct): resolveCalls=%d warpUDP=%d", resolveCalls, warpOB.udpCalls)
+	}
+
+	// Backward-compatible SetHostRouter works for both ResolveEgress and ResolveUserEgress.
+	r.SetHostRouter(func(egress, host string) string {
+		if host == "chatgpt.com" {
+			return EgressWARP
+		}
+		return egress
+	})
+	if got := r.ResolveEgress(EgressDirect, "chatgpt.com"); got != EgressWARP {
+		t.Fatalf("SetHostRouter ResolveEgress = %q, want warp", got)
+	}
+	if got := r.ResolveUserEgress(EgressDirect, "direct", "example.com"); got != EgressDirect {
+		t.Fatalf("SetHostRouter ResolveUserEgress = %q, want direct", got)
+	}
+}

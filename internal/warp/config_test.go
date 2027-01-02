@@ -136,6 +136,8 @@ func TestConfigNormalizeValidateAndSecretRedaction(t *testing.T) {
 	badCases := []Config{
 		{Enabled: true},
 		{RoutingMode: "invalid"},
+		{CustomDomains: []string{"https://openai.com"}},
+		{ExcludeDomains: []string{"*.google.com"}},
 		{PrivateKey: priv, MTU: 900},
 		{PrivateKey: priv, Endpoint: "[::1]:2408"},
 		{PrivateKey: priv, IPv4: "2606:4700::1"},
@@ -145,5 +147,26 @@ func TestConfigNormalizeValidateAndSecretRedaction(t *testing.T) {
 		if err := bc.Validate(); err == nil {
 			t.Errorf("badCases[%d] expected validation error, got nil", i)
 		}
+	}
+
+	// Custom routing mode + normalized domain lists round-trip cleanly into Status.
+	customCfg := Config{
+		RoutingMode:    " CUSTOM ",
+		CustomDomains:  []string{" MyApp.COM ", "myapp.com", "sub.example.org."},
+		ExcludeDomains: []string{"Drive.Google.Com"},
+	}
+	customCfg.Normalize()
+	if err := customCfg.Validate(); err != nil {
+		t.Fatalf("customCfg Validate: %v", err)
+	}
+	if customCfg.RoutingMode != RoutingModeCustom {
+		t.Fatalf("RoutingMode = %q, want custom", customCfg.RoutingMode)
+	}
+	stCustom := customCfg.ToStatus(StateNotConfigured, "", "", nil, nil)
+	if len(stCustom.CustomDomains) != 2 || stCustom.CustomDomains[0] != "myapp.com" || stCustom.CustomDomains[1] != "sub.example.org" {
+		t.Fatalf("unexpected status CustomDomains: %v", stCustom.CustomDomains)
+	}
+	if len(stCustom.ExcludeDomains) != 1 || stCustom.ExcludeDomains[0] != "drive.google.com" {
+		t.Fatalf("unexpected status ExcludeDomains: %v", stCustom.ExcludeDomains)
 	}
 }
