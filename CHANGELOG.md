@@ -5,6 +5,24 @@ All notable changes to VexTunnel are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## [2.13.0] - 2027-01-02
+
+### Added & Improved
+
+- **Per-User & Per-Plan WARP Egress Over Shared `:443` — SQLite Schema `v7` (`internal/store`, `internal/accounting`, `internal/router`, `internal/vless`, `internal/sshserver`):**
+  - Added atomic SQLite **Migration `v7`** (`v6 → v7`, zero-breakage in-place upgrade) introducing `users.egress_mode` and `user_plans.egress_mode` (`inherit|direct|warp|ai_streaming`, defaulting existing users and plans to `'inherit'`), partial index `idx_users_egress_mode` (`WHERE egress_mode != 'inherit'`), snapshot-consistent read-only `ListActiveWARPEgressUsers` auditing, and automatic `v1..v7` `ValidateBackupFile` restore compatibility (`+92.00 KiB` stripped `linux/amd64` static binary delta with zero `go.mod` or `deploy/vextunnel.service` changes).
+  - Enforced the full `(inbound.egress × user.egress_mode × warp.enabled × routing_mode)` precedence matrix (`internal/warp/egress.go`): `inbound.egress == "warp"` remains a hard fail-closed override; on `"direct"` inbounds (such as a single shared `:443`), `direct` users always exit via Direct IP (bypassing global `routing_mode = "all"`), `warp` users always exit via Cloudflare WARP with strict fail-closed leak protection (`warp.ErrUnavailable`), and `ai_streaming` users split-route matched `(builtInAIStreaming ∪ custom_domains) \ exclude_domains` traffic via WARP (failing closed strictly on matched domains when WARP is off while keeping unmatched and excluded targets Direct).
+  - Added atomic `egressMode` on `accounting.UserState` (`Session.EgressMode()`, `Manager.SetUserEgressMode`) enabling live per-user egress updates with **zero session kicks**, single-pass `Router` dispatch (`SetUserHostRouter`, `ResolveUserEgress`, `DialTCPForUser`, `ListenUDPForUser`, `ListenUDPResolved`) eliminating double-resolution across SSH `direct-tcpip`/BadVPN UDPGW and VLESS `CmdTCP`/`CmdUDP`, and lazy per-egress `ms.pools` (`{username, egress}`) partitioning in VLESS XUDP (`CmdMux`) with `AtypDomain` host evaluation (`0` QUIC Initial decryption).
+- **Zero-Regex Validated `custom_domains` & `exclude_domains` + `"custom"` Routing Mode (`internal/warp`):**
+  - Extended `warp.config` with `"custom"` routing mode (`inbounds | ai_streaming | custom | all`), `custom_domains` (`<= 150`), and `exclude_domains` (`<= 150`), preserved automatically across `Register`, `Rotate`, `ApplyLicense`, and `ManualImport`.
+  - Implemented a crash-proof zero-regex single-pass ASCII domain validator (`internal/warp/domain_rules.go`) rejecting URL schemes, ports, IPv6/IPv4 literals, wildcards, paths, single-label TLDs, numeric TLDs, and `localhost`/`local`/`internal` zones while naming the exact offending token, paired with pre-compiled `map[string]struct{}` sets and stack-allocated (`0 allocs/op`) label-boundary matching where `exclude_domains` always takes precedence first.
+  - Optimized `warp.Manager.ApplyConfig` to hot-reload policy-only updates (`routing_mode`, `custom_domains`, `exclude_domains`) in-place without tearing down the active userspace WireGuard tunnel or re-handshaking with Cloudflare.
+- **Pre-Disable / Delete Impact Warnings, Admin API, CLI (`vex users` / `vex warp`), `doctor`, Telegram Bot & Strict-CSP WebAdmin (`internal/adminapi`, `internal/cli`, `internal/tgbot`, `internal/webadmin`):**
+  - Extended `/v1/users` (live `SetUserEgressMode` on `PATCH`), `/v1/plans`, `GET /v1/warp/status` (`custom_domains`, `exclude_domains`, `warp_users_count`, `warp_users_preview`), `PATCH /v1/warp/config` (`400 Bad Request` on invalid domain tokens), and `DELETE /v1/warp/account` (`warp_users_affected`).
+  - Added top-level `vex users` CLI alias (`cmd/vextunnel/main.go`), `-egress inherit|direct|warp|ai_streaming` on `vex users {create|update}`, `-routing custom` / `-custom-domains` / `-exclude-domains` on `vex warp config`, pre-disable/delete fail-closed impact warnings in `vex warp {disable|delete}` and interactive `sudo vex` **Option 17** (including a Custom & Exclude Domains editor), `vextunnel doctor` `warp_egress` user-impact auditing (`FAIL` on stranded `warp` users, `WARN` on `ai_streaming` users when WARP is off), and Telegram Bot `/new` & `/user` egress support.
+  - Updated strict-CSP WebAdmin SPA with `Egress Mode` selectors across Create User, Edit User, and Plans modals (with plan auto-fill and compact `WARP`/`AI`/`DIRECT` badges), `Custom Domains Only` routing mode, multiline Custom & Exclude Domains editors (`N / 150` counters + live CSP-safe validation), `#warp-meta-users` fail-closed user counter tile, and `#modal-confirm` pre-disable/pre-delete impact confirmations (`0` external CDNs, `0` unsafe DOM sinks).
+
+
 ## [2.12.0] - 2026-12-31
 
 ### Added & Improved
