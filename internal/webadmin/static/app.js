@@ -8,6 +8,7 @@
   var POLL_MS = 3000;
   var GiB = 1073741824;
   var MAX_SPEED_MBPS = 10000;
+  var WARP_MAX_DOMAINS = 150;
   var SVG_NS = 'http://www.w3.org/2000/svg';
 
   var boot = { base_path: '/', csrf_token: '', username: 'admin' };
@@ -1592,6 +1593,41 @@
     return v === 'none' || v === 'weekly' || v === 'monthly';
   }
 
+  function normalizeEgressMode(raw) {
+    var v = String(raw || '').trim().toLowerCase();
+    if (v === 'direct' || v === 'warp' || v === 'ai_streaming') return v;
+    return 'inherit';
+  }
+
+  function isValidEgressMode(raw) {
+    var v = String(raw || '').trim().toLowerCase();
+    return v === 'inherit' || v === 'direct' || v === 'warp' || v === 'ai_streaming';
+  }
+
+  function formatEgressModeBadge(mode) {
+    var m = normalizeEgressMode(mode);
+    if (m === 'warp') return 'WARP';
+    if (m === 'ai_streaming') return 'AI';
+    if (m === 'direct') return 'DIRECT';
+    return '';
+  }
+
+  function formatEgressModeLabel(mode) {
+    var m = normalizeEgressMode(mode);
+    if (m === 'warp') return 'Force WARP';
+    if (m === 'ai_streaming') return 'AI & Streaming';
+    if (m === 'direct') return 'Force Direct';
+    return 'Inherit global';
+  }
+
+  function egressModePillClass(mode) {
+    var m = normalizeEgressMode(mode);
+    if (m === 'warp') return 'pill pill-mono pill-warp egress-pill';
+    if (m === 'ai_streaming') return 'pill pill-mono pill-violet egress-pill';
+    if (m === 'direct') return 'pill pill-mono pill-direct egress-pill';
+    return 'pill pill-mono egress-pill';
+  }
+
   function parseSpeedCapMbps(raw) {
     var txt = String(raw === undefined || raw === null ? '' : raw).trim();
     if (txt === '') return 0;
@@ -1968,8 +2004,14 @@
       tdProtos.appendChild(pWrap);
       var uInbList = Array.isArray(u.allowed_inbounds) ? u.allowed_inbounds : [];
       var uOrphanList = Array.isArray(u.orphaned_inbounds) ? u.orphaned_inbounds : [];
-      if (uInbList.length > 0 || uOrphanList.length > 0) {
+      var uEgress = normalizeEgressMode(u.egress_mode);
+      if (uInbList.length > 0 || uOrphanList.length > 0 || uEgress !== 'inherit') {
         var inbRow = el('div', 'user-inbounds-row');
+        if (uEgress !== 'inherit') {
+          var egPill = el('span', egressModePillClass(uEgress), formatEgressModeBadge(uEgress));
+          egPill.setAttribute('title', 'Egress mode: ' + formatEgressModeLabel(uEgress));
+          inbRow.appendChild(egPill);
+        }
         var maxShow = Math.min(2, uInbList.length);
         for (var ibIdx = 0; ibIdx < maxShow; ibIdx++) {
           inbRow.appendChild(el('span', 'pill pill-mono pill-inbound', uInbList[ibIdx]));
@@ -2195,6 +2237,7 @@
     byId('cu-first-use').checked = true;
     byId('cu-speed-mbps').value = '0';
     byId('cu-reset-cycle').value = 'none';
+    byId('cu-egress-mode').value = 'inherit';
     state.activeCreatePlanId = null;
     hideCreateSavePlanBox();
     syncCreateQuotaChips('50');
@@ -2272,6 +2315,10 @@
     }
     if (Array.isArray(p.allowed_inbounds) && p.allowed_inbounds.length > 0) {
       parts.push(p.allowed_inbounds.length + ' inb');
+    }
+    var pEgress = normalizeEgressMode(p.egress_mode);
+    if (pEgress !== 'inherit') {
+      parts.push(formatEgressModeBadge(pEgress));
     }
     return parts.join(' · ');
   }
@@ -2353,6 +2400,7 @@
     byId('cu-speed-mbps').value = sStr;
     syncCreateSpeedChips(sStr);
     byId('cu-reset-cycle').value = normalizeQuotaResetCycle(p.quota_reset_cycle);
+    byId('cu-egress-mode').value = normalizeEgressMode(p.egress_mode);
     byId('cu-group').value = p.group_name || '';
     byId('cu-note').value = p.note || '';
     applyInboundSelectionToForm('cu', p.allowed_inbounds || []);
@@ -2417,6 +2465,11 @@
       showToast('Invalid quota auto-reset cycle.', true);
       return;
     }
+    var egressRaw = byId('cu-egress-mode').value;
+    if (!isValidEgressMode(egressRaw)) {
+      showToast('Invalid egress mode.', true);
+      return;
+    }
     var cuInb = readInboundSelection('cu');
     if (cuInb.restricted && !cuInb.ids.length) {
       showToast('Select at least one inbound or switch to All Active Inbounds.', true);
@@ -2437,6 +2490,7 @@
         max_speed_mbps: speedMbps,
         protocols: protos,
         allowed_inbounds: cuInb.ids,
+        egress_mode: normalizeEgressMode(egressRaw),
         group_name: byId('cu-group').value.trim(),
         note: byId('cu-note').value.trim()
       }
@@ -2514,6 +2568,7 @@
     byId('pl-first-use').checked = true;
     byId('plan-speed-mbps').value = '0';
     byId('plan-reset-cycle').value = 'none';
+    byId('plan-egress-mode').value = 'inherit';
     byId('pl-note').value = '';
     applyPlanFormPreset('vless');
     applyInboundSelectionToForm('pl', []);
@@ -2561,6 +2616,7 @@
     byId('plan-speed-mbps').value = pSpeedStr;
     syncPlanSpeedChips(pSpeedStr);
     byId('plan-reset-cycle').value = normalizeQuotaResetCycle(p.quota_reset_cycle);
+    byId('plan-egress-mode').value = normalizeEgressMode(p.egress_mode);
     byId('pl-note').value = p.note || '';
     applyInboundSelectionToForm('pl', p.allowed_inbounds || []);
 
@@ -2649,6 +2705,12 @@
       if (pResetCycle !== 'none') {
         meta.appendChild(el('span', 'pill pill-mono cycle-pill', pResetCycle === 'weekly' ? '↻ Weekly' : '↻ Monthly'));
       }
+      var pEgressMode = normalizeEgressMode(p.egress_mode);
+      if (pEgressMode !== 'inherit') {
+        var pEgPill = el('span', egressModePillClass(pEgressMode), formatEgressModeBadge(pEgressMode));
+        pEgPill.setAttribute('title', 'Egress mode: ' + formatEgressModeLabel(pEgressMode));
+        meta.appendChild(pEgPill);
+      }
       if (p.group_name) {
         meta.appendChild(el('span', 'pill pill-accent', p.group_name));
       }
@@ -2715,6 +2777,11 @@
       showModalAlert('plan-form-error', 'Quota auto-reset cycle must be None, Weekly, or Monthly.');
       return;
     }
+    var egressRaw = byId('plan-egress-mode').value;
+    if (!isValidEgressMode(egressRaw)) {
+      showModalAlert('plan-form-error', 'Invalid egress mode.');
+      return;
+    }
     var groupName = byId('pl-group').value.trim();
     if (groupName.length > 64) {
       showModalAlert('plan-form-error', 'Group name must be at most 64 characters.');
@@ -2742,6 +2809,7 @@
       max_speed_mbps: speedMbps,
       protocols: protos,
       allowed_inbounds: plInb.ids,
+      egress_mode: normalizeEgressMode(egressRaw),
       group_name: groupName,
       note: note
     };
@@ -3072,6 +3140,11 @@
       showToast('Quota auto-reset cycle must be None, Weekly, or Monthly.', true);
       return;
     }
+    var egressRaw = byId('cu-egress-mode').value;
+    if (!isValidEgressMode(egressRaw)) {
+      showToast('Invalid egress mode.', true);
+      return;
+    }
     var cuInb = readInboundSelection('cu');
     if (cuInb.restricted && !cuInb.ids.length) {
       showToast('Select at least one inbound or switch to All Active Inbounds.', true);
@@ -3083,6 +3156,7 @@
       password: hasSSH ? rawPass : '',
       protocols: protos,
       allowed_inbounds: cuInb.ids,
+      egress_mode: normalizeEgressMode(egressRaw),
       group_name: byId('cu-group').value.trim(),
       max_devices: maxDevices,
       max_speed_mbps: speedMbps,
@@ -3303,9 +3377,15 @@
 
     var headPills = byId('uinfo-head-pills');
     clearNode(headPills);
+    var uEgressInfo = normalizeEgressMode(u.egress_mode);
     if (headPills) {
       headPills.appendChild(buildOnlinePill(u));
       headPills.appendChild(el('span', 'pill ' + (u.locked ? 'pill-danger' : 'pill-accent'), u.locked ? 'Locked' : 'Enabled'));
+      if (uEgressInfo !== 'inherit') {
+        var headEgPill = el('span', egressModePillClass(uEgressInfo), formatEgressModeBadge(uEgressInfo));
+        headEgPill.setAttribute('title', 'Egress mode: ' + formatEgressModeLabel(uEgressInfo));
+        headPills.appendChild(headEgPill);
+      }
     }
 
     var body = byId('uinfo-body');
@@ -3379,6 +3459,13 @@
 
     var maxDevText = Number(u.max_devices || 0) > 0 ? String(u.max_devices) : 'Unlimited';
     trafficGrid.appendChild(makeInfoItem('Max Concurrent Devices', el('div', 'uinfo-val mono-num', maxDevText)));
+
+    if (uEgressInfo !== 'inherit') {
+      var egressInfoVal = el('div', 'uinfo-val');
+      egressInfoVal.appendChild(el('span', egressModePillClass(uEgressInfo), formatEgressModeBadge(uEgressInfo)));
+      egressInfoVal.appendChild(el('span', 'field-hint', formatEgressModeLabel(uEgressInfo)));
+      trafficGrid.appendChild(makeInfoItem('Egress Mode', egressInfoVal, true));
+    }
 
     var inbVal = el('div', 'uinfo-val');
     var uInbs = Array.isArray(u.allowed_inbounds) ? u.allowed_inbounds : [];
@@ -3569,6 +3656,7 @@
     byId('eu-speed-mbps').value = speedStr;
     syncEditSpeedChips(speedStr);
     byId('eu-reset-cycle').value = normalizeQuotaResetCycle(u.quota_reset_cycle);
+    byId('eu-egress-mode').value = normalizeEgressMode(u.egress_mode);
     updateEditNextResetHint();
     byId('eu-note').value = u.note || '';
     var curAllowed = Array.isArray(u.allowed_inbounds) ? u.allowed_inbounds : [];
@@ -3605,6 +3693,11 @@
       showToast('Quota auto-reset cycle must be None, Weekly, or Monthly.', true);
       return;
     }
+    var egressRaw = byId('eu-egress-mode').value;
+    if (!isValidEgressMode(egressRaw)) {
+      showToast('Invalid egress mode.', true);
+      return;
+    }
     var firstUse = Boolean(byId('eu-first-use').checked);
     var clearExp = Boolean(byId('eu-clear-expiry').checked);
     var rawDays = byId('eu-expiry-days').value.trim();
@@ -3625,6 +3718,7 @@
     var patch = {
       protocols: protos,
       allowed_inbounds: euInb.ids,
+      egress_mode: normalizeEgressMode(egressRaw),
       group_name: byId('eu-group').value.trim(),
       quota_bytes: Math.round(quotaGB * GiB),
       quota_reset_cycle: normalizeQuotaResetCycle(resetCycleRaw),
@@ -7219,7 +7313,208 @@
     }
   }
 
-  /* 5D. CLOUDFLARE WARP SUB-TAB (v2.12.0) */
+  /* 5D. CLOUDFLARE WARP SUB-TAB (v2.12.0 / v2.13.0) */
+  function isIPv4Literal(s) {
+    var parts = s.split('.');
+    if (parts.length !== 4) return false;
+    for (var i = 0; i < 4; i++) {
+      var p = parts[i];
+      if (!p || p.length > 3) return false;
+      for (var j = 0; j < p.length; j++) {
+        var ch = p.charCodeAt(j);
+        if (ch < 48 || ch > 57) return false;
+      }
+      var n = parseInt(p, 10);
+      if (isNaN(n) || n < 0 || n > 255) return false;
+    }
+    return true;
+  }
+
+  function normalizeWARPDomainRule(raw) {
+    var s = String(raw || '').trim();
+    if (!s) {
+      return { value: '', error: 'Empty domain entry' };
+    }
+    if (s.indexOf('://') !== -1) {
+      return { value: '', error: 'Enter bare domains only (no URL scheme, path, or port): ' + s };
+    }
+    for (var i = 0; i < s.length; i++) {
+      var code = s.charCodeAt(i);
+      if (code >= 0x80 || code < 0x20 || code === 0x7f) {
+        return { value: '', error: 'Non-ASCII or control characters are not allowed: ' + s };
+      }
+      var ch = s.charAt(i);
+      if (ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n') {
+        return { value: '', error: 'Internal spaces are not allowed (separate entries by comma or newline): ' + s };
+      }
+      if (ch === '*') {
+        return { value: '', error: 'Wildcards are not allowed (enter bare domain apex/subdomain): ' + s };
+      }
+      if (ch === '/' || ch === '?' || ch === '#' || ch === '\\') {
+        return { value: '', error: 'Paths, queries, and fragments are not allowed: ' + s };
+      }
+      if (ch === '[' || ch === ']' || ch === ':') {
+        return { value: '', error: 'Ports and IPv6 literals are not allowed: ' + s };
+      }
+    }
+    if (isIPv4Literal(s)) {
+      return { value: '', error: 'IP literals are not allowed: ' + s };
+    }
+    if (s.charAt(s.length - 1) === '.') {
+      s = s.slice(0, -1);
+    }
+    if (!s || s.charAt(0) === '.' || s.charAt(s.length - 1) === '.') {
+      return { value: '', error: 'Invalid leading or trailing dot: ' + raw.trim() };
+    }
+    if (s.length > 253) {
+      return { value: '', error: 'Exceeds 253 characters: ' + raw.trim() };
+    }
+    if (isIPv4Literal(s)) {
+      return { value: '', error: 'IP literals are not allowed: ' + raw.trim() };
+    }
+
+    var lower = s.toLowerCase();
+    var labels = lower.split('.');
+    if (labels.length < 2) {
+      return { value: '', error: 'Must include at least two DNS labels (e.g. example.com): ' + raw.trim() };
+    }
+    for (var l = 0; l < labels.length; l++) {
+      var lbl = labels[l];
+      if (!lbl || lbl.length > 63) {
+        return { value: '', error: 'Invalid empty or overlong label (no ".."): ' + raw.trim() };
+      }
+      if (lbl.charAt(0) === '-' || lbl.charAt(lbl.length - 1) === '-') {
+        return { value: '', error: 'Labels cannot start or end with "-": ' + raw.trim() };
+      }
+      for (var k = 0; k < lbl.length; k++) {
+        var c = lbl.charCodeAt(k);
+        var okLower = c >= 97 && c <= 122;
+        var okDigit = c >= 48 && c <= 57;
+        if (!okLower && !okDigit && c !== 45) {
+          return { value: '', error: 'Invalid character in domain: ' + raw.trim() };
+        }
+      }
+    }
+    var tld = labels[labels.length - 1];
+    var allDigits = true;
+    for (var t = 0; t < tld.length; t++) {
+      var tc = tld.charCodeAt(t);
+      if (tc < 48 || tc > 57) {
+        allDigits = false;
+        break;
+      }
+    }
+    if (allDigits) {
+      return { value: '', error: 'Top-level domain cannot be all digits: ' + raw.trim() };
+    }
+    if (tld === 'localhost' || tld === 'local' || tld === 'internal') {
+      return { value: '', error: 'Reserved local/internal domain is not allowed: ' + raw.trim() };
+    }
+    return { value: lower, error: '' };
+  }
+
+  function parseAndValidateWARPDomains(rawText) {
+    var text = String(rawText || '');
+    var rawParts = text.split(/[\r\n,]+/);
+    var out = [];
+    var seen = {};
+    var firstErr = '';
+    var uniqueCount = 0;
+
+    for (var i = 0; i < rawParts.length; i++) {
+      var tok = rawParts[i].trim();
+      if (!tok) continue;
+      var res = normalizeWARPDomainRule(tok);
+      if (res.error) {
+        if (!firstErr) firstErr = res.error;
+        continue;
+      }
+      if (seen[res.value]) continue;
+      seen[res.value] = true;
+      uniqueCount++;
+      if (out.length < WARP_MAX_DOMAINS) {
+        out.push(res.value);
+      } else if (!firstErr) {
+        firstErr = 'Exceeds maximum of ' + WARP_MAX_DOMAINS + ' unique domains (remove ' + (uniqueCount - WARP_MAX_DOMAINS) + ' entry)';
+      }
+    }
+    if (uniqueCount > WARP_MAX_DOMAINS && !firstErr) {
+      firstErr = 'Exceeds maximum of ' + WARP_MAX_DOMAINS + ' unique domains';
+    }
+    return {
+      domains: out,
+      count: uniqueCount,
+      valid: !firstErr && uniqueCount <= WARP_MAX_DOMAINS,
+      error: firstErr
+    };
+  }
+
+  function syncWARPDomainEditorsUI() {
+    var customArea = byId('warp-custom-domains');
+    var excludeArea = byId('warp-exclude-domains');
+    var customRes = parseAndValidateWARPDomains(customArea ? customArea.value : '');
+    var excludeRes = parseAndValidateWARPDomains(excludeArea ? excludeArea.value : '');
+
+    function applyEditorState(areaEl, countId, errId, res) {
+      var countEl = byId(countId);
+      if (countEl) {
+        countEl.textContent = res.count + ' / ' + WARP_MAX_DOMAINS;
+        countEl.classList.toggle('is-near-max', res.valid && res.count >= 130);
+        countEl.classList.toggle('is-err', !res.valid || res.count > WARP_MAX_DOMAINS);
+      }
+      if (areaEl) {
+        areaEl.classList.toggle('is-invalid', !res.valid);
+        areaEl.setAttribute('aria-invalid', res.valid ? 'false' : 'true');
+      }
+      var errEl = byId(errId);
+      if (errEl) {
+        if (res.error) {
+          errEl.textContent = res.error;
+          errEl.classList.remove('is-hidden');
+        } else {
+          errEl.textContent = '';
+          errEl.classList.add('is-hidden');
+        }
+      }
+    }
+
+    applyEditorState(customArea, 'warp-custom-count', 'warp-custom-error', customRes);
+    applyEditorState(excludeArea, 'warp-exclude-count', 'warp-exclude-error', excludeRes);
+
+    var saveBtn = byId('warp-save-config-btn');
+    if (saveBtn && !saveBtn.getAttribute('data-warp-busy')) {
+      saveBtn.disabled = !(customRes.valid && excludeRes.valid);
+    }
+    return { custom: customRes, exclude: excludeRes };
+  }
+
+  function hasWARPFailClosedImpact(st) {
+    var s = st || {};
+    var inbs = Array.isArray(s.warp_inbounds) ? s.warp_inbounds : [];
+    var uCount = Math.max(0, parseInt(s.warp_users_count || 0, 10) || 0);
+    return inbs.length > 0 || uCount > 0;
+  }
+
+  function formatWARPImpactSummary(st) {
+    var s = st || {};
+    var inbs = Array.isArray(s.warp_inbounds) ? s.warp_inbounds : [];
+    var uCount = Math.max(0, parseInt(s.warp_users_count || 0, 10) || 0);
+    var uPrev = Array.isArray(s.warp_users_preview) ? s.warp_users_preview : [];
+    var parts = [];
+    if (inbs.length > 0) {
+      parts.push('WARP inbounds (' + inbs.length + '): ' + inbs.join(', '));
+    }
+    if (uCount > 0) {
+      var uDesc = uCount + ' Force WARP subscriber' + (uCount === 1 ? '' : 's');
+      if (uPrev.length > 0) {
+        var more = uCount - uPrev.length;
+        uDesc += ' (' + uPrev.join(', ') + (more > 0 ? ', +' + more + ' more' : '') + ')';
+      }
+      parts.push(uDesc);
+    }
+    return parts.join('; ');
+  }
+
   function updateWARPSubtabPill(st) {
     var pill = byId('settings-warp-pill');
     if (!pill) return;
@@ -7366,6 +7661,16 @@
     var epEl = byId('warp-endpoint-input');
     if (epEl) epEl.value = s.endpoint || '';
 
+    var customArea = byId('warp-custom-domains');
+    if (customArea) {
+      customArea.value = Array.isArray(s.custom_domains) ? s.custom_domains.join('\n') : '';
+    }
+    var excludeArea = byId('warp-exclude-domains');
+    if (excludeArea) {
+      excludeArea.value = Array.isArray(s.exclude_domains) ? s.exclude_domains.join('\n') : '';
+    }
+    syncWARPDomainEditorsUI();
+
     var acctText = '—';
     if (s.configured) {
       if (s.source === 'manual') acctText = 'Manual WireGuard';
@@ -7387,6 +7692,23 @@
     setText('warp-meta-pubkey', s.public_key || '—');
     var wInb = Array.isArray(s.warp_inbounds) ? s.warp_inbounds : [];
     setText('warp-meta-inbounds', wInb.length ? wInb.join(', ') : 'None');
+
+    var wUsersCount = Math.max(0, parseInt(s.warp_users_count || 0, 10) || 0);
+    var wUsersPrev = Array.isArray(s.warp_users_preview) ? s.warp_users_preview : [];
+    var wUsersText = '0 (None)';
+    if (wUsersCount > 0) {
+      wUsersText = String(wUsersCount);
+      if (wUsersPrev.length > 0) {
+        var extraUsers = wUsersCount - wUsersPrev.length;
+        wUsersText += ' (' + wUsersPrev.join(', ') + (extraUsers > 0 ? ', +' + extraUsers + ' more' : '') + ')';
+      }
+    }
+    var wUsersEl = byId('warp-meta-users');
+    if (wUsersEl) {
+      wUsersEl.textContent = wUsersText;
+      wUsersEl.setAttribute('title', wUsersText);
+      wUsersEl.classList.toggle('is-warn', wUsersCount > 0 && !s.enabled);
+    }
 
     var rotBtn = byId('warp-rotate-btn');
     if (rotBtn) rotBtn.disabled = !s.configured;
@@ -7414,27 +7736,19 @@
     if (!btn) return;
     if (busy) {
       btn.setAttribute('data-orig-label', btn.textContent);
+      btn.setAttribute('data-warp-busy', '1');
       btn.textContent = busyLabel;
       btn.disabled = true;
     } else {
       var orig = btn.getAttribute('data-orig-label');
       if (orig) btn.textContent = orig;
+      btn.removeAttribute('data-warp-busy');
       btn.disabled = false;
     }
   }
 
-  function submitWARPConfig(ev) {
-    ev.preventDefault();
+  function sendWARPConfigPatch(payload) {
     var btn = byId('warp-save-config-btn');
-    var payload = {
-      routing_mode: (byId('warp-routing-select') || {}).value || 'inbounds'
-    };
-    var epVal = ((byId('warp-endpoint-input') || {}).value || '').trim();
-    if (epVal) payload.endpoint = epVal;
-    var st = state.warp || {};
-    if (st.configured) {
-      payload.enabled = Boolean((byId('warp-enabled-toggle') || {}).checked);
-    }
     setWARPActionBusy(btn, true, 'Saving…');
     apiFetch('/api/v1/warp/config', { method: 'PATCH', body: payload })
       .then(function (data) {
@@ -7446,7 +7760,51 @@
       })
       .finally(function () {
         setWARPActionBusy(btn, false);
+        syncWARPDomainEditorsUI();
       });
+  }
+
+  function submitWARPConfig(ev) {
+    ev.preventDefault();
+    var validation = syncWARPDomainEditorsUI();
+    if (!validation.custom.valid) {
+      showToast('Custom domains error: ' + validation.custom.error, true);
+      var customEl = byId('warp-custom-domains');
+      if (customEl) customEl.focus();
+      return;
+    }
+    if (!validation.exclude.valid) {
+      showToast('Exclude domains error: ' + validation.exclude.error, true);
+      var excludeEl = byId('warp-exclude-domains');
+      if (excludeEl) excludeEl.focus();
+      return;
+    }
+
+    var payload = {
+      routing_mode: (byId('warp-routing-select') || {}).value || 'inbounds',
+      custom_domains: validation.custom.domains,
+      exclude_domains: validation.exclude.domains
+    };
+    var epVal = ((byId('warp-endpoint-input') || {}).value || '').trim();
+    if (epVal) payload.endpoint = epVal;
+    var st = state.warp || {};
+    if (st.configured) {
+      payload.enabled = Boolean((byId('warp-enabled-toggle') || {}).checked);
+    }
+
+    if (Boolean(st.enabled) && payload.enabled === false && hasWARPFailClosedImpact(st)) {
+      askConfirm(
+        'Disable Cloudflare WARP Egress',
+        'Disabling WARP will immediately fail-closed traffic for ' + formatWARPImpactSummary(st) + '. Their connections will be blocked (zero VPS IP leak) until WARP is re-enabled or their egress mode is updated. Continue?',
+        function () {
+          closeModals(true);
+          sendWARPConfigPatch(payload);
+        }
+      );
+      return;
+    }
+
+    sendWARPConfigPatch(payload);
   }
 
   function triggerWARPRegister() {
@@ -7507,17 +7865,26 @@
   }
 
   function triggerWARPDelete() {
+    var st = state.warp || {};
+    var confirmMsg = 'Tear down the active userspace WireGuard tunnel (0 MiB) and remove stored WARP credentials?';
+    if (hasWARPFailClosedImpact(st)) {
+      confirmMsg += ' Fail-closed warning: ' + formatWARPImpactSummary(st) + ' will lose connectivity (zero VPS IP leak) until WARP is reconfigured.';
+    }
     askConfirm(
       'Delete Cloudflare WARP Account',
-      'Tear down the active userspace WireGuard tunnel (0 MiB) and remove stored WARP credentials? Any inbound configured with egress=warp will fail closed until reconfigured.',
+      confirmMsg,
       function () {
         closeModals(true);
         var btn = byId('warp-delete-btn');
         setWARPActionBusy(btn, true, 'Deleting…');
         apiFetch('/api/v1/warp/account', { method: 'DELETE' })
           .then(function (data) {
-            var aff = (data && Array.isArray(data.warp_inbounds_affected)) ? data.warp_inbounds_affected : [];
-            var warn = aff.length ? ('WARP inbounds now fail-closed: ' + aff.join(', ')) : '';
+            var affInbs = (data && Array.isArray(data.warp_inbounds_affected)) ? data.warp_inbounds_affected : [];
+            var affUsers = Math.max(0, parseInt((data && data.warp_users_affected) || 0, 10) || 0);
+            var warnParts = [];
+            if (affInbs.length) warnParts.push('WARP inbounds: ' + affInbs.join(', '));
+            if (affUsers > 0) warnParts.push(affUsers + ' Force WARP subscriber' + (affUsers === 1 ? '' : 's'));
+            var warn = warnParts.length ? ('Now fail-closed — ' + warnParts.join(' · ')) : '';
             renderWARPUI((data && data.status) ? data.status : {}, warn);
             showToast('Cloudflare WARP account deleted', false);
           })
@@ -7602,6 +7969,11 @@
     if (licForm) licForm.addEventListener('submit', submitWARPLicense);
     var manForm = byId('warp-manual-form');
     if (manForm) manForm.addEventListener('submit', submitWARPManual);
+
+    var customArea = byId('warp-custom-domains');
+    if (customArea) customArea.addEventListener('input', syncWARPDomainEditorsUI);
+    var excludeArea = byId('warp-exclude-domains');
+    if (excludeArea) excludeArea.addEventListener('input', syncWARPDomainEditorsUI);
 
     var manToggle = byId('warp-manual-toggle-btn');
     var manBody = byId('warp-manual-body');

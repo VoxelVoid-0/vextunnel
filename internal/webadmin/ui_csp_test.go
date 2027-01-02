@@ -304,6 +304,17 @@ func TestAuthenticatedSPAAndConstantBasePathRedirect(t *testing.T) {
 		`id="warp-config-form"`,
 		`id="warp-manual-form"`,
 		`.pill-warp`,
+		// v2.13.0 Per-user/plan egress_mode, custom/exclude domain editors & fail-closed users tile
+		`id="cu-egress-mode"`,
+		`id="eu-egress-mode"`,
+		`id="plan-egress-mode"`,
+		`id="warp-custom-domains"`,
+		`id="warp-exclude-domains"`,
+		`id="warp-custom-count"`,
+		`id="warp-exclude-count"`,
+		`id="warp-meta-users"`,
+		`value="custom"`,
+		`.pill-direct`,
 	} {
 		if !strings.Contains(appHTML, requiredID) {
 			t.Fatalf("authenticated SPA missing %s", requiredID)

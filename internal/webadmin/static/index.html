@@ -1308,25 +1308,50 @@
           <div class="alert alert-err is-hidden" id="warp-error-banner" role="alert"></div>
           <div class="alert alert-warn is-hidden" id="warp-warning-banner" role="status"></div>
 
-          <form id="warp-config-form" class="warp-config-bar" novalidate>
-            <label class="warp-enable-toggle" for="warp-enabled-toggle">
-              <input type="checkbox" class="notify-toggle-input" id="warp-enabled-toggle">
-              <span>Enable WARP Egress</span>
-            </label>
-            <div class="form-row warp-field-inline">
-              <label class="form-label" for="warp-routing-select">Routing Preset</label>
-              <select class="input" id="warp-routing-select">
-                <option value="inbounds">Per-Inbound Only</option>
-                <option value="all">All Traffic</option>
-                <option value="ai_streaming">AI &amp; Streaming Domains</option>
-              </select>
+          <form id="warp-config-form" class="warp-config-panel" novalidate>
+            <div class="warp-config-bar">
+              <label class="warp-enable-toggle" for="warp-enabled-toggle">
+                <input type="checkbox" class="notify-toggle-input" id="warp-enabled-toggle">
+                <span>Enable WARP Egress</span>
+              </label>
+              <div class="form-row warp-field-inline">
+                <label class="form-label" for="warp-routing-select">Routing Preset</label>
+                <select class="input" id="warp-routing-select">
+                  <option value="inbounds">Per-Inbound Only</option>
+                  <option value="all">All Traffic</option>
+                  <option value="ai_streaming">AI &amp; Streaming Domains</option>
+                  <option value="custom">Custom Domains Only</option>
+                </select>
+              </div>
+              <div class="form-row warp-field-inline">
+                <label class="form-label" for="warp-endpoint-input">Endpoint</label>
+                <input class="input mono-num" id="warp-endpoint-input" type="text" placeholder="engage.cloudflareclient.com:2408" autocomplete="off">
+              </div>
+              <div class="warp-config-save">
+                <button type="submit" class="btn btn-primary btn-sm" id="warp-save-config-btn">Save Config</button>
+              </div>
             </div>
-            <div class="form-row warp-field-inline">
-              <label class="form-label" for="warp-endpoint-input">Endpoint</label>
-              <input class="input mono-num" id="warp-endpoint-input" type="text" placeholder="engage.cloudflareclient.com:2408" autocomplete="off">
-            </div>
-            <div class="warp-config-save">
-              <button type="submit" class="btn btn-primary btn-sm" id="warp-save-config-btn">Save Config</button>
+
+            <div class="warp-domains-grid">
+              <div class="form-row warp-domain-col">
+                <div class="form-label-row">
+                  <label class="form-label" for="warp-custom-domains">Custom Domains (Route via WARP)</label>
+                  <span class="char-counter mono-num" id="warp-custom-count">0 / 150</span>
+                </div>
+                <textarea class="input textarea mono-input warp-domains-textarea" id="warp-custom-domains" rows="4" spellcheck="false" autocomplete="off" placeholder="example.com&#10;my-service.org"></textarea>
+                <div class="field-hint">Bare domains only (one per line or comma-separated; no URL scheme, path, wildcard, or port). Used by AI &amp; Streaming and Custom modes.</div>
+                <div class="field-hint warp-domain-err is-hidden" id="warp-custom-error" role="alert"></div>
+              </div>
+
+              <div class="form-row warp-domain-col">
+                <div class="form-label-row">
+                  <label class="form-label" for="warp-exclude-domains">Exclude Domains (Always Direct)</label>
+                  <span class="char-counter mono-num" id="warp-exclude-count">0 / 150</span>
+                </div>
+                <textarea class="input textarea mono-input warp-domains-textarea" id="warp-exclude-domains" rows="4" spellcheck="false" autocomplete="off" placeholder="drive.google.com&#10;mail.google.com"></textarea>
+                <div class="field-hint">Evaluated first across AI &amp; Streaming, Custom, and All Traffic modes. Never overrides WARP inbounds or Force WARP users.</div>
+                <div class="field-hint warp-domain-err is-hidden" id="warp-exclude-error" role="alert"></div>
+              </div>
             </div>
           </form>
 
@@ -1409,6 +1434,10 @@
             <div class="warp-meta-item warp-meta-wide">
               <span class="warp-meta-lbl">WARP Inbounds</span>
               <span class="warp-meta-val mono-num" id="warp-meta-inbounds">None</span>
+            </div>
+            <div class="warp-meta-item warp-meta-wide">
+              <span class="warp-meta-lbl">WARP Users (Fail-Closed)</span>
+              <span class="warp-meta-val mono-num" id="warp-meta-users">0</span>
             </div>
           </div>
 
@@ -1608,6 +1637,17 @@
       </div>
 
       <div class="form-row">
+        <label class="form-label" for="cu-egress-mode">Egress Mode</label>
+        <select class="input" id="cu-egress-mode">
+          <option value="inherit">Inherit global</option>
+          <option value="direct">Force Direct</option>
+          <option value="warp">Force WARP</option>
+          <option value="ai_streaming">AI &amp; Streaming</option>
+        </select>
+        <div class="field-hint">Per-subscriber routing override on Direct inbounds. Force WARP fails closed if WARP is disabled.</div>
+      </div>
+
+      <div class="form-row">
         <label class="form-label" for="cu-note">Note (optional)</label>
         <input class="input" id="cu-note" type="text" maxlength="200" placeholder="Order reference or contact handle">
       </div>
@@ -1713,6 +1753,17 @@
           </select>
           <div class="field-hint mono-num is-hidden" id="eu-next-reset-hint"></div>
         </div>
+      </div>
+
+      <div class="form-row">
+        <label class="form-label" for="eu-egress-mode">Egress Mode</label>
+        <select class="input" id="eu-egress-mode">
+          <option value="inherit">Inherit global</option>
+          <option value="direct">Force Direct</option>
+          <option value="warp">Force WARP</option>
+          <option value="ai_streaming">AI &amp; Streaming</option>
+        </select>
+        <div class="field-hint">Applies live to new streams without disconnecting active sessions.</div>
       </div>
 
       <div class="form-row">
@@ -2017,6 +2068,16 @@
                 <option value="monthly">Monthly (30 days)</option>
               </select>
             </div>
+          </div>
+
+          <div class="form-row">
+            <label class="form-label" for="plan-egress-mode">Egress Mode</label>
+            <select class="input" id="plan-egress-mode">
+              <option value="inherit">Inherit global</option>
+              <option value="direct">Force Direct</option>
+              <option value="warp">Force WARP</option>
+              <option value="ai_streaming">AI &amp; Streaming</option>
+            </select>
           </div>
 
           <div class="form-row">

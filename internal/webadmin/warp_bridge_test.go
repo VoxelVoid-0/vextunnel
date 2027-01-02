@@ -114,7 +114,55 @@ func TestWebAdminWARPBridgeCSRFAndSecretMasking(t *testing.T) {
 		t.Fatalf("unexpected manual status via bridge: %+v", stMan)
 	}
 
-	// 5. GET /api/v1/warp/status returns masked state and warp_inbounds.
+	// 5. Seed two active Force WARP users via bridge so warp_users_count/preview are populated.
+	for _, uname := range []string{"warp_alpha", "warp_beta"} {
+		uRec := doJSONReq(t, webSrv.Handler(), http.MethodPost, base+"/api/v1/users",
+			`{"username":"`+uname+`","protocols":["vless_tcp"],"max_devices":1,"quota_bytes":1073741824,"egress_mode":"warp"}`,
+			sessCookie, loginOut.CSRFToken)
+		if uRec.Code != http.StatusCreated {
+			t.Fatalf("POST /api/v1/users (%s) = %d %s", uname, uRec.Code, uRec.Body.String())
+		}
+	}
+
+	// 6. PATCH /api/v1/warp/config with routing_mode="custom" and custom/exclude domains (normalized & deduped).
+	customPatchRec := doJSONReq(t, webSrv.Handler(), http.MethodPatch, base+"/api/v1/warp/config",
+		`{"routing_mode":"custom","custom_domains":["Example.COM.","my-service.org","example.com"],"exclude_domains":["Drive.Google.com."]}`,
+		sessCookie, loginOut.CSRFToken)
+	if customPatchRec.Code != http.StatusOK {
+		t.Fatalf("PATCH /api/v1/warp/config (custom domains) = %d %s", customPatchRec.Code, customPatchRec.Body.String())
+	}
+	var stCustom warp.Status
+	if err := json.Unmarshal(customPatchRec.Body.Bytes(), &stCustom); err != nil {
+		t.Fatalf("decode custom patch status: %v", err)
+	}
+	if stCustom.RoutingMode != warp.RoutingModeCustom {
+		t.Fatalf("routing_mode = %q, want %q", stCustom.RoutingMode, warp.RoutingModeCustom)
+	}
+	if len(stCustom.CustomDomains) != 2 || stCustom.CustomDomains[0] != "example.com" || stCustom.CustomDomains[1] != "my-service.org" {
+		t.Fatalf("unexpected custom_domains: %+v", stCustom.CustomDomains)
+	}
+	if len(stCustom.ExcludeDomains) != 1 || stCustom.ExcludeDomains[0] != "drive.google.com" {
+		t.Fatalf("unexpected exclude_domains: %+v", stCustom.ExcludeDomains)
+	}
+
+	// 6b. PATCH /api/v1/warp/config rejects invalid domains with 400 naming the offending entry.
+	badDomainRec := doJSONReq(t, webSrv.Handler(), http.MethodPatch, base+"/api/v1/warp/config",
+		`{"custom_domains":["ok.example.com","*.bad-wildcard.com"]}`,
+		sessCookie, loginOut.CSRFToken)
+	if badDomainRec.Code != http.StatusBadRequest {
+		t.Fatalf("PATCH invalid custom_domains = %d, want 400 (body=%s)", badDomainRec.Code, badDomainRec.Body.String())
+	}
+	if !strings.Contains(badDomainRec.Body.String(), "*.bad-wildcard.com") {
+		t.Fatalf("400 error body should name offending domain, got: %s", badDomainRec.Body.String())
+	}
+	badExcludeRec := doJSONReq(t, webSrv.Handler(), http.MethodPatch, base+"/api/v1/warp/config",
+		`{"exclude_domains":["1.1.1.1"]}`,
+		sessCookie, loginOut.CSRFToken)
+	if badExcludeRec.Code != http.StatusBadRequest || !strings.Contains(badExcludeRec.Body.String(), "1.1.1.1") {
+		t.Fatalf("PATCH invalid exclude_domains = %d body=%s, want 400 naming 1.1.1.1", badExcludeRec.Code, badExcludeRec.Body.String())
+	}
+
+	// 7. GET /api/v1/warp/status returns masked state, custom/exclude domains, warp_inbounds, and warp_users_count/preview.
 	stReq := httptest.NewRequest(http.MethodGet, base+"/api/v1/warp/status", nil)
 	stReq.AddCookie(sessCookie)
 	stRec := httptest.NewRecorder()
@@ -126,12 +174,20 @@ func TestWebAdminWARPBridgeCSRFAndSecretMasking(t *testing.T) {
 		t.Fatalf("raw private_key leaked in GET /api/v1/warp/status response")
 	}
 	var stCur warp.Status
-	_ = json.Unmarshal(stRec.Body.Bytes(), &stCur)
+	if err := json.Unmarshal(stRec.Body.Bytes(), &stCur); err != nil {
+		t.Fatalf("decode status: %v", err)
+	}
 	if len(stCur.WARPInbounds) != 1 || stCur.WARPInbounds[0] != "ws-warp" {
 		t.Fatalf("expected warp_inbounds=[ws-warp], got %+v", stCur.WARPInbounds)
 	}
+	if stCur.WARPUsersCount != 2 || len(stCur.WARPUsersPreview) != 2 || stCur.WARPUsersPreview[0] != "warp_alpha" || stCur.WARPUsersPreview[1] != "warp_beta" {
+		t.Fatalf("unexpected warp_users impact in status: count=%d preview=%+v", stCur.WARPUsersCount, stCur.WARPUsersPreview)
+	}
+	if len(stCur.CustomDomains) != 2 || len(stCur.ExcludeDomains) != 1 {
+		t.Fatalf("expected custom_domains & exclude_domains in status, got custom=%+v exclude=%+v", stCur.CustomDomains, stCur.ExcludeDomains)
+	}
 
-	// 6. PATCH /api/v1/warp/config updates routing_mode and disables tunnel.
+	// 8. PATCH /api/v1/warp/config updates routing_mode and disables tunnel.
 	patchRec := doJSONReq(t, webSrv.Handler(), http.MethodPatch, base+"/api/v1/warp/config",
 		`{"enabled":false,"routing_mode":"ai_streaming"}`, sessCookie, loginOut.CSRFToken)
 	if patchRec.Code != http.StatusOK {
@@ -143,21 +199,23 @@ func TestWebAdminWARPBridgeCSRFAndSecretMasking(t *testing.T) {
 		t.Fatalf("unexpected patched status: %+v", stPatched)
 	}
 
-	// 7. POST /api/v1/warp/license rejects manual account with 400.
+	// 9. POST /api/v1/warp/license rejects manual account with 400.
 	licRec := doJSONReq(t, webSrv.Handler(), http.MethodPost, base+"/api/v1/warp/license",
 		`{"license_key":"AAAA-BBBB-CCCC"}`, sessCookie, loginOut.CSRFToken)
 	if licRec.Code != http.StatusBadRequest {
 		t.Fatalf("POST /api/v1/warp/license on manual = %d, want 400", licRec.Code)
 	}
 
-	// 8. DELETE /api/v1/warp/account tears down WARP and reports affected inbound.
+	// 10. DELETE /api/v1/warp/account tears down WARP and reports affected inbound & Force WARP users.
 	delRec := doJSONReq(t, webSrv.Handler(), http.MethodDelete, base+"/api/v1/warp/account", "", sessCookie, loginOut.CSRFToken)
 	if delRec.Code != http.StatusOK {
 		t.Fatalf("DELETE /api/v1/warp/account = %d %s", delRec.Code, delRec.Body.String())
 	}
 	var delOut adminapi.WARPDeleteResponse
 	_ = json.Unmarshal(delRec.Body.Bytes(), &delOut)
-	if !delOut.Deleted || delOut.Status.State != warp.StateNotConfigured || len(delOut.WARPInboundsAffected) != 1 || delOut.WARPInboundsAffected[0] != "ws-warp" {
+	if !delOut.Deleted || delOut.Status.State != warp.StateNotConfigured ||
+		len(delOut.WARPInboundsAffected) != 1 || delOut.WARPInboundsAffected[0] != "ws-warp" ||
+		delOut.WARPUsersAffected != 2 {
 		t.Fatalf("unexpected delete response: %+v", delOut)
 	}
 
@@ -184,6 +242,12 @@ func TestWebAdminWARPBridgeCSRFAndSecretMasking(t *testing.T) {
 		`id="warp-delete-btn"`,
 		`id="warp-test-btn"`,
 		`data-pw-toggle="warp-manual-privkey"`,
+		`id="warp-custom-domains"`,
+		`id="warp-exclude-domains"`,
+		`id="warp-custom-count"`,
+		`id="warp-exclude-count"`,
+		`id="warp-meta-users"`,
+		`value="custom"`,
 	} {
 		if !strings.Contains(spaHTML, marker) {
 			t.Fatalf("authenticated SPA missing WARP marker %s", marker)

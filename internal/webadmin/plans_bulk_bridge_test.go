@@ -273,3 +273,126 @@ func TestPlansAndUsersSpeedCapQuotaResetBridgeAndCSP(t *testing.T) {
 		t.Fatalf("invalid quota_reset_cycle status = %d, want 400", badCycleRec.Code)
 	}
 }
+
+func TestPlansAndUsersEgressModeBridgeAndCSP(t *testing.T) {
+	t.Parallel()
+	const base = "/vt-panel-v213-egress"
+	webSrv, sessCookie, csrfToken := setupPlansBridgeTestServer(t, base)
+
+	// 1. Authenticated SPA renders egress_mode controls under strict CSP.
+	spaReq := httptest.NewRequest(http.MethodGet, base+"/", nil)
+	spaReq.AddCookie(sessCookie)
+	spaRec := httptest.NewRecorder()
+	webSrv.Handler().ServeHTTP(spaRec, spaReq)
+	if spaRec.Code != http.StatusOK {
+		t.Fatalf("GET SPA = %d", spaRec.Code)
+	}
+	spaHTML := spaRec.Body.String()
+	assertStrictCSPAndNoInlineViolations(t, spaRec.Header(), spaHTML)
+	for _, marker := range []string{
+		`id="cu-egress-mode"`,
+		`id="eu-egress-mode"`,
+		`id="plan-egress-mode"`,
+		`value="ai_streaming"`,
+	} {
+		if !strings.Contains(spaHTML, marker) {
+			t.Fatalf("authenticated SPA missing v2.13.0 egress marker %s", marker)
+		}
+	}
+
+	// 2. Plan create, replace (PUT), and patch (PATCH) with all valid egress_mode values.
+	createPlanRec := doJSONReq(t, webSrv.Handler(), http.MethodPost, base+"/api/v1/plans",
+		`{"name":"WARP Gaming","quota_bytes":10737418240,"expiry_days":30,"max_devices":2,"protocols":["vless_tcp"],"egress_mode":"warp"}`,
+		sessCookie, csrfToken)
+	if createPlanRec.Code != http.StatusCreated {
+		t.Fatalf("POST /api/v1/plans (egress_mode=warp) = %d %s", createPlanRec.Code, createPlanRec.Body.String())
+	}
+	var planOut adminapi.PlanResponse
+	if err := json.Unmarshal(createPlanRec.Body.Bytes(), &planOut); err != nil {
+		t.Fatalf("decode plan: %v", err)
+	}
+	if planOut.EgressMode != store.EgressModeWARP {
+		t.Fatalf("plan egress_mode = %q, want %q", planOut.EgressMode, store.EgressModeWARP)
+	}
+
+	putPlanRec := doJSONReq(t, webSrv.Handler(), http.MethodPut, fmt.Sprintf("%s/api/v1/plans/%d", base, planOut.ID),
+		`{"name":"WARP Gaming","quota_bytes":10737418240,"expiry_days":30,"max_devices":2,"protocols":["vless_tcp"],"egress_mode":"ai_streaming"}`,
+		sessCookie, csrfToken)
+	if putPlanRec.Code != http.StatusOK {
+		t.Fatalf("PUT /api/v1/plans/%d = %d %s", planOut.ID, putPlanRec.Code, putPlanRec.Body.String())
+	}
+	var putPlan adminapi.PlanResponse
+	_ = json.Unmarshal(putPlanRec.Body.Bytes(), &putPlan)
+	if putPlan.EgressMode != store.EgressModeAIStreaming {
+		t.Fatalf("PUT plan egress_mode = %q, want %q", putPlan.EgressMode, store.EgressModeAIStreaming)
+	}
+
+	for _, mode := range []string{store.EgressModeDirect, store.EgressModeInherit} {
+		patchRec := doJSONReq(t, webSrv.Handler(), http.MethodPatch, fmt.Sprintf("%s/api/v1/plans/%d", base, planOut.ID),
+			`{"egress_mode":"`+mode+`"}`, sessCookie, csrfToken)
+		if patchRec.Code != http.StatusOK {
+			t.Fatalf("PATCH /api/v1/plans/%d (%s) = %d %s", planOut.ID, mode, patchRec.Code, patchRec.Body.String())
+		}
+		var p adminapi.PlanResponse
+		_ = json.Unmarshal(patchRec.Body.Bytes(), &p)
+		if p.EgressMode != mode {
+			t.Fatalf("PATCH plan egress_mode = %q, want %q", p.EgressMode, mode)
+		}
+	}
+
+	// Invalid plan egress_mode -> 400.
+	badPlanRec := doJSONReq(t, webSrv.Handler(), http.MethodPost, base+"/api/v1/plans",
+		`{"name":"Bad Egress","quota_bytes":1073741824,"expiry_days":7,"max_devices":1,"protocols":["vless_tcp"],"egress_mode":"tor"}`,
+		sessCookie, csrfToken)
+	if badPlanRec.Code != http.StatusBadRequest {
+		t.Fatalf("invalid plan egress_mode = %d, want 400", badPlanRec.Code)
+	}
+
+	// 3. User create & patch across all egress_mode values + 400 invalid rejection.
+	for _, tc := range []struct {
+		name string
+		mode string
+	}{
+		{name: "eg_direct", mode: store.EgressModeDirect},
+		{name: "eg_warp", mode: store.EgressModeWARP},
+		{name: "eg_ai", mode: store.EgressModeAIStreaming},
+		{name: "eg_inherit", mode: store.EgressModeInherit},
+	} {
+		createRec := doJSONReq(t, webSrv.Handler(), http.MethodPost, base+"/api/v1/users",
+			`{"username":"`+tc.name+`","protocols":["vless_tcp"],"max_devices":1,"quota_bytes":1073741824,"egress_mode":"`+tc.mode+`"}`,
+			sessCookie, csrfToken)
+		if createRec.Code != http.StatusCreated {
+			t.Fatalf("POST /api/v1/users (%s/%s) = %d %s", tc.name, tc.mode, createRec.Code, createRec.Body.String())
+		}
+		var uOut adminapi.UserResponse
+		_ = json.Unmarshal(createRec.Body.Bytes(), &uOut)
+		if uOut.EgressMode != tc.mode {
+			t.Fatalf("user %s egress_mode = %q, want %q", tc.name, uOut.EgressMode, tc.mode)
+		}
+	}
+
+	for _, nextMode := range []string{store.EgressModeWARP, store.EgressModeAIStreaming, store.EgressModeDirect, store.EgressModeInherit} {
+		patchUserRec := doJSONReq(t, webSrv.Handler(), http.MethodPatch, base+"/api/v1/users/eg_direct",
+			`{"egress_mode":"`+nextMode+`"}`, sessCookie, csrfToken)
+		if patchUserRec.Code != http.StatusOK {
+			t.Fatalf("PATCH /api/v1/users/eg_direct (%s) = %d %s", nextMode, patchUserRec.Code, patchUserRec.Body.String())
+		}
+		var uPatched adminapi.UserResponse
+		_ = json.Unmarshal(patchUserRec.Body.Bytes(), &uPatched)
+		if uPatched.EgressMode != nextMode {
+			t.Fatalf("patched user egress_mode = %q, want %q", uPatched.EgressMode, nextMode)
+		}
+	}
+
+	badCreateUserRec := doJSONReq(t, webSrv.Handler(), http.MethodPost, base+"/api/v1/users",
+		`{"username":"eg_bad","protocols":["vless_tcp"],"max_devices":1,"quota_bytes":1073741824,"egress_mode":"invalid_mode"}`,
+		sessCookie, csrfToken)
+	if badCreateUserRec.Code != http.StatusBadRequest {
+		t.Fatalf("invalid create user egress_mode = %d, want 400", badCreateUserRec.Code)
+	}
+	badPatchUserRec := doJSONReq(t, webSrv.Handler(), http.MethodPatch, base+"/api/v1/users/eg_direct",
+		`{"egress_mode":"invalid_mode"}`, sessCookie, csrfToken)
+	if badPatchUserRec.Code != http.StatusBadRequest {
+		t.Fatalf("invalid patch user egress_mode = %d, want 400", badPatchUserRec.Code)
+	}
+}
