@@ -82,7 +82,7 @@ func runWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stde
 		return runServeWithContext(ctx, args[1:], stderr)
 	case "cli":
 		return runCLIWithContext(ctx, args[1:], stdin, stdout, stderr)
-	case "warp", "inbounds":
+	case "warp", "inbounds", "users":
 		return runCLIWithContext(ctx, args, stdin, stdout, stderr)
 	case "admin":
 		return runAdminWithContext(ctx, args[1:], stdin, stdout, stderr)
@@ -135,6 +135,7 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "Subcommands:")
 	fmt.Fprintln(w, "  serve     Run the unprivileged VexTunnel VPN daemon")
 	fmt.Fprintln(w, "  cli       Launch the administrative management CLI")
+	fmt.Fprintln(w, "  users     Manage VPN users, quotas, speed caps, and egress modes")
 	fmt.Fprintln(w, "  warp      Manage Cloudflare WARP userspace egress")
 	fmt.Fprintln(w, "  inbounds  Manage named multi-port VPN inbounds")
 	fmt.Fprintln(w, "  admin     Host-local Web Admin security rescue (reset-2fa, 2fa-status)")

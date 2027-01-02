@@ -134,12 +134,17 @@ func (m *Manager) ApplyConfig(ctx context.Context, cfg Config) error {
 		}
 		return nil
 	}
-	m.mu.RLock()
-	isClosed := m.closed
-	m.mu.RUnlock()
-	if isClosed {
+	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
 		return ErrUnavailable
 	}
+	if m.active != nil && sameTunnelParams(m.cfg, cfg) {
+		m.cfg, m.rules, m.lastError = cfg, rules, ""
+		m.mu.Unlock()
+		return nil
+	}
+	m.mu.Unlock()
 	inst, err := m.startTunnel(ctx, cfg)
 	if err != nil {
 		m.swapActive(nil, cfg, rules, err.Error())
@@ -151,6 +156,16 @@ func (m *Manager) ApplyConfig(ctx context.Context, cfg Config) error {
 		return ErrUnavailable
 	}
 	return nil
+}
+
+func sameTunnelParams(a, b Config) bool {
+	return a.Enabled && b.Enabled &&
+		a.PrivateKey == b.PrivateKey &&
+		a.PeerPublicKey == b.PeerPublicKey &&
+		a.IPv4 == b.IPv4 &&
+		a.Endpoint == b.Endpoint &&
+		a.Reserved == b.Reserved &&
+		a.MTU == b.MTU
 }
 
 func (m *Manager) swapActive(next *tunnelInstance, cfg Config, rules *compiledDomainRules, lastErr string) bool {

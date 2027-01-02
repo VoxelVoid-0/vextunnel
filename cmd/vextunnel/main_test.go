@@ -209,6 +209,13 @@ func TestRun(t *testing.T) {
 			wantStderrSub: []string{"vextunnel cli:"},
 			wantEmptyOut:  true,
 		},
+		{
+			name:          "top-level users subcommand forwards to cli",
+			args:          []string{"users", "-config", missingCfg},
+			wantExit:      exitFailed,
+			wantStderrSub: []string{"vextunnel cli:"},
+			wantEmptyOut:  true,
+		},
 	}
 
 	for _, tt := range tests {

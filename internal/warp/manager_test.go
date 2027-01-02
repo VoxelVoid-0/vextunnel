@@ -410,3 +410,56 @@ func TestManagerConcurrentHotSwapAndCloseRace(t *testing.T) {
 		t.Fatalf("goroutine leak after Manager.Close: baseline=%d after=%d", baselineG, after)
 	}
 }
+
+func TestManagerApplyConfigRoutingHotReloadKeepsActiveTunnel(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	priv, _, err := GenerateKeypair()
+	if err != nil {
+		t.Fatalf("GenerateKeypair: %v", err)
+	}
+	mgr := NewManager(nil, nil)
+	defer mgr.Close()
+
+	cfg := Config{
+		Enabled:       true,
+		RoutingMode:   RoutingModeInbounds,
+		Source:        SourceManual,
+		PrivateKey:    priv,
+		Endpoint:      "162.159.192.1:2408",
+		IPv4:          "172.16.0.2",
+		MTU:           1280,
+		CustomDomains: []string{"cloudflare.com"},
+	}
+	if err := mgr.ApplyConfig(ctx, cfg); err != nil {
+		t.Fatalf("initial ApplyConfig: %v", err)
+	}
+	firstInst := mgr.activeInstance()
+	if firstInst == nil {
+		t.Fatal("expected non-nil active tunnel instance")
+	}
+
+	// Updating routing_mode, custom_domains, and exclude_domains must NOT tear down or replace m.active.
+	cfg.RoutingMode = RoutingModeCustom
+	cfg.CustomDomains = []string{"cloudflare.com", "example.org"}
+	cfg.ExcludeDomains = []string{"chatgpt.com"}
+	if err := mgr.ApplyConfig(ctx, cfg); err != nil {
+		t.Fatalf("hot-reload ApplyConfig: %v", err)
+	}
+	if got := mgr.activeInstance(); got != firstInst {
+		t.Fatal("expected identical tunnelInstance pointer on policy-only ApplyConfig update")
+	}
+	if got := mgr.ResolveUserEgress(router.EgressDirect, store.EgressModeInherit, "cloudflare.com"); got != router.EgressWARP {
+		t.Fatalf("ResolveUserEgress custom match = %q, want warp", got)
+	}
+
+	// Changing MTU (transport parameter) MUST replace m.active cleanly.
+	cfg.MTU = 1320
+	if err := mgr.ApplyConfig(ctx, cfg); err != nil {
+		t.Fatalf("MTU change ApplyConfig: %v", err)
+	}
+	if got := mgr.activeInstance(); got == nil || got == firstInst {
+		t.Fatal("expected new tunnelInstance pointer when WireGuard MTU changes")
+	}
+}
