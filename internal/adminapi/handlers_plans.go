@@ -23,6 +23,7 @@ type PlanResponse struct {
 	MaxSpeedMbps       int       `json:"max_speed_mbps"`
 	Protocols          []string  `json:"protocols"`
 	AllowedInbounds    []string  `json:"allowed_inbounds"`
+	EgressMode         string    `json:"egress_mode"`
 	GroupName          string    `json:"group_name,omitempty"`
 	Note               string    `json:"note,omitempty"`
 	CreatedAt          time.Time `json:"created_at"`
@@ -40,6 +41,7 @@ type CreatePlanRequest struct {
 	MaxSpeedMbps       int      `json:"max_speed_mbps,omitempty"`
 	Protocols          []string `json:"protocols"`
 	AllowedInbounds    []string `json:"allowed_inbounds,omitempty"`
+	EgressMode         string   `json:"egress_mode,omitempty"`
 	GroupName          string   `json:"group_name"`
 	Note               string   `json:"note"`
 }
@@ -55,6 +57,7 @@ type PatchPlanRequest struct {
 	MaxSpeedMbps       *int      `json:"max_speed_mbps"`
 	Protocols          *[]string `json:"protocols"`
 	AllowedInbounds    *[]string `json:"allowed_inbounds"`
+	EgressMode         *string   `json:"egress_mode"`
 	GroupName          *string   `json:"group_name"`
 	Note               *string   `json:"note"`
 }
@@ -72,6 +75,10 @@ func toPlanResponse(p *store.UserPlan) PlanResponse {
 	if resetCycle == "" {
 		resetCycle = store.QuotaResetNone
 	}
+	egressMode := p.EgressMode
+	if egressMode == "" {
+		egressMode = store.EgressModeInherit
+	}
 	return PlanResponse{
 		ID:                 p.ID,
 		Name:               p.Name,
@@ -83,6 +90,7 @@ func toPlanResponse(p *store.UserPlan) PlanResponse {
 		MaxSpeedMbps:       p.MaxSpeedMbps,
 		Protocols:          protos,
 		AllowedInbounds:    allowedInbounds,
+		EgressMode:         egressMode,
 		GroupName:          p.GroupName,
 		Note:               p.Note,
 		CreatedAt:          p.CreatedAt,
@@ -119,6 +127,7 @@ func (s *Server) planFromCreateRequest(req CreatePlanRequest) (store.UserPlan, e
 		MaxSpeedMbps:       req.MaxSpeedMbps,
 		Protocols:          normProtos,
 		AllowedInbounds:    normInbounds,
+		EgressMode:         req.EgressMode,
 		GroupName:          req.GroupName,
 		Note:               req.Note,
 	})
@@ -194,7 +203,8 @@ func (s *Server) handlePatchPlan(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Name == nil && req.QuotaBytes == nil && req.QuotaResetCycle == nil && req.ExpiryDays == nil &&
 		req.StartAfterFirstUse == nil && req.MaxDevices == nil && req.MaxSpeedMbps == nil &&
-		req.Protocols == nil && req.AllowedInbounds == nil && req.GroupName == nil && req.Note == nil {
+		req.Protocols == nil && req.AllowedInbounds == nil && req.EgressMode == nil &&
+		req.GroupName == nil && req.Note == nil {
 		writeError(w, http.StatusBadRequest, "no updatable fields provided")
 		return
 	}
@@ -241,6 +251,9 @@ func (s *Server) handlePatchPlan(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		merged.AllowedInbounds = normInbounds
+	}
+	if req.EgressMode != nil {
+		merged.EgressMode = *req.EgressMode
 	}
 	if req.GroupName != nil {
 		merged.GroupName = *req.GroupName

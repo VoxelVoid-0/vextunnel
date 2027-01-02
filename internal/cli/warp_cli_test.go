@@ -332,17 +332,19 @@ func TestMenuOption17WARPInteractiveFlow(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 17 (WARP) -> 6 (Manual import) -> privKey -> 172.16.0.4 -> 1,2,3 -> 162.159.192.1:2408 -> "" -> y (enable)
-	// -> 4 (Routing mode) -> 3 (ai_streaming)
-	// -> 7 (Toggle disable)
-	// -> 8 (Delete) -> y (confirm)
+	// 17 (WARP) -> 7 (Manual import) -> privKey -> 172.16.0.4 -> 1,2,3 -> 162.159.192.1:2408 -> "" -> y (enable)
+	// -> 4 (Routing mode) -> 2 (ai_streaming)
+	// -> 5 (Manage Domains) -> 1 (Replace custom) -> openai.com,claude.ai -> 0 (Back)
+	// -> 8 (Toggle disable) -> y (confirm fail-closed impact on ws-warp)
+	// -> 9 (Delete) -> y (confirm)
 	// -> 0 (Back) -> 0 (Exit)
 	app.In = strings.NewReader(strings.Join([]string{
 		"17",
-		"6", privKey, "172.16.0.4", "1,2,3", warp.DefaultEndpointFallbackIP + ":2408", "", "y",
-		"4", "3",
-		"7",
+		"7", privKey, "172.16.0.4", "1,2,3", warp.DefaultEndpointFallbackIP + ":2408", "", "y",
+		"4", "2",
+		"5", "1", "openai.com,claude.ai", "0",
 		"8", "y",
+		"9", "y",
 		"0",
 		"0",
 	}, "\n") + "\n")
@@ -355,6 +357,8 @@ func TestMenuOption17WARPInteractiveFlow(t *testing.T) {
 		"17) Cloudflare WARP Egress",
 		"Manual WireGuard credentials imported.",
 		"Routing mode set to ai_streaming.",
+		"Custom domains updated.",
+		"ws-warp",
 		"Cloudflare WARP disabled (0 MiB idle).",
 		"WARP account deleted and tunnel torn down (0 MiB).",
 		"Goodbye.",

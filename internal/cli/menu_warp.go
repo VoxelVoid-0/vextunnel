@@ -5,9 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"strings"
-	"text/tabwriter"
 
 	"github.com/VoxelVoid-0/vextunnel/internal/adminapi"
 	"github.com/VoxelVoid-0/vextunnel/internal/warp"
@@ -32,19 +30,20 @@ func (a *App) menuWARP(ctx context.Context, sc *bufio.Scanner) error {
 		fmt.Fprintln(out, "   1. Register Free Cloudflare WARP")
 		fmt.Fprintln(out, "   2. Apply WARP+ License Key")
 		fmt.Fprintln(out, "   3. Rotate WARP Account / IP")
-		fmt.Fprintln(out, "   4. Set Routing Mode (inbounds / all / ai_streaming)")
-		fmt.Fprintln(out, "   5. Live Egress Test (Direct vs WARP)")
-		fmt.Fprintln(out, "   6. Import Manual WireGuard Credentials")
+		fmt.Fprintln(out, "   4. Set Routing Mode (inbounds / ai_streaming / custom / all)")
+		fmt.Fprintln(out, "   5. Manage Custom & Exclude Domains")
+		fmt.Fprintln(out, "   6. Live Egress Test (Direct vs WARP)")
+		fmt.Fprintln(out, "   7. Import Manual WireGuard Credentials")
 		toggleLbl := "Enable WARP Tunnel"
 		if st.Enabled {
 			toggleLbl = "Disable WARP Tunnel (0 MiB idle)"
 		}
-		fmt.Fprintf(out, "   7. %s\n", toggleLbl)
-		fmt.Fprintln(out, "   8. Delete WARP Account")
+		fmt.Fprintf(out, "   8. %s\n", toggleLbl)
+		fmt.Fprintln(out, "   9. Delete WARP Account")
 		fmt.Fprintln(out, "   0. Back")
 		fmt.Fprintln(out)
 
-		choice, err := a.promptRequired(sc, "Select WARP action [0-8]: ")
+		choice, err := a.promptRequired(sc, "Select WARP action [0-9]: ")
 		if err != nil {
 			if errors.Is(err, ErrCancelled) {
 				return nil
@@ -75,6 +74,8 @@ func (a *App) menuWARP(ctx context.Context, sc *bufio.Scanner) error {
 		case "4":
 			actErr = a.menuWARPRoutingMode(ctx, sc, client, st.RoutingMode)
 		case "5":
+			actErr = a.menuWARPDomains(ctx, sc, client, st)
+		case "6":
 			fmt.Fprintln(out, "Running parallel Direct vs WARP egress probe...")
 			var res *warp.DualTraceResult
 			res, actErr = client.WARPTest(ctx)
@@ -82,20 +83,12 @@ func (a *App) menuWARP(ctx context.Context, sc *bufio.Scanner) error {
 				fmt.Fprintln(out)
 				WriteWARPDualTrace(out, res)
 			}
-		case "6":
-			actErr = a.menuWARPManualImport(ctx, sc, client)
 		case "7":
-			next := !st.Enabled
-			_, actErr = client.WARPUpdateConfig(ctx, adminapi.WARPConfigPatchRequest{Enabled: &next})
-			if actErr == nil {
-				if next {
-					fmt.Fprintln(out, "Cloudflare WARP enabled.")
-				} else {
-					fmt.Fprintln(out, "Cloudflare WARP disabled (0 MiB idle).")
-				}
-			}
+			actErr = a.menuWARPManualImport(ctx, sc, client)
 		case "8":
-			actErr = a.menuWARPDelete(ctx, sc, client)
+			actErr = a.menuWARPToggle(ctx, sc, client, st)
+		case "9":
+			actErr = a.menuWARPDelete(ctx, sc, client, st)
 		default:
 			fmt.Fprintf(out, "Invalid WARP action %q.\n", choice)
 		}
@@ -123,9 +116,10 @@ func (a *App) menuWARPRoutingMode(ctx context.Context, sc *bufio.Scanner, client
 	out := a.out()
 	fmt.Fprintf(out, "Current routing mode: %s\n", current)
 	fmt.Fprintln(out, "   1. inbounds     (Per-Inbound Only — default)")
-	fmt.Fprintln(out, "   2. all          (All Traffic via WARP)")
-	fmt.Fprintln(out, "   3. ai_streaming (AI & Streaming Domains via WARP)")
-	raw, err := a.promptRequired(sc, "Select routing mode [1-3]: ")
+	fmt.Fprintln(out, "   2. ai_streaming (AI & Streaming + Custom Domains via WARP)")
+	fmt.Fprintln(out, "   3. custom       (Custom Domains Only via WARP)")
+	fmt.Fprintln(out, "   4. all          (All Traffic via WARP, minus Exclude Domains)")
+	raw, err := a.promptRequired(sc, "Select routing mode [1-4]: ")
 	if err != nil {
 		return nilIfCancelled(err)
 	}
@@ -133,10 +127,12 @@ func (a *App) menuWARPRoutingMode(ctx context.Context, sc *bufio.Scanner, client
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "1", "inbounds":
 		mode = string(warp.RoutingModeInbounds)
-	case "2", "all":
-		mode = string(warp.RoutingModeAll)
-	case "3", "ai_streaming":
+	case "2", "ai_streaming":
 		mode = string(warp.RoutingModeAIStreaming)
+	case "3", "custom":
+		mode = string(warp.RoutingModeCustom)
+	case "4", "all":
+		mode = string(warp.RoutingModeAll)
 	default:
 		return fmt.Errorf("invalid routing mode %q", raw)
 	}
@@ -145,6 +141,119 @@ func (a *App) menuWARPRoutingMode(ctx context.Context, sc *bufio.Scanner, client
 		fmt.Fprintf(out, "Routing mode set to %s.\n", mode)
 	}
 	return err
+}
+
+func (a *App) menuWARPDomains(ctx context.Context, sc *bufio.Scanner, client *adminapi.Client, st *warp.Status) error {
+	out := a.out()
+	curCustom := append([]string(nil), st.CustomDomains...)
+	curExclude := append([]string(nil), st.ExcludeDomains...)
+	for {
+		fmt.Fprintf(out, "\nCustom Domains (%d/%d): %s\n", len(curCustom), warp.MaxDomainRules, formatDomainListSummary(curCustom))
+		fmt.Fprintf(out, "Exclude Domains (%d/%d): %s\n", len(curExclude), warp.MaxDomainRules, formatDomainListSummary(curExclude))
+		fmt.Fprintln(out, "   1. Replace Custom Domains (CSV)")
+		fmt.Fprintln(out, "   2. Append to Custom Domains (CSV)")
+		fmt.Fprintln(out, "   3. Clear Custom Domains")
+		fmt.Fprintln(out, "   4. Replace Exclude Domains (CSV)")
+		fmt.Fprintln(out, "   5. Append to Exclude Domains (CSV)")
+		fmt.Fprintln(out, "   6. Clear Exclude Domains")
+		fmt.Fprintln(out, "   0. Back")
+
+		choice, err := a.promptRequired(sc, "Select domain action [0-6]: ")
+		if err != nil {
+			return nilIfCancelled(err)
+		}
+		var (
+			patch adminapi.WARPConfigPatchRequest
+			label string
+		)
+		switch choice {
+		case "1":
+			raw, err := a.promptRequired(sc, "Custom Domains (CSV, e.g. openai.com,netflix.com): ")
+			if err != nil {
+				return nilIfCancelled(err)
+			}
+			list, err := parseAndValidateDomainCSV("custom_domains", raw)
+			if err != nil {
+				return err
+			}
+			patch.CustomDomains = &list
+			label = "Custom domains updated."
+		case "2":
+			raw, err := a.promptRequired(sc, "Append Custom Domains (CSV): ")
+			if err != nil {
+				return nilIfCancelled(err)
+			}
+			combined := append(append([]string(nil), curCustom...), parseDomainCSV(raw)...)
+			list, err := warp.ValidateAndNormalizeDomainList("custom_domains", combined)
+			if err != nil {
+				return err
+			}
+			patch.CustomDomains = &list
+			label = "Custom domains appended."
+		case "3":
+			empty := []string{}
+			patch.CustomDomains = &empty
+			label = "Custom domains cleared."
+		case "4":
+			raw, err := a.promptRequired(sc, "Exclude Domains (CSV, e.g. drive.google.com): ")
+			if err != nil {
+				return nilIfCancelled(err)
+			}
+			list, err := parseAndValidateDomainCSV("exclude_domains", raw)
+			if err != nil {
+				return err
+			}
+			patch.ExcludeDomains = &list
+			label = "Exclude domains updated."
+		case "5":
+			raw, err := a.promptRequired(sc, "Append Exclude Domains (CSV): ")
+			if err != nil {
+				return nilIfCancelled(err)
+			}
+			combined := append(append([]string(nil), curExclude...), parseDomainCSV(raw)...)
+			list, err := warp.ValidateAndNormalizeDomainList("exclude_domains", combined)
+			if err != nil {
+				return err
+			}
+			patch.ExcludeDomains = &list
+			label = "Exclude domains appended."
+		case "6":
+			empty := []string{}
+			patch.ExcludeDomains = &empty
+			label = "Exclude domains cleared."
+		default:
+			fmt.Fprintf(out, "Invalid domain action %q.\n", choice)
+			continue
+		}
+		updated, err := client.WARPUpdateConfig(ctx, patch)
+		if err != nil {
+			return err
+		}
+		curCustom = append([]string(nil), updated.CustomDomains...)
+		curExclude = append([]string(nil), updated.ExcludeDomains...)
+		fmt.Fprintln(out, label)
+	}
+}
+
+func (a *App) menuWARPToggle(ctx context.Context, sc *bufio.Scanner, client *adminapi.Client, st *warp.Status) error {
+	next := !st.Enabled
+	if !next && (len(st.WARPInbounds) > 0 || st.WARPUsersCount > 0) {
+		writeWARPImpactWarning(a.out(), st.WARPInbounds, st.WARPUsersCount, st.WARPUsersPreview)
+		ok, err := a.promptConfirm(sc, "Disable WARP tunnel anyway? Affected inbounds/users will fail closed [y/N]: ", false)
+		if err != nil || !ok {
+			fmt.Fprintln(a.out(), "Disable cancelled.")
+			return nil
+		}
+	}
+	if _, err := client.WARPUpdateConfig(ctx, adminapi.WARPConfigPatchRequest{Enabled: &next}); err != nil {
+		return err
+	}
+	if next {
+		fmt.Fprintln(a.out(), "Cloudflare WARP enabled.")
+	} else {
+		fmt.Fprintln(a.out(), "Cloudflare WARP disabled (0 MiB idle).")
+	}
+	return nil
 }
 
 func (a *App) menuWARPManualImport(ctx context.Context, sc *bufio.Scanner, client *adminapi.Client) error {
@@ -186,7 +295,10 @@ func (a *App) menuWARPManualImport(ctx context.Context, sc *bufio.Scanner, clien
 	return err
 }
 
-func (a *App) menuWARPDelete(ctx context.Context, sc *bufio.Scanner, client *adminapi.Client) error {
+func (a *App) menuWARPDelete(ctx context.Context, sc *bufio.Scanner, client *adminapi.Client, st *warp.Status) error {
+	if len(st.WARPInbounds) > 0 || st.WARPUsersCount > 0 {
+		writeWARPImpactWarning(a.out(), st.WARPInbounds, st.WARPUsersCount, st.WARPUsersPreview)
+	}
 	ok, err := a.promptConfirm(sc, "Delete WARP credentials and tear down tunnel? [y/N]: ", false)
 	if err != nil || !ok {
 		fmt.Fprintln(a.out(), "Delete cancelled.")
@@ -197,79 +309,8 @@ func (a *App) menuWARPDelete(ctx context.Context, sc *bufio.Scanner, client *adm
 		return err
 	}
 	fmt.Fprintln(a.out(), "WARP account deleted and tunnel torn down (0 MiB).")
-	if len(resp.WARPInboundsAffected) > 0 {
-		fmt.Fprintf(a.out(), "Warning: inbound(s) [%s] still use egress=warp (fail-closed).\n",
-			strings.Join(resp.WARPInboundsAffected, ", "))
+	if len(resp.WARPInboundsAffected) > 0 || resp.WARPUsersAffected > 0 {
+		writeWARPImpactWarning(a.out(), resp.WARPInboundsAffected, resp.WARPUsersAffected, resp.Status.WARPUsersPreview)
 	}
 	return nil
-}
-
-// WriteWARPStatus renders secret-safe Cloudflare WARP status fields cleanly.
-func WriteWARPStatus(w io.Writer, st *warp.Status) {
-	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
-	fmt.Fprintf(tw, "State:\t%s\n", fallbackDash(st.State))
-	fmt.Fprintf(tw, "Enabled:\t%v\n", st.Enabled)
-	fmt.Fprintf(tw, "Routing Mode:\t%s\n", fallbackDash(string(st.RoutingMode)))
-	fmt.Fprintf(tw, "Source:\t%s\n", fallbackDash(st.Source))
-	if st.AccountType != "" || st.WARPPlus {
-		acct := fallbackDash(st.AccountType)
-		if st.WARPPlus {
-			acct += " (WARP+)"
-		}
-		fmt.Fprintf(tw, "Account:\t%s\n", acct)
-	}
-	if st.DeviceIDMasked != "" {
-		fmt.Fprintf(tw, "Device ID:\t%s\n", st.DeviceIDMasked)
-	}
-	if st.LicenseKeySet {
-		fmt.Fprintf(tw, "WARP+ License:\t%s\n", fallbackDash(st.LicenseKeyMasked))
-	}
-	fmt.Fprintf(tw, "Virtual IPv4:\t%s\n", fallbackDash(st.IPv4))
-	fmt.Fprintf(tw, "Endpoint:\t%s\n", fallbackDash(st.Endpoint))
-	if st.ResolvedEndpoint != "" {
-		fmt.Fprintf(tw, "Resolved EP:\t%s\n", st.ResolvedEndpoint)
-	}
-	fmt.Fprintf(tw, "Reserved:\t[%d, %d, %d] (%s)\n", st.Reserved[0], st.Reserved[1], st.Reserved[2], fallbackDash(st.ClientID))
-	fmt.Fprintf(tw, "Public Key:\t%s\n", fallbackDash(st.PublicKey))
-	fmt.Fprintf(tw, "MTU:\t%d\n", st.MTU)
-	inb := "none"
-	if len(st.WARPInbounds) > 0 {
-		inb = strings.Join(st.WARPInbounds, ", ")
-	}
-	fmt.Fprintf(tw, "WARP Inbounds:\t%s\n", inb)
-	if st.LastError != "" {
-		fmt.Fprintf(tw, "Last Error:\t%s\n", st.LastError)
-	}
-	_ = tw.Flush()
-	if st.LastTest != nil {
-		fmt.Fprintln(w)
-		WriteWARPDualTrace(w, st.LastTest)
-	}
-}
-
-// WriteWARPDualTrace renders side-by-side Direct vs WARP trace probe results.
-func WriteWARPDualTrace(w io.Writer, res *warp.DualTraceResult) {
-	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(tw, "PATH\tIP\tCOUNTRY/POP\tWARP\tLATENCY\tERROR")
-	writeTraceRow(tw, "direct", res.Direct)
-	writeTraceRow(tw, "warp", res.WARP)
-	_ = tw.Flush()
-	fmt.Fprintf(w, "IP Changed: %v", res.IPChanged)
-	if res.TestedAt != "" {
-		fmt.Fprintf(w, " (tested %s)", res.TestedAt)
-	}
-	fmt.Fprintln(w)
-}
-
-func writeTraceRow(w io.Writer, label string, tr warp.TraceResult) {
-	loc := "-"
-	if tr.Country != "" || tr.Colo != "" {
-		loc = fallbackDash(tr.Country) + "/" + fallbackDash(tr.Colo)
-	}
-	lat := "-"
-	if tr.LatencyMS > 0 {
-		lat = fmt.Sprintf("%dms", tr.LatencyMS)
-	}
-	fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n",
-		label, fallbackDash(tr.IP), loc, fallbackDash(tr.WARP), lat, fallbackDash(tr.Error))
 }

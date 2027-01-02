@@ -93,7 +93,7 @@ func (b *Bot) startNewUserWizard(ctx context.Context, cl *tgClient, chatID, msgI
 	rows := make([][]InlineKeyboardButton, 0, (end-start)/2+3)
 	var btnRow []InlineKeyboardButton
 	for _, p := range plans[start:end] {
-		extra := formatPlanPolicyMeta(p.MaxSpeedMbps, p.QuotaResetCycle)
+		extra := formatPlanPolicyMeta(p.MaxSpeedMbps, p.QuotaResetCycle, p.EgressMode)
 		if extra != "" {
 			extra = " · " + extra
 		}
@@ -163,6 +163,9 @@ func (b *Bot) handleNewWizardCallback(ctx context.Context, cl *tgClient, cb *Cal
 		fmt.Fprintf(&sb, "• <b>Devices:</b> <code>%d</code> · <b>Protocols:</b> <code>%s</code>\n",
 			plan.MaxDevices, esc(formatProtocols(plan.Protocols), 48))
 		fmt.Fprintf(&sb, "• <b>Inbounds:</b> <code>%s</code>\n", esc(formatInbounds(plan.AllowedInbounds), 64))
+		if eg := formatEgressMode(plan.EgressMode); eg != "" {
+			fmt.Fprintf(&sb, "• <b>Egress Mode:</b> <code>%s</code>\n", esc(eg, 32))
+		}
 		if plan.MaxSpeedMbps > 0 {
 			fmt.Fprintf(&sb, "• <b>Speed Cap:</b> <code>%s</code>\n", esc(formatSpeedCap(plan.MaxSpeedMbps), 32))
 		}
@@ -288,6 +291,7 @@ func (b *Bot) handleWizardTextInput(ctx context.Context, cl *tgClient, chatID in
 		PasswordHash:       hash,
 		Protocols:          normProtos,
 		AllowedInbounds:    plan.AllowedInbounds,
+		EgressMode:         plan.EgressMode,
 		GroupName:          plan.GroupName,
 		MaxDevices:         plan.MaxDevices,
 		MaxSpeedMbps:       plan.MaxSpeedMbps,
@@ -316,8 +320,8 @@ func (b *Bot) handleWizardTextInput(ctx context.Context, cl *tgClient, chatID in
 		b.opts.Accounting.SyncUser(created)
 	}
 	_ = b.opts.Store.RecordAudit(ctx, "admin_user_create", created.Username, auditActorBot,
-		fmt.Sprintf("plan=%s quota=%d max_devices=%d max_speed_mbps=%d reset_cycle=%s protocols=%s",
-			plan.Name, created.QuotaBytes, created.MaxDevices, created.MaxSpeedMbps, created.QuotaResetCycle, created.Protocols))
+		fmt.Sprintf("plan=%s quota=%d max_devices=%d max_speed_mbps=%d reset_cycle=%s egress=%s protocols=%s",
+			plan.Name, created.QuotaBytes, created.MaxDevices, created.MaxSpeedMbps, created.QuotaResetCycle, created.EgressMode, created.Protocols))
 
 	b.sendNewUserConfigCard(ctx, cl, chatID, created, plan.Name, hasSSH, rawPass, now)
 	return true

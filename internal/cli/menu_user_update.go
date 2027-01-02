@@ -82,6 +82,21 @@ func (a *App) menuUpdateUser(ctx context.Context, sc *bufio.Scanner) error {
 	if note != "" {
 		req.Note = &note
 	}
+	curEgress := current.EgressMode
+	if curEgress == "" {
+		curEgress = store.EgressModeInherit
+	}
+	egressStr, err := a.promptOptional(sc, fmt.Sprintf("New Egress Mode [current: %s] (inherit|direct|warp|ai_streaming, blank = keep): ", curEgress))
+	if err != nil {
+		return err
+	}
+	if egressStr != "" {
+		normEgress, err := store.NormalizeEgressMode(egressStr)
+		if err != nil {
+			return err
+		}
+		req.EgressMode = &normEgress
+	}
 	if len(a.Config.Listeners) > 1 {
 		inbounds, changed, err := a.promptUserAllowedInbounds(sc, current.AllowedInbounds, true)
 		if err != nil {
@@ -93,7 +108,8 @@ func (a *App) menuUpdateUser(ctx context.Context, sc *bufio.Scanner) error {
 	}
 
 	if req.QuotaBytes == nil && req.ExpiresAt == nil && !req.ClearExpiry &&
-		req.MaxDevices == nil && req.Password == nil && req.Note == nil && req.AllowedInbounds == nil {
+		req.MaxDevices == nil && req.Password == nil && req.Note == nil &&
+		req.EgressMode == nil && req.AllowedInbounds == nil {
 		fmt.Fprintln(a.out(), "No changes made.")
 		fmt.Fprintln(a.out())
 		return nil

@@ -244,13 +244,29 @@ func formatQuotaResetSummary(u *store.User, now time.Time) string {
 	return fmt.Sprintf("%s (next: %s)", label, nextUTC.Format("2006-01-02 15:04 UTC"))
 }
 
-func formatPlanPolicyMeta(maxSpeedMbps int, resetCycle string) string {
+func formatEgressMode(mode string) string {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case store.EgressModeDirect:
+		return "Force Direct"
+	case store.EgressModeWARP:
+		return "Force WARP"
+	case store.EgressModeAIStreaming:
+		return "AI & Streaming (WARP)"
+	default:
+		return ""
+	}
+}
+
+func formatPlanPolicyMeta(maxSpeedMbps int, resetCycle, egressMode string) string {
 	var parts []string
 	if maxSpeedMbps > 0 {
 		parts = append(parts, fmt.Sprintf("<code>%s</code>", esc(formatSpeedCap(maxSpeedMbps), 24)))
 	}
 	if rc := formatPlanResetCycle(resetCycle); rc != "" {
 		parts = append(parts, fmt.Sprintf("<code>↻ %s</code>", esc(rc, 24)))
+	}
+	if eg := formatEgressMode(egressMode); eg != "" {
+		parts = append(parts, fmt.Sprintf("<code>Egress: %s</code>", esc(eg, 28)))
 	}
 	return strings.Join(parts, " · ")
 }

@@ -252,7 +252,7 @@ func TestCLIInteractiveMenuFlows(t *testing.T) {
 		"2", "bob", "", "5", "15", "2", "phone",
 		"1",
 		"3", "bob",
-		"4", "bob", "", "", "", "", "",
+		"4", "bob", "", "", "", "", "", "",
 		"5", "bob", "lock",
 		"6", "bob", "y",
 		"10",

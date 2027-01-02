@@ -46,6 +46,10 @@ func (s *Server) toUserResponseWithMetrics(u *store.User, m accounting.UserLiveM
 	if resetCycle == "" {
 		resetCycle = store.QuotaResetNone
 	}
+	egressMode := u.EgressMode
+	if egressMode == "" {
+		egressMode = store.EgressModeInherit
+	}
 	protos := store.SplitProtocols(u.Protocols)
 	if len(protos) == 0 {
 		protos = []string{store.ProtoSSH}
@@ -68,6 +72,7 @@ func (s *Server) toUserResponseWithMetrics(u *store.User, m accounting.UserLiveM
 		Protocols:          protos,
 		AllowedInbounds:    allowedInbounds,
 		OrphanedInbounds:   orphanedInbounds,
+		EgressMode:         egressMode,
 		SubToken:           u.SubToken,
 		SubURL:             s.opts.Portal.SubURL(u.SubToken),
 		GroupName:          u.GroupName,
@@ -107,6 +112,7 @@ type UpdateUserRequest struct {
 	Password           *string    `json:"password"`
 	Protocols          *[]string  `json:"protocols"`
 	AllowedInbounds    *[]string  `json:"allowed_inbounds"`
+	EgressMode         *string    `json:"egress_mode"`
 	GroupName          *string    `json:"group_name"`
 	MaxDevices         *int       `json:"max_devices"`
 	MaxSpeedMbps       *int       `json:"max_speed_mbps"`
@@ -129,10 +135,10 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSONBody(w, r, &req) {
 		return
 	}
-	if req.Password == nil && req.Protocols == nil && req.AllowedInbounds == nil && req.GroupName == nil &&
-		req.MaxDevices == nil && req.MaxSpeedMbps == nil && req.QuotaBytes == nil && req.QuotaResetCycle == nil &&
-		req.StartAfterFirstUse == nil && req.ExpiryDays == nil && req.ExpiresAt == nil && !req.ClearExpiry &&
-		req.Locked == nil && req.Note == nil {
+	if req.Password == nil && req.Protocols == nil && req.AllowedInbounds == nil && req.EgressMode == nil &&
+		req.GroupName == nil && req.MaxDevices == nil && req.MaxSpeedMbps == nil && req.QuotaBytes == nil &&
+		req.QuotaResetCycle == nil && req.StartAfterFirstUse == nil && req.ExpiryDays == nil &&
+		req.ExpiresAt == nil && !req.ClearExpiry && req.Locked == nil && req.Note == nil {
 		writeError(w, http.StatusBadRequest, "no updatable fields provided")
 		return
 	}
@@ -162,6 +168,15 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		normResetCycle = norm
+	}
+	var normEgressMode string
+	if req.EgressMode != nil {
+		norm, err := store.NormalizeEgressMode(*req.EgressMode)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, trimStoreInputErr(err))
+			return
+		}
+		normEgressMode = norm
 	}
 	if req.ExpiryDays != nil && *req.ExpiryDays < 0 {
 		writeError(w, http.StatusBadRequest, "expiry_days must be >= 0")
@@ -203,6 +218,10 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 			tag = "all"
 		}
 		changed = append(changed, "inbounds="+tag)
+	}
+	if req.EgressMode != nil {
+		upd.EgressMode = &normEgressMode
+		changed = append(changed, "egress="+normEgressMode)
 	}
 	if req.GroupName != nil {
 		g := strings.TrimSpace(*req.GroupName)
@@ -257,6 +276,7 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.opts.Accounting != nil {
 		s.opts.Accounting.SetUserSpeedLimit(name, updated.MaxSpeedMbps)
+		s.opts.Accounting.SetUserEgressMode(name, updated.EgressMode)
 		s.opts.Accounting.SyncUser(updated)
 		if req.MaxDevices != nil && s.opts.Accounting.UserLiveMetrics(name).ActiveDevices > updated.MaxDevices {
 			s.opts.Accounting.KickUser(name)

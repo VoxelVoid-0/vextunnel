@@ -90,6 +90,7 @@ func (a *App) cmdUsersCreate(ctx context.Context, args []string) error {
 	password := fs.String("password", "", "VPN password (auto-generated if empty for SSH)")
 	protocols := fs.String("protocols", "", "comma-separated protocols (ssh,vless_tcp,vless_ws)")
 	inboundsFlag := fs.String("inbounds", "", "comma-separated allowed inbound IDs (empty/all = unrestricted)")
+	egressFlag := fs.String("egress", store.EgressModeInherit, "egress mode (inherit|direct|warp|ai_streaming)")
 	groupName := fs.String("group", "", "user group name")
 	quotaStr := fs.String("quota-gb", "0", "monthly/total quota in GB (0 = unlimited)")
 	speedMbps := fs.Int("speed", 0, "bandwidth speed cap in Mbps (0 = unlimited)")
@@ -115,6 +116,10 @@ func (a *App) cmdUsersCreate(ctx context.Context, args []string) error {
 		return fmt.Errorf("%w: %v", ErrUsage, err)
 	}
 	normResetCycle, err := store.NormalizeQuotaResetCycle(*resetCycle)
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrUsage, err)
+	}
+	normEgress, err := store.NormalizeEgressMode(*egressFlag)
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrUsage, err)
 	}
@@ -169,6 +174,7 @@ func (a *App) cmdUsersCreate(ctx context.Context, args []string) error {
 		Password:        rawPass,
 		Protocols:       protoList,
 		AllowedInbounds: allowedInbounds,
+		EgressMode:      normEgress,
 		GroupName:       strings.TrimSpace(*groupName),
 		MaxDevices:      *maxDevices,
 		MaxSpeedMbps:    *speedMbps,
@@ -196,6 +202,7 @@ func (a *App) cmdUsersUpdate(ctx context.Context, args []string) error {
 	password := fs.String("password", "", "new VPN password")
 	protocols := fs.String("protocols", "", "comma-separated protocols (ssh,vless_tcp,vless_ws)")
 	inboundsFlag := fs.String("inbounds", "", "comma-separated allowed inbound IDs (empty/all = unrestricted)")
+	egressFlag := fs.String("egress", "", "egress mode (inherit|direct|warp|ai_streaming)")
 	groupName := fs.String("group", "", "user group name")
 	quotaStr := fs.String("quota-gb", "", "new quota in GB (0 = unlimited)")
 	speedMbps := fs.Int("speed", -1, "bandwidth speed cap in Mbps (0 = unlimited)")
@@ -248,6 +255,13 @@ func (a *App) cmdUsersUpdate(ctx context.Context, args []string) error {
 			list = []string{}
 		}
 		req.AllowedInbounds = &list
+	}
+	if setFlags["egress"] {
+		normEgress, err := store.NormalizeEgressMode(*egressFlag)
+		if err != nil {
+			return fmt.Errorf("%w: %v", ErrUsage, err)
+		}
+		req.EgressMode = &normEgress
 	}
 	if setFlags["group"] {
 		g := strings.TrimSpace(*groupName)

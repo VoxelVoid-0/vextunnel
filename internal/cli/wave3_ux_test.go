@@ -174,7 +174,7 @@ func TestWave3CancelUpfrontValidationRelativeExpiryConfirmAndCopyBlock(t *testin
 		"2", "bad user!",
 		"2", "alice", "InitPass123", "10", "10", "2", "vip",
 		"4", "ghost_user",
-		"4", "alice", "", "+30", "", "NewPass456", "",
+		"4", "alice", "", "+30", "", "NewPass456", "", "",
 		"6", "alice", "n",
 		"7", "alice", "n",
 		"0",

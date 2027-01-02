@@ -26,6 +26,7 @@ type UserResponse struct {
 	Protocols          []string   `json:"protocols"`
 	AllowedInbounds    []string   `json:"allowed_inbounds"`
 	OrphanedInbounds   []string   `json:"orphaned_inbounds,omitempty"`
+	EgressMode         string     `json:"egress_mode"`
 	SubToken           string     `json:"sub_token"`
 	SubURL             string     `json:"sub_url,omitempty"`
 	GroupName          string     `json:"group_name,omitempty"`
@@ -65,6 +66,7 @@ type CreateUserRequest struct {
 	Password           string     `json:"password"`
 	Protocols          []string   `json:"protocols,omitempty"`
 	AllowedInbounds    []string   `json:"allowed_inbounds,omitempty"`
+	EgressMode         string     `json:"egress_mode,omitempty"`
 	GroupName          string     `json:"group_name,omitempty"`
 	MaxDevices         int        `json:"max_devices"`
 	MaxSpeedMbps       int        `json:"max_speed_mbps,omitempty"`
@@ -194,6 +196,11 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, trimStoreInputErr(err))
 		return
 	}
+	normEgress, err := store.NormalizeEgressMode(req.EgressMode)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, trimStoreInputErr(err))
+		return
+	}
 	if req.StartAfterFirstUse && req.ExpiryDays <= 0 {
 		writeError(w, http.StatusBadRequest, "expiry_days must be > 0 when start_after_first_use is enabled")
 		return
@@ -244,6 +251,7 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 		PasswordHash:       hash,
 		Protocols:          normProtos,
 		AllowedInbounds:    normInbounds,
+		EgressMode:         normEgress,
 		GroupName:          req.GroupName,
 		MaxDevices:         req.MaxDevices,
 		MaxSpeedMbps:       req.MaxSpeedMbps,
@@ -261,7 +269,7 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 	}
 
 	_ = s.opts.Store.RecordAudit(r.Context(), "admin_user_create", username, auditClientIP(r.Context()),
-		fmt.Sprintf("quota=%d max_devices=%d max_speed_mbps=%d reset_cycle=%s protocols=%s",
-			created.QuotaBytes, created.MaxDevices, created.MaxSpeedMbps, created.QuotaResetCycle, created.Protocols))
+		fmt.Sprintf("quota=%d max_devices=%d max_speed_mbps=%d reset_cycle=%s egress=%s protocols=%s",
+			created.QuotaBytes, created.MaxDevices, created.MaxSpeedMbps, created.QuotaResetCycle, created.EgressMode, created.Protocols))
 	writeJSON(w, http.StatusCreated, s.toUserResponse(r.Context(), created))
 }

@@ -44,6 +44,7 @@ func WriteUserDetail(w io.Writer, cfg config.Config, u *adminapi.UserResponse, n
 		inboundsStr += fmt.Sprintf(" (orphaned: %s)", strings.Join(u.OrphanedInbounds, ", "))
 	}
 	fmt.Fprintf(tw, "Inbounds:\t%s\n", inboundsStr)
+	fmt.Fprintf(tw, "Egress Mode:\t%s\n", formatUserEgressMode(u.EgressMode))
 	if hasVLESSProtocol(u.Protocols) && strings.TrimSpace(u.UUID) != "" {
 		fmt.Fprintf(tw, "VLESS UUID:\t%s\n", u.UUID)
 	}
@@ -133,6 +134,21 @@ func formatAllowedInbounds(allowed []string) string {
 		return "All"
 	}
 	return strings.Join(allowed, ", ")
+}
+
+func formatUserEgressMode(mode string) string {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "", store.EgressModeInherit:
+		return store.EgressModeInherit
+	case store.EgressModeDirect:
+		return "direct (Force Direct)"
+	case store.EgressModeWARP:
+		return "warp (Force WARP — fail-closed)"
+	case store.EgressModeAIStreaming:
+		return "ai_streaming (AI & Streaming via WARP)"
+	default:
+		return mode
+	}
 }
 
 func listenerMatchesUserProtocols(ln config.ListenerConfig, cfg config.Config, u *adminapi.UserResponse) bool {

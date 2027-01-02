@@ -22,10 +22,12 @@ type WARPLicenseRequest struct {
 
 // WARPConfigPatchRequest updates live WARP settings without replacing credentials.
 type WARPConfigPatchRequest struct {
-	Enabled     *bool   `json:"enabled,omitempty"`
-	RoutingMode *string `json:"routing_mode,omitempty"`
-	Endpoint    *string `json:"endpoint,omitempty"`
-	MTU         *int    `json:"mtu,omitempty"`
+	Enabled        *bool     `json:"enabled,omitempty"`
+	RoutingMode    *string   `json:"routing_mode,omitempty"`
+	CustomDomains  *[]string `json:"custom_domains,omitempty"`
+	ExcludeDomains *[]string `json:"exclude_domains,omitempty"`
+	Endpoint       *string   `json:"endpoint,omitempty"`
+	MTU            *int      `json:"mtu,omitempty"`
 }
 
 // WARPRotateResponse returns updated masked status plus any best-effort license warning.
@@ -34,10 +36,11 @@ type WARPRotateResponse struct {
 	Warning string `json:"warning,omitempty"`
 }
 
-// WARPDeleteResponse reports deletion outcome and any fail-closed WARP inbounds affected.
+// WARPDeleteResponse reports deletion outcome and any fail-closed WARP inbounds/users affected.
 type WARPDeleteResponse struct {
 	Deleted              bool        `json:"deleted"`
 	WARPInboundsAffected []string    `json:"warp_inbounds_affected,omitempty"`
+	WARPUsersAffected    int         `json:"warp_users_affected"`
 	Status               warp.Status `json:"status"`
 }
 

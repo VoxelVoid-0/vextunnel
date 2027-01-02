@@ -182,7 +182,7 @@ func (a *App) cmdWARPSetEnabled(ctx context.Context, args []string, enabled bool
 	fs := a.newFlagSet(name)
 	var routingFlag *string
 	if enabled {
-		routingFlag = fs.String("routing", "", "routing mode (inbounds|all|ai_streaming)")
+		routingFlag = fs.String("routing", "", "routing mode (inbounds|ai_streaming|custom|all)")
 	}
 	asJSON := fs.Bool("json", false, "output JSON")
 	if err := parseFlagsNoArgs(fs, args); err != nil {
@@ -205,12 +205,21 @@ func (a *App) cmdWARPSetEnabled(ctx context.Context, args []string, enabled bool
 	if err != nil {
 		return err
 	}
-	return a.renderWARPStatusOutput(*asJSON, title, st)
+	if err := a.renderWARPStatusOutput(*asJSON, title, st); err != nil {
+		return err
+	}
+	if !enabled && !*asJSON && (len(st.WARPInbounds) > 0 || st.WARPUsersCount > 0) {
+		writeWARPImpactWarning(a.out(), st.WARPInbounds, st.WARPUsersCount, st.WARPUsersPreview)
+		fmt.Fprintln(a.out())
+	}
+	return nil
 }
 
 func (a *App) cmdWARPConfig(ctx context.Context, args []string) error {
 	fs := a.newFlagSet("warp config")
-	routingFlag := fs.String("routing", "", "routing mode (inbounds|all|ai_streaming)")
+	routingFlag := fs.String("routing", "", "routing mode (inbounds|ai_streaming|custom|all)")
+	customFlag := fs.String("custom-domains", "", "comma-separated custom WARP domains (empty clears)")
+	excludeFlag := fs.String("exclude-domains", "", "comma-separated excluded direct domains (empty clears)")
 	endpointFlag := fs.String("endpoint", "", "WireGuard endpoint host:port")
 	mtuFlag := fs.Int("mtu", 0, "tunnel MTU (1280-1420)")
 	asJSON := fs.Bool("json", false, "output JSON")
@@ -219,8 +228,9 @@ func (a *App) cmdWARPConfig(ctx context.Context, args []string) error {
 	}
 	setFlags := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { setFlags[f.Name] = true })
-	if !setFlags["routing"] && !setFlags["endpoint"] && !setFlags["mtu"] {
-		return fmt.Errorf("%w: specify at least one of -routing, -endpoint, or -mtu", ErrUsage)
+	if !setFlags["routing"] && !setFlags["custom-domains"] && !setFlags["exclude-domains"] &&
+		!setFlags["endpoint"] && !setFlags["mtu"] {
+		return fmt.Errorf("%w: specify at least one of -routing, -custom-domains, -exclude-domains, -endpoint, or -mtu", ErrUsage)
 	}
 	var patch adminapi.WARPConfigPatchRequest
 	if setFlags["routing"] {
@@ -230,6 +240,20 @@ func (a *App) cmdWARPConfig(ctx context.Context, args []string) error {
 		}
 		m := string(mode)
 		patch.RoutingMode = &m
+	}
+	if setFlags["custom-domains"] {
+		list, err := parseAndValidateDomainCSV("custom_domains", *customFlag)
+		if err != nil {
+			return fmt.Errorf("%w: %v", ErrUsage, err)
+		}
+		patch.CustomDomains = &list
+	}
+	if setFlags["exclude-domains"] {
+		list, err := parseAndValidateDomainCSV("exclude_domains", *excludeFlag)
+		if err != nil {
+			return fmt.Errorf("%w: %v", ErrUsage, err)
+		}
+		patch.ExcludeDomains = &list
 	}
 	if setFlags["endpoint"] {
 		ep := strings.TrimSpace(*endpointFlag)
@@ -302,9 +326,8 @@ func (a *App) cmdWARPDelete(ctx context.Context, args []string) error {
 	}
 	writeSectionHeader(a.out(), "Cloudflare WARP Account Deleted")
 	fmt.Fprintln(a.out(), "WARP tunnel torn down (0 MiB) and credentials removed.")
-	if len(resp.WARPInboundsAffected) > 0 {
-		fmt.Fprintf(a.out(), "Warning: inbound(s) [%s] still use egress=warp and will fail closed until reconfigured.\n",
-			strings.Join(resp.WARPInboundsAffected, ", "))
+	if len(resp.WARPInboundsAffected) > 0 || resp.WARPUsersAffected > 0 {
+		writeWARPImpactWarning(a.out(), resp.WARPInboundsAffected, resp.WARPUsersAffected, resp.Status.WARPUsersPreview)
 	}
 	fmt.Fprintln(a.out())
 	return nil
